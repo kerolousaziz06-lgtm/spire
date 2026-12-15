@@ -82,10 +82,22 @@ jobs:
       - name: Build schema
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f ingest/schema.sql
 
+      # Companies are identified by CIK (ingest/universe.csv). A company-level
+      # failure -- a ticker missing from SEC's map, a ticker now pointing at
+      # another CIK, a failed fetch, a shell-like history -- quarantines that
+      # company: it is left out of this dataset and listed with its reason
+      # in universe.json. Up to 2% of the expected universe may be held back;
+      # more than that, a broadly failing ticker map, a malformed registry
+      # or a database error exits non-zero and stops the run here.
       - name: Ingest EDGAR
         run: |
           # Rate limited to 10 req/sec inside ingest.py; ~2.5 min for 190.
-          grep -vE '^\s*(#|$)' ingest/tickers.txt | tr '\n' ' ' | xargs python ingest/ingest.py
+          python ingest/ingest.py --universe ingest/universe.csv
+
+      # Market data for the companies actually ingested: never for a
+      # quarantined or inactive one, whose price would otherwise look current.
+      - name: List ingested companies
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT ticker FROM company ORDER BY ticker" > "$RUNNER_TEMP/active.txt"
 
       # Market data. Every run starts from an empty database, so a fetch that
       # fails leaves NO prices, market caps, volatility, beta or sectors, and
@@ -100,13 +112,13 @@ jobs:
       # in one export.
       - name: Fetch price history
         # One batched yfinance call for the whole universe, ~36s.
-        run: python ingest/prices.py --file ingest/tickers.txt
+        run: python ingest/prices.py --file "$RUNNER_TEMP/active.txt"
 
       - name: Fetch market data
         shell: bash
         run: |
           set -o pipefail
-          grep -vE '^\s*(#|$)' ingest/tickers.txt | tr '\n' ' ' \
+          tr '\n' ' ' < "$RUNNER_TEMP/active.txt" \
             | xargs python ingest/market.py --sql > /tmp/market.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f /tmp/market.sql
 
@@ -123,7 +135,11 @@ jobs:
       - name: Check database integrity
         run: python ingest/validate_pipeline.py
 
+      # PREVIOUS_DATA lets the export archive the last published file of a
+      # company the registry now marks inactive, instead of deleting it.
       - name: Export screener, comps, risk and growth
+        env:
+          PREVIOUS_DATA: ${{ runner.temp }}/previous-data
         run: python ingest/export_analytics.py
 
       - name: Export static files

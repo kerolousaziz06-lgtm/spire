@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
 from decimal import Decimal
 from datetime import date
@@ -23,9 +24,42 @@ from datetime import date
 import psycopg2
 import psycopg2.extras
 
+import universe as U
+
 # DATA_OUT redirects the export, so a candidate dataset can be produced and
 # validated without touching the committed files (Phase 3B).
 OUT = os.environ.get("DATA_OUT", "public/data")
+# The previously published dataset, read (never written) to archive the last
+# file of a company the registry now marks inactive. Defaults to OUT, which
+# still holds last week's company files when this runs: export_static.mjs
+# replaces them afterwards.
+PREVIOUS = os.environ.get("PREVIOUS_DATA", OUT)
+
+
+def archive_bodies(universe: list[dict]) -> dict[str, dict]:
+    """archive/<CIK>.json for each inactive company: its last published file,
+    unchanged and with its own dates, plus the lifecycle record. Carried
+    forward from an earlier archive when there is one; never invented."""
+    today = date.today().isoformat()
+    out = {}
+    for u in universe:
+        if u["outcome"] != "inactive" or not u["cik"]:
+            continue
+        life = {k: u[k] for k in ("since", "reason", "evidence")}
+        prev = f"{PREVIOUS}/archive/{u['cik']}.json"
+        if os.path.exists(prev):
+            body = json.load(open(prev))
+            body.update({"ticker": u["ticker"], "status": "inactive", **life})
+            out[u["cik"]] = body
+            continue
+        for t in [u["ticker"], *(u["former_tickers"] or "").split(";")]:
+            src = f"{PREVIOUS}/companies/{t}.json" if t else ""
+            if src and os.path.exists(src):
+                out[u["cik"]] = {"cik": u["cik"], "ticker": u["ticker"], "status": "inactive", **life,
+                                 "archived_on": today, "archived_from": f"companies/{t}.json",
+                                 "last_published": json.load(open(src))}
+                break
+    return out
 
 
 def jsonable(v):
@@ -107,8 +141,22 @@ def main() -> int:
                 FROM revenue_growth
                 WHERE recency <= 5
                 ORDER BY ticker, period_end DESC""")
+
+            universe = fetch(cur, """
+                SELECT cik, ticker, registry_status, outcome, reason, detail,
+                       since, evidence, former_tickers, checked_at
+                FROM universe_status ORDER BY ticker, cik""")
     finally:
         conn.close()
+
+    if not universe:
+        sys.exit("universe_status is empty: the ingest did not record the universe")
+    archives = archive_bodies(universe)
+    for u in universe:
+        u["archive"] = f"archive/{u['cik']}.json" if u["cik"] in archives else None
+    expected = sum(u["registry_status"] != "inactive" for u in universe)
+    counts = {k: sum(u["outcome"] == k for u in universe)
+              for k in ("processed", "quarantined", "inactive", "investigate")}
 
     payload = {
         "screener.json": {"generated": date.today().isoformat(),
@@ -123,6 +171,15 @@ def main() -> int:
         "growth.json":   {"generated": date.today().isoformat(),
                           "count": len({r["ticker"] for r in growth}),
                           "rows": growth},
+        # Every registry company and what this run did with it. Quarantined
+        # and under-investigation companies are held back (at most
+        # QUARANTINE_CEILING of the expected universe); inactive ones are
+        # verified lifecycle changes with their evidence.
+        "universe.json": {"generated": date.today().isoformat(),
+                          "count": len(universe), "expected": expected,
+                          "ceiling": U.QUARANTINE_CEILING,
+                          "allowed_held_back": U.allowed_quarantine(expected),
+                          "counts": counts, "companies": universe},
     }
 
     os.makedirs(OUT, exist_ok=True)
@@ -131,6 +188,16 @@ def main() -> int:
         open(f"{OUT}/{name}", "w").write(text)
         n = body.get("count")
         print(f"  {name:<16} {len(text)/1024:>7.1f} KB  ({n} rows)")
+
+    shutil.rmtree(f"{OUT}/archive", ignore_errors=True)
+    if archives:
+        os.makedirs(f"{OUT}/archive")
+        for cik, body in archives.items():
+            open(f"{OUT}/archive/{cik}.json", "w").write(json.dumps(body, separators=(",", ":")))
+        print(f"  archive/         {len(archives)} inactive compan{'y' if len(archives) == 1 else 'ies'}")
+    held = [u for u in universe if u["outcome"] in ("quarantined", "investigate")]
+    for u in held:
+        print(f"  held back {u['ticker']}: {u['outcome']} ({u['reason']})")
     return 0
 
 

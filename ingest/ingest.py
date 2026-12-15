@@ -3,7 +3,17 @@ ingest.py — fetch EDGAR facts for a list of tickers and load them into Postgre
 
 Run:
     SEC_CONTACT="you@example.com" DATABASE_URL="postgres://..." \
+        ./.venv/bin/python ingest.py --universe ingest/universe.csv
+    # or, for development, a few tickers resolved through SEC's map:
         ./.venv/bin/python ingest.py AAPL JPM MSFT
+
+Companies are identified by CIK (universe.py). A company-level failure --
+a ticker missing from SEC's map, a ticker that now points elsewhere, a
+fetch that fails, a shell-like history -- quarantines that company: it is
+left out of the dataset and recorded in universe_status with the reason.
+Systemic failures exit 1 and stop the refresh: the map cannot be fetched
+or is broadly missing the universe, the registry is malformed, the
+database fails, or more than 2% of the expected universe is held back.
 
 Order matters and is enforced: facts land first, then derive_quarters.sql
 runs, then market.py. Deriving before the facts exist produces nothing;
@@ -28,6 +38,7 @@ import psycopg2.extras
 import requests
 
 from resolver import CONCEPT_SPECS, _d, _newest, report, STALE_VS_FILING_DAYS
+import universe as U
 
 SEC_RATE_LIMIT_SECONDS = 0.11
 
@@ -81,15 +92,24 @@ class Company:
     sic: str | None
 
 
-def ticker_map() -> dict[str, Company]:
+def ticker_map() -> dict[str, Company] | None:
+    """SEC's ticker -> CIK map, or None if it could not be fetched (systemic)."""
     r = _get(TICKER_MAP_URL)
     if r is None:
-        sys.exit("could not fetch the ticker->CIK map; nothing to do")
+        return None
     out = {}
     for row in r.json().values():
         out[row["ticker"].upper()] = Company(
             f"{row['cik_str']:010d}", row["ticker"].upper(), row["title"], None)
     return out
+
+
+def submissions(cik: str) -> dict | None:
+    r = _get(f"https://data.sec.gov/submissions/CIK{cik}.json")
+    try:
+        return r.json() if r is not None else None
+    except ValueError:
+        return None
 
 
 def fetch_company(c: Company) -> tuple[Company, dict] | None:
@@ -163,32 +183,65 @@ def load(conn, c: Company, facts: dict) -> tuple[int, list[str], list[str], list
     return len(rows), unresolved, stale, coverage
 
 
-def main(tickers: list[str]) -> int:
+def write_status(conn, outcomes: list[U.Outcome], checked_at: str) -> None:
+    """One row per registry entry: what this run did with it, and why."""
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM universe_status")
+        psycopg2.extras.execute_values(
+            cur,
+            "INSERT INTO universe_status (cik, ticker, registry_status, outcome, reason, detail, "
+            "since, evidence, former_tickers, checked_at) VALUES %s",
+            [(o.entry.cik or o.cik, o.entry.ticker, o.entry.status, o.outcome, o.reason or None,
+              o.detail or None, o.entry.since or None, o.entry.evidence or None,
+              ";".join(o.entry.former_tickers) or None, checked_at) for o in outcomes])
+    conn.commit()
+
+
+def main(entries: list[U.Entry]) -> int:
+    """Exit code: 0 the universe reconciled (quarantine within the ceiling),
+    1 a systemic failure."""
     dsn = os.environ.get("DATABASE_URL")
     if not dsn:
         sys.exit("DATABASE_URL is not set.")
+    checked_at = time.strftime("%Y-%m-%d")
 
     tmap = ticker_map()
-    unknown = [t for t in tickers if t.upper() not in tmap]
-    if unknown:
-        print(f"unknown ticker(s), skipped: {', '.join(unknown)}", file=sys.stderr)
+    p = U.plan(entries, {t: c.cik for t, c in tmap.items()} if tmap else None)
+    outcomes: list[U.Outcome] = list(p.settled)
+    for o in p.settled:
+        if o.outcome == "quarantined":
+            print(f"  quarantined {o.entry.ticker}: {o.reason} -- {o.detail}", file=sys.stderr)
+    if p.systemic:
+        for m in p.systemic:
+            print(f"SYSTEMIC: {m}", file=sys.stderr)
+        print("nothing fetched; the refresh stops here", file=sys.stderr)
+        return 1
 
     conn = psycopg2.connect(dsn)
-    failures = 0
     try:
-        for t in tickers:
-            t = t.upper()
-            if t not in tmap:
-                failures += 1
-                continue
-            print(f"\n{t}  CIK {tmap[t].cik}")
-            got = fetch_company(tmap[t])
+        for o in p.fetch:
+            e = o.entry
+            print(f"\n{e.ticker}  CIK {o.cik}")
+            got = fetch_company(Company(o.cik, e.ticker, tmap[e.ticker].name, None))
             if got is None:
-                failures += 1
+                o.outcome, o.reason = "quarantined", "retrieval_failed"
+                o.detail = f"SEC returned no usable companyfacts for CIK {o.cik} this run"
+                print(f"    QUARANTINED -- {o.detail}")
+                outcomes.append(o)
                 continue
             c, facts = got
             n, unresolved, stale, coverage = load(conn, c, facts)
+            if coverage:
+                # The shell-CIK guard: a confident-looking ingest carrying
+                # almost nothing. Its rows are rolled back, not published.
+                conn.rollback()
+                o.outcome, o.reason = "quarantined", "incomplete_history"
+                o.detail = f"{'; '.join(coverage)}; probably a shell or successor CIK"
+                print(f"    QUARANTINED -- {o.detail}")
+                outcomes.append(o)
+                continue
             conn.commit()
+            outcomes.append(o)
             print(f"    {c.name}  SIC {c.sic or '-'}")
             print(f"    {n:,} facts, "
                   f"{len(CONCEPT_SPECS) - len(unresolved)}/{len(CONCEPT_SPECS)} concepts")
@@ -196,11 +249,30 @@ def main(tickers: list[str]) -> int:
                 print(f"    unresolved: {', '.join(unresolved)}")
             if stale:
                 print(f"    stale (left blank downstream): {', '.join(stale)}")
-            if coverage:
-                failures += 1
-                print(f"    INCOMPLETE -- {'; '.join(coverage)}")
-                print(f"    this CIK is probably a shell or a successor entity; "
-                      f"check for a predecessor CIK before trusting {c.ticker}")
+
+        # Leads for a person to review, never a reclassification: a missing
+        # mapping is not taken to mean a delisting.
+        year_ago = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 365 * 86400))
+        for o in outcomes:
+            if o.outcome == "quarantined" and o.reason != "retrieval_failed" and o.cik:
+                leads = U.lifecycle_signals(submissions(o.cik), since=year_ago)
+                if leads:
+                    o.detail += "; lifecycle filings to review: " + ", ".join(leads)
+
+        write_status(conn, outcomes, checked_at)
+
+        held = [o for o in outcomes if o.outcome in ("quarantined", "investigate")]
+        expected = U.expected_count(entries)
+        print(f"\nuniverse: {len(entries)} registered, {expected} expected; "
+              f"processed {sum(o.outcome == 'processed' for o in outcomes)}, "
+              f"held back {len(held)} (allowed {U.allowed_quarantine(expected)}), "
+              f"inactive {sum(o.outcome == 'inactive' for o in outcomes)}")
+        for o in held:
+            print(f"  held back {o.entry.ticker} ({o.outcome}: {o.reason}): {o.detail}")
+        breach = U.ceiling_breach(outcomes, entries)
+        if breach:
+            print(f"SYSTEMIC: {breach}", file=sys.stderr)
+            return 1
 
         print("\nderiving quarters ...")
         # Relative to THIS FILE, not the working directory: CI runs
@@ -214,7 +286,7 @@ def main(tickers: list[str]) -> int:
             print(f"    {cur.fetchone()[0]:,} derived quarters in table")
     finally:
         conn.close()
-    return failures
+    return 0
 
 
 if __name__ == "__main__":
@@ -224,12 +296,14 @@ if __name__ == "__main__":
     # flag vanished and its VALUE was then treated as a ticker, so
     # `ingest.py --sic 6021` looked like it worked and quietly ingested
     # nothing while reporting 6021 as an unknown ticker.
-    args, flags = [], []
-    for a in sys.argv[1:]:
-        (flags if a.startswith("-") else args).append(a)
-    if flags:
-        sys.exit(f"unrecognised option(s): {' '.join(flags)}\n"
-                 "usage: ingest.py TICKER [TICKER ...]")
-    if not args:
-        sys.exit("usage: ingest.py TICKER [TICKER ...]")
-    sys.exit(1 if main(args) else 0)
+    args = sys.argv[1:]
+    if args[:1] == ["--universe"] and len(args) == 2:
+        try:
+            entries = U.read_registry(args[1])
+        except (OSError, U.RegistryError) as e:
+            sys.exit(f"SYSTEMIC: the universe registry cannot be used: {e}")
+    elif args and not any(a.startswith("-") for a in args):
+        entries = U.adhoc(args)
+    else:
+        sys.exit("usage: ingest.py --universe ingest/universe.csv | ingest.py TICKER [TICKER ...]")
+    sys.exit(main(entries))

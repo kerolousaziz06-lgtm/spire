@@ -262,12 +262,16 @@ Each phase is small and single-purpose. A phase is done only when its tests pass
 - **Test before proceeding:** full pipeline run against a throwaway Postgres; the new validation; manual spot check of five affected tickers against their filings.
 - **Status (Phase 3B):** implemented, including the resolver root-cause work.
   - **Verified:** a full pipeline run against an isolated Postgres on SEC data fetched 2026-12-15, with the export written outside the repository.
-  - **Final candidate:** database checks 12/12, export checks 43/43 (with the baseline).
-  - **Committed data:** fails 21 of 42 export checks.
+  - **Final candidate:** database checks 13/13, export checks 47/47 (with the baseline), 188 companies published and AES recorded inactive.
+  - **Committed data:** fails 26 of 46 export checks.
   - **Spot-checked against filings:** CAT, ABBV, WAT, MSFT and MA, plus MA, AVGO and ITW net income against EPS.
   - **Done-when met on the candidate:** the 47 cases are NULL or current, the consistency check passes, no exported D/E is negative.
   - **CI:** passed on the feature branch (run 49657387929, `a990e97`); a `publish-gate` job proves that a broken dataset is refused by the same validation the refresh runs, and a temporary branch showed the dry-run publish skipped when the gate fails (run 49657433950, branch deleted).
-  - **Blocking the next refresh:** AES is no longer in SEC's ticker map, so the scheduled refresh on `main` failed on 2026-12-15 and published nothing. A decision on AES is needed before any refresh can publish (TESTING_STRATEGY §3.5).
+  - **Company lifecycle (publication blocker, resolved on the branch):**
+    - The 2026-12-15 scheduled refresh failed because AES left SEC's ticker map; one unknown ticker stopped the whole universe.
+    - AES was verified acquired and delisted (8-K items 2.01/3.01 and Form 25-NSE on 2026-12-02; Form 15 on 2026-12-14) and recorded `inactive` with that evidence; its last published file is archived.
+    - The universe is now keyed by CIK (`ingest/universe.csv`). An isolated identity or retrieval failure quarantines one company within a 2% ceiling, and systemic failures still block (DATA_COVERAGE_SPEC §2.4).
+    - `main` keeps failing weekly until this branch is merged.
   - **Open:** the candidate dataset is not committed or published, and a live refresh (SEC and Yahoo fetched in CI) has not been run.
 
 **1c. Input parsing, units and dates** (A13, D2)
@@ -287,7 +291,7 @@ Each phase is small and single-purpose. A phase is done only when its tests pass
   - The coverage backlog R1–R12 (debt from current components, operating income and D&A from the filer's own statements, dual-class market cap, a disclosed-zero registry).
   - Extension-tag resolution from filing taxonomy, presentation and calculation information, with two independent pieces of evidence per mapping.
   - Incremental SEC retrieval (bulk `companyfacts`, submissions feed).
-  - Per-company quarantine with a ceiling.
+  - Per-company quarantine extended to company-level integrity failures (identity and retrieval quarantine, the 2% ceiling and lifecycle states exist since Phase 3B).
   - Off-repository data distribution.
   - Staged universe growth: 189 → S&P 500 → ~1,000 → several thousand.
 - **Why later:** integrity rules (1b) must hold first; at 189 companies a missing figure is visible and reviewable, at thousands it is not.

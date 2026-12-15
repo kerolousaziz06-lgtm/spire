@@ -13,7 +13,8 @@
 //   A  cross-export consistency   E  provenance          I  sector benchmarks
 //   B  staleness                  F  ratio reconciliation
 //   C  TTM window                 G  growth/CAGR span    R  Phase 1 regression cases
-//   D  negative equity            H  universe
+//   D  negative equity            H  universe            M  market data
+//                                                          U  universe lifecycle
 //
 // Database-level TTM integrity (four distinct, consecutive, non-overlapping
 // quarters) cannot be seen in the export; ingest/validate_pipeline.py checks
@@ -63,6 +64,51 @@ const CONCEPT_FIELD: Record<string, string> = {
   depreciation_amortization: 'depreciationAmortization', shares_outstanding: 'sharesOutstanding',
 };
 
+/** DATA_COVERAGE_SPEC §6.5 and ingest/universe.py: quarantined plus
+ *  under-investigation companies may not exceed 2% of the expected universe. */
+export const QUARANTINE_CEILING = 0.02;
+export const QUARANTINE_REASONS = ['unmapped', 'ticker_change_unverified', 'identity_conflict',
+  'retrieval_failed', 'incomplete_history'];
+export const allowedHeldBack = (expected: number) => Math.floor(expected * QUARANTINE_CEILING + 1e-9);
+
+/** A row of ingest/universe.csv. A plain ticker list means every entry is active. */
+export type RegistryEntry = {
+  cik?: string; ticker: string; status: 'active' | 'inactive' | 'investigate';
+  since?: string; reason?: string; evidence?: string; former?: string[];
+};
+/** universe.json: what the run did with each registry company. */
+export type UniverseRow = {
+  cik: string | null; ticker: string; registry_status: string; outcome: string;
+  reason: string | null; detail: string | null; since: string | null; evidence: string | null;
+  former_tickers: string | null; checked_at: string; archive: string | null;
+};
+export type UniverseFile = {
+  generated: string; count: number; expected: number; ceiling: number;
+  allowed_held_back: number; counts: Record<string, number>; companies: UniverseRow[];
+};
+
+/** Parse ingest/universe.csv (# comments, quoted fields). */
+export function parseRegistry(text: string): RegistryEntry[] {
+  const lines = text.split('\n').filter((l) => l.trim() && !l.trimStart().startsWith('#'));
+  const split = (l: string) => {
+    const out: string[] = []; let cur = ''; let q = false;
+    for (let i = 0; i < l.length; i++) {
+      const ch = l[i];
+      if (q) { if (ch === '"' && l[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; }
+      else if (ch === '"') q = true; else if (ch === ',') { out.push(cur); cur = ''; } else cur += ch;
+    }
+    out.push(cur);
+    return out.map((v) => v.trim());
+  };
+  const head = split(lines[0]);
+  return lines.slice(1).map((l) => {
+    const v = Object.fromEntries(split(l).map((x, i) => [head[i], x]));
+    return { cik: v.cik, ticker: v.ticker.toUpperCase(), status: v.status as RegistryEntry['status'],
+      since: v.since || undefined, reason: v.reason || undefined, evidence: v.evidence || undefined,
+      former: (v.former_tickers || '').split(';').map((t: string) => t.trim()).filter(Boolean) };
+  });
+}
+
 type Num = number | null | undefined;
 export type Row = Record<string, any>;
 export type Company = {
@@ -83,10 +129,16 @@ export type Dataset = {
   sectors: { sectors: Row[]; min_peers?: number; small_sample_below?: number };
   growth: { rows: Row[] };
   companies: Map<string, Company>;
+  /** universe.json; null when the export predates it. */
+  universe?: UniverseFile | null;
+  /** archive/<CIK>.json, by CIK. */
+  archive?: Map<string, any>;
+  /** companies/index.json tickers, when present. */
+  index?: string[] | null;
 };
 export type Options = {
-  /** Expected tickers (ingest/tickers.txt). */
-  universe?: string[];
+  /** The registry (ingest/universe.csv), or a plain list of active tickers. */
+  universe?: (string | RegistryEntry)[];
   /** The previous dataset, for universe and coverage comparison. */
   baseline?: Dataset | null;
   /** Phase 1 regression cases: company-file fields that were stale. */
@@ -182,15 +234,27 @@ export function validate(d: Dataset, opt: Options = {}) {
     tickers.filter((t) => !d.companies.has(t)));
   rule('every company file has a screener row',
     [...d.companies.keys()].filter((t) => !tickers.includes(t)));
-  rule('universe matches ingest/tickers.txt',
+  const registry: RegistryEntry[] = (opt.universe ?? [])
+    .map((e) => (typeof e === 'string' ? { ticker: e, status: 'active' as const } : e));
+  const uni = d.universe?.companies ?? [];
+  const uniOf = (e: RegistryEntry) => uni.find((u) => (e.cik ? u.cik === e.cik : u.ticker === e.ticker));
+  const active = registry.filter((e) => e.status === 'active');
+  rule('universe matches the registry: every active company published or quarantined, nothing else published',
     opt.universe
-      ? [...opt.universe.filter((t) => !tickers.includes(t)).map((t) => `missing ${t}`),
-         ...tickers.filter((t) => !opt.universe!.includes(t)).map((t) => `unexpected ${t}`)]
+      ? [...active.filter((e) => !tickers.includes(e.ticker) && uniOf(e)?.outcome !== 'quarantined')
+          .map((e) => `missing ${e.ticker}`),
+         ...tickers.filter((t) => !active.some((e) => e.ticker === t)).map((t) => `unexpected ${t}`)]
       : ['no universe list supplied']);
   if (opt.baseline) {
     const before = new Set(opt.baseline.screener.rows.map((r) => r.ticker));
-    rule('no company lost against the baseline',
-      [...before].filter((t) => !tickers.includes(t)));
+    // A company may leave the published set only with a recorded outcome:
+    // quarantined, verified inactive, under investigation, or a verified
+    // ticker change whose new ticker is published.
+    const accounted = (t: string) => uni.some((u) =>
+      (u.ticker === t && u.outcome !== 'processed')
+      || (u.outcome === 'processed' && (u.former_tickers ?? '').split(';').includes(t) && tickers.includes(u.ticker)));
+    rule('no company lost against the baseline without a recorded lifecycle outcome',
+      [...before].filter((t) => !tickers.includes(t) && !accounted(t)));
     log('     coverage against the baseline (non-null rows, before -> after):');
     for (const m of [...Object.keys(DEPENDS), 'yoy_growth', 'cagr_3y']) {
       const b = opt.baseline.screener.rows.filter((r) => has(r[m])).length;
@@ -534,6 +598,91 @@ export function validate(d: Dataset, opt: Options = {}) {
   }));
 
   // ---------------------------------------------------------------- R
+  // ---------------------------------------------------------------- U
+  // The universe accounts for itself: every registry company has exactly
+  // one outcome, the published set is exactly the processed companies, the
+  // held-back set is bounded, and an inactive company is excluded with its
+  // evidence while its last published file is kept unchanged.
+  h.section('U  universe lifecycle');
+  log('U  universe lifecycle');
+  const U = d.universe;
+  const allowedOutcome: Record<string, string[]> = {
+    active: ['processed', 'quarantined'], inactive: ['inactive'], investigate: ['investigate'] };
+  rule('universe.json records every registry company once, with an outcome its status allows',
+    !U ? ['universe.json missing'] : !opt.universe ? ['no universe list supplied'] : [
+      ...registry.flatMap((e) => {
+        const m = uni.filter((u) => (e.cik ? u.cik === e.cik : u.ticker === e.ticker));
+        if (m.length !== 1) return [`${e.ticker}: recorded ${m.length} times`];
+        const u = m[0];
+        return [
+          ...(u.ticker !== e.ticker || u.registry_status !== e.status ? [`${e.ticker}: recorded as ${u.ticker}/${u.registry_status}, registry ${e.status}`] : []),
+          ...(!allowedOutcome[e.status]?.includes(u.outcome) ? [`${e.ticker}: ${e.status} recorded as ${u.outcome}`] : []),
+        ];
+      }),
+      ...uni.filter((u) => !registry.some((e) => (e.cik ? u.cik === e.cik : u.ticker === e.ticker)))
+        .map((u) => `${u.ticker}: in universe.json, not in the registry`),
+      ...(U.count !== uni.length ? [`count ${U.count} != ${uni.length} rows`] : []),
+      ...(['processed', 'quarantined', 'inactive', 'investigate']
+        .filter((k) => (U.counts?.[k] ?? -1) !== uni.filter((u) => u.outcome === k).length)
+        .map((k) => `counts.${k} disagrees with the rows`)),
+      ...(U.expected !== uni.filter((u) => u.registry_status !== 'inactive').length ? ['expected disagrees with the rows'] : []),
+    ]);
+  const processed = uni.filter((u) => u.outcome === 'processed').map((u) => u.ticker);
+  rule('the Screener, company files and index hold exactly the processed companies',
+    !U ? ['universe.json missing'] : [
+      ...processed.filter((t) => !tickers.includes(t)).map((t) => `processed ${t} not in the Screener`),
+      ...tickers.filter((t) => !processed.includes(t)).map((t) => `${t} published but recorded ${uni.find((u) => u.ticker === t)?.outcome ?? 'nowhere'}`),
+      ...[...d.companies.keys()].filter((t) => !processed.includes(t)).map((t) => `company file ${t} not processed`),
+      ...(d.index ?? processed).filter((t) => !processed.includes(t)).map((t) => `index lists ${t}`),
+      ...(d.index ? processed.filter((t) => !d.index!.includes(t)).map((t) => `index misses ${t}`) : []),
+    ]);
+  const held = uni.filter((u) => u.outcome === 'quarantined' || u.outcome === 'investigate');
+  const expected = uni.filter((u) => u.registry_status !== 'inactive').length;
+  rule(`held-back companies within ${QUARANTINE_CEILING * 100}% of the expected universe, each with its reason`,
+    !U ? ['universe.json missing'] : [
+      ...(held.length > allowedHeldBack(expected)
+        ? [`${held.length} of ${expected} held back, allowed ${allowedHeldBack(expected)}: ${held.map((u) => u.ticker).join(', ')}`] : []),
+      ...(U.allowed_held_back !== allowedHeldBack(expected) ? [`allowed_held_back ${U.allowed_held_back} != ${allowedHeldBack(expected)}`] : []),
+      ...held.filter((u) => !u.reason || !u.detail).map((u) => `${u.ticker}: no reason or detail`),
+      ...held.filter((u) => u.outcome === 'quarantined' && !QUARANTINE_REASONS.includes(u.reason ?? ''))
+        .map((u) => `${u.ticker}: unknown quarantine reason ${u.reason}`),
+    ]);
+  for (const u of held) log(`     held back ${u.ticker} (${u.outcome}: ${u.reason}): ${u.detail}`);
+  const inactive = uni.filter((u) => u.outcome === 'inactive');
+  const archive = d.archive ?? new Map<string, any>();
+  const baseFile = (u: UniverseRow) => {
+    if (!opt.baseline) return undefined;
+    const prev = opt.baseline.archive?.get(u.cik ?? '');
+    if (prev) return prev.last_published;
+    for (const t of [u.ticker, ...(u.former_tickers ?? '').split(';').filter(Boolean)]) {
+      const c = opt.baseline.companies.get(t);
+      if (c) return c;
+    }
+    return undefined;
+  };
+  rule('inactive companies: dated evidence, nothing current, last published file archived unchanged',
+    !U ? ['universe.json missing'] : [
+      ...inactive.filter((u) => !/^\d{4}-\d{2}-\d{2}$/.test(u.since ?? '') || !u.reason || !u.evidence)
+        .map((u) => `${u.ticker}: inactive without a date, reason and evidence`),
+      ...inactive.filter((u) => tickers.includes(u.ticker) || d.companies.has(u.ticker))
+        .map((u) => `${u.ticker}: inactive but published as current`),
+      ...[...archive.keys()].filter((cik) => !inactive.some((u) => u.cik === cik))
+        .map((cik) => `archive/${cik}.json for a company that is not inactive`),
+      ...inactive.filter((u) => u.archive && !archive.has(u.cik ?? '')).map((u) => `${u.ticker}: ${u.archive} missing`),
+      ...inactive.flatMap((u) => {
+        const a = archive.get(u.cik ?? '');
+        if (!a) return [];
+        const out = [];
+        if (a.status !== 'inactive' || a.ticker !== u.ticker || a.since !== u.since) out.push(`${u.ticker}: archive lifecycle disagrees with universe.json`);
+        if (!a.last_published?.input || !a.last_published?.meta) out.push(`${u.ticker}: archive has no last published file`);
+        const prev = baseFile(u);
+        if (prev && JSON.stringify(prev) !== JSON.stringify(a.last_published)) out.push(`${u.ticker}: archived file differs from the last published one`);
+        if (prev && !u.archive) out.push(`${u.ticker}: last published file not archived`);
+        return out;
+      }),
+      ...inactive.filter((u) => !archive.has(u.cik ?? '') && baseFile(u)).map((u) => `${u.ticker}: last published file not archived`),
+    ]);
+
   h.section('R  Phase 1 regression cases');
   log('R  Phase 1 regression cases');
   const cases = opt.cases ?? [];
@@ -564,4 +713,4 @@ export function validate(d: Dataset, opt: Options = {}) {
 
 /** Assertions validate() records: 42, plus one with a baseline. A run that
  *  records fewer fails (a rule was skipped or deleted). */
-export const expectedChecks = (opt: Options) => 42 + (opt.baseline ? 1 : 0);
+export const expectedChecks = (opt: Options) => 46 + (opt.baseline ? 1 : 0);

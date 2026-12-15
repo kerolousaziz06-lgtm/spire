@@ -21,14 +21,14 @@ Measurements are from the isolated Phase 3B candidate run (SEC data fetched 2026
 
 | Stage | What it does | Source |
 |---|---|---|
-| Identify | Ticker → CIK from SEC `company_tickers.json`; shell-CIK guard (XOM) | `ingest/ingest.py` |
+| Identify | Registry keyed by permanent CIK (`ingest/universe.csv`), checked against SEC's ticker map each run; lifecycle status; per-company quarantine within a 2% ceiling; shell-CIK guard (§2.4) | `ingest/universe.py`, `ingest/ingest.py` |
 | Fetch | One `companyfacts` JSON per company (us-gaap, dei); one `submissions` call for SIC | SEC, 10 requests/s |
 | Resolve | 17 concepts; priority tag lists; compatibility-tested replacements; component sums; EPS-verified net income | `ingest/resolver.py` |
 | Store | Every resolved fact with tag, form, accession, filing date; resolution method and note per concept | `financial_fact`, `concept_resolution` |
 | Normalise periods | Restatements (latest filing wins), Q4 and cash-flow quarters derived from year-to-date ladders | `schema.sql`, `derive_quarters.sql` |
 | Market | Price, market cap, beta, sector (Yahoo); two years of daily closes | `ingest/market.py`, `ingest/prices.py` |
 | Analyse | TTM (four contiguous quarters), staleness, date alignment, ratios, growth, sector statistics | `schema.sql`, `analytics.sql` |
-| Validate | 12 database checks, 42 export checks | `validate_pipeline.py`, `scripts/validate-data.ts` |
+| Validate | 13 database checks, 46 export checks (47 with a baseline) | `validate_pipeline.py`, `scripts/validate-data.ts` |
 | Publish | Static JSON committed to `public/data` weekly | `.github/workflows/refresh-data.yml` |
 
 ### 2.1 Resolution methods recorded in `concept_resolution`
@@ -84,6 +84,75 @@ Zero is never inferred from an absent tag, from small interest expense, or from 
 | ISRG | No debt balance tag; no full-text hits for "long-term debt" or "no debt". Absence of text is not evidence. | Missing |
 | TROW | No debt balance tag, but `ProceedsFromIssuanceOfLongTermDebt` of $404M in 2026 (likely consolidated investment products). Zero would be wrong. | Missing |
 | TW | Interest expense ~$0.5M a quarter (credit-facility fees); filings mention "no borrowings" with the Credit Agreement. Facility-level. Its former 0 came from the rule now removed. | Missing |
+
+### 2.4 Company identity and lifecycle (implemented)
+
+**Why.** The scheduled refresh on `main` failed on 2026-12-15: AES had left SEC's ticker map, the old `ingest.py` counted the unknown ticker as a failure and exited 1, and one company stopped the whole universe. Nothing was published, which was safe, but it would have repeated every week.
+
+**What AES is.** Verified from SEC's submissions record for its permanent CIK 0000874761 (data.sec.gov, read 2026-12-15):
+
+| Date | Filing | Meaning |
+|---|---|---|
+| 2026-03-02 | 8-K items 1.01, 5.02, 7.01; DEFA14A | Merger agreement signed |
+| 2026-05-15 | DEFM14A | Merger proxy |
+| 2026-06-26 | 8-K item 5.07 | Shareholder vote |
+| 2026-12-02 | 8-K items 2.01, 3.01, 3.03, 5.01 (0001140361-26-046489) | Merger completed; notice of delisting; rights of holders modified; change in control |
+| 2026-12-02 | Form 25-NSE filed by the New York Stock Exchange (CIK 0000876661; 0000876661-26-000979) | Removal from NYSE listing |
+| 2026-12-02 / 12-07 | POS AM, POSASR (12); EFFECT notices (5) | Post-effective amendments to its registration statements, and SEC's notices that they took effect (content not read) |
+| 2026-12-14 | Forms 15-12G and 15-15D (0001140361-26-047885 …) | SEC registration terminated, reporting suspended |
+
+- **Cause:** acquired and delisted. It is not a ticker change, a new identifier, or a temporary omission from SEC's map. It is also not a retrieval error: the CIK and its records are intact.
+- **Last periodic report:** the 10-Q for the quarter ended 2026-09-30.
+- **Not verified:** the acquirer's name and the merger consideration. The filing documents are on `www.sec.gov/Archives`, which needs a contact User-Agent, and this check did not use one.
+- **Classification:** `inactive`, effective 2026-12-02, recorded in `ingest/universe.csv` with the accession numbers above.
+- **Previously published file:** archived unchanged as `archive/0000874761.json`.
+
+**Registry.** `ingest/universe.csv` replaces `ingest/tickers.txt` and is keyed by CIK.
+- Each of the 189 CIKs was checked against SEC's submissions record, which lists its ticker.
+- A person sets the status, with evidence:
+
+| Status | Meaning | In the dataset |
+|---|---|---|
+| `active` | Expected to publish | yes, unless quarantined this run |
+| `active` + `former_tickers` | Verified ticker change, same CIK (needs `since`, `reason`, `evidence`) | under the new ticker |
+| `inactive` | Verified delisted, acquired or deregistered (needs `since`, `reason`, `evidence`) | no; last published file archived unchanged |
+| `investigate` | Identity unresolved | no; counts against the quarantine ceiling |
+
+Nothing is deleted from the registry.
+
+**Run outcomes.** These are recorded in `universe_status` and exported as `universe.json`.
+- A run never changes the registry.
+- An active company whose run fails at company level is **quarantined**: left out of this dataset, not presented as current, and listed with its reason and detail.
+
+| Reason | Trigger |
+|---|---|
+| `unmapped` | Neither the ticker nor the CIK is in SEC's ticker map. The run records recent Forms 25 and 15 and 8-K items 2.01 and 3.01 as leads for review; it does not conclude a delisting. |
+| `ticker_change_unverified` | The CIK is in the map under another ticker; the new ticker is named in the detail |
+| `identity_conflict` | The ticker now maps to a different CIK; that CIK is not fetched |
+| `retrieval_failed` | SEC returned nothing usable this run |
+| `incomplete_history` | Fewer than 250 facts or less than 3 years of history (the shell-CIK guard); its rows are rolled back |
+
+**What still blocks publication (systemic):**
+- the ticker map cannot be fetched, or is missing or conflicting for more companies than the ceiling allows;
+- the registry fails to parse or lacks evidence for a lifecycle claim;
+- a database error;
+- quarantined plus under-investigation companies exceeding **2% of the expected universe** (active + investigate; 3 of 188 today).
+
+All market, integrity, sector and export checks apply unchanged to the companies that are published.
+
+**Reconciliation** (database gate and export gate):
+- registry = processed + quarantined + investigate + inactive, by CIK;
+- the company table, Screener, company files and index hold exactly the processed companies;
+- a company may leave the published set against the previous dataset only with a recorded outcome;
+- an inactive company's archive equals its last published file.
+
+**Behaviour on the 2026-12-15 situation:**
+
+| | Old code (`main`, `ad8fc3c`) | Now, AES still `active` | Now, AES `inactive` (committed) |
+|---|---|---|---|
+| Ingest | exit 1, refresh stops | AES quarantined `unmapped`, with Forms 15-15D, 15-12G, 25-NSE and 8-K 2.01/3.01 as leads; exit 0 | AES not fetched; exit 0 |
+| Published | nothing (last week's data stays) | 188 companies, AES listed as held back (1 of 3 allowed) | 188 companies, AES inactive and archived |
+| Each later week | fails again | publishes; AES stays held back until a person decides | publishes |
 
 ## 3. Coverage of the candidate dataset, and why figures are missing
 
@@ -158,17 +227,17 @@ Estimates scale the measured 189-company figures linearly. They are not measurem
 | Storage | 460,476 facts, 170 MB with indexes | ~0.45 GB | ~2.7 GB | ~5.4 GB | Fine for Postgres; a weekly rebuild in a CI service container is not. Persistent database, partition by CIK range if needed. |
 | Ingestion | ~0.04 s parse and resolve per company; full rebuild each run | minutes | 30–60 min (estimate) | hours | The 30-minute refresh job and full rebuild stop working between ~500 and ~3,000. Incremental (§6.2). |
 | Concept resolution | Priority lists, reviewed per case | long tail of tags | manual review infeasible | — | Evidence-scored candidates and a review queue (§6.3) |
-| Validation | 12 + 42 checks; any failure blocks publishing | as now | one bad filer blocks everyone | — | Per-company quarantine with a ceiling (§6.5) |
+| Validation | 13 + 46 checks; an integrity failure blocks publishing; identity and retrieval failures quarantine one company (§2.4) | as now | one bad filer's integrity failure blocks everyone | — | Extend quarantine to company-level integrity failures (§6.5) |
 | Distribution | `screener.json` 292 KB (~1.55 KB/row); company files 1.4 KB; `growth.json` 176 KB; all in git | ~0.8 MB screener | ~4.6 MB raw, ~0.9 MB gzip (estimate) | ~9 MB raw | Weekly commits of thousands of files bloat git history. Move data to object storage or CDN, split by sector or letter (§6.6). |
 | Frontend | Loads all of `screener.json`; filters in memory | fine | filtering fine; rendering thousands of rows needs virtualisation | load cost matters | Column subsets, paged or sector-split files; UI phase |
 
 ### 6.1 Company and ticker identification
 
-- Key everything on CIK, not ticker. Keep a ticker history: changes and reused tickers.
+- Key everything on CIK, not ticker. Keep a ticker history: changes and reused tickers. **Implemented for the current universe (§2.4).** At scale, the registry grows from a documented constituent source (C1), and lifecycle leads from the submissions feed become a review queue.
 - Share classes: one CIK, several tickers (GOOGL and GOOG). One company row; market cap across classes (R6).
 - Exclude by entity type and form history: funds, ETFs, trusts, SPACs before a business combination, and filers without 10-K/10-Q. Record every exclusion with its reason.
 - Keep the shell-CIK guard (minimum facts and history), reported rather than silently dropped.
-- A ticker that disappears from SEC's map (AES, December 2026: the scheduled refresh stopped with nothing published) needs a recorded decision: CIK pinned with a reason, or removed from the universe with its date. Today any unknown ticker stops the whole run. At scale this becomes a per-company quarantine entry (§6.5).
+- A ticker that disappears from SEC's map is quarantined, not dropped and not assumed delisted, until a person records the lifecycle change with evidence (§2.4; AES, December 2026).
 - Foreign private issuers file 20-F/40-F under `ifrs-full`. The current `STATEMENT_FORMS` and us-gaap concept lists exclude them by design; supporting them is a separate decision.
 
 ### 6.2 Retrieval and incremental updates
@@ -217,9 +286,11 @@ It applies only while the company's latest balance date equals the registry date
 
 ### 6.5 Validation at scale: quarantine, not silence
 
-At 189 companies any integrity failure blocks publication. At thousands, one malformed filer would stop every weekly refresh. Proposed:
+**Implemented (Phase 3B):** quarantine for company-level identity and retrieval failures, with the 2% ceiling, systemic-failure blocking and reconciliation (§2.4).
+
+**Not yet:** a company that fails a financial integrity check (TTM, staleness, forms, ratios) still blocks the whole run. At 189 companies that is the stricter choice and is kept. At thousands, one malformed filer would stop every weekly refresh. Proposed for Phase 3I:
 - A company that fails a company-level integrity check is **quarantined**: excluded from the published dataset, listed with the check it failed and the date, and kept in the previous published state only if that state carries its own dates and passes the checks.
-- Publication fails outright if the quarantine exceeds a ceiling (proposed 2% of the universe), if any dataset-level check fails (universe, market coverage, sector statistics), or if a company would be published with a failed check.
+- Publication fails outright if the quarantine exceeds the ceiling (2% of the expected universe, already enforced), if any dataset-level check fails (universe, market coverage, sector statistics), or if a company would be published with a failed check.
 - Partial market coverage keeps the Phase 3B threshold (95% with a price observed within 7 days).
 
 ### 6.6 Distribution

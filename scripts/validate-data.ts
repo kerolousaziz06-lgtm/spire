@@ -2,7 +2,7 @@
 // validate-data.ts -- refuse to publish a dataset that fails integrity.
 //
 //   npm run validate:data -- <data dir> [--baseline <dir>] [--cases <json>]
-//                                       [--tickers <file>]
+//                                       [--universe <file>]
 //
 // <data dir> defaults to public/data. Run after the export and before the
 // commit step (.github/workflows/refresh-data.yml): a non-zero exit stops
@@ -11,7 +11,9 @@
 //   --baseline  the previous dataset; a company present there and missing
 //               here fails, and per-metric coverage changes are printed
 //   --cases     regression cases (default scripts/fixtures/phase1-stale-cases.json)
-//   --tickers   the universe (default ingest/tickers.txt)
+//   --universe  the registry (default ingest/universe.csv); a file not
+//               ending in .csv is read as a plain list of active tickers.
+//               --tickers is accepted as an alias.
 //
 // Exit codes follow scripts/verify/harness.ts: 0 pass, 1 any check failed
 // or too few ran, 2 the dataset could not be read at all.
@@ -19,7 +21,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EXIT_ABORTED } from './verify/harness';
-import { expectedChecks, validate, type Company, type Dataset } from './verify/data-checks';
+import { expectedChecks, parseRegistry, validate, type Company, type Dataset } from './verify/data-checks';
 
 const args = process.argv.slice(2);
 const flag = (name: string) => {
@@ -39,7 +41,18 @@ function load(dir: string): Dataset {
     const c = JSON.parse(readFileSync(join(cdir, f), 'utf8'));
     companies.set(c.ticker, c);
   }
+  const archive = new Map<string, any>();
+  const adir = join(dir, 'archive');
+  if (existsSync(adir)) {
+    for (const f of readdirSync(adir)) {
+      if (f.endsWith('.json')) archive.set(f.replace(/\.json$/, ''), JSON.parse(readFileSync(join(adir, f), 'utf8')));
+    }
+  }
+  const idx = join(cdir, 'index.json');
   return {
+    universe: existsSync(join(dir, 'universe.json')) ? json('universe.json') : null,
+    archive,
+    index: existsSync(idx) ? JSON.parse(readFileSync(idx, 'utf8')).tickers.map((t: { ticker: string }) => t.ticker) : null,
     screener: json('screener.json'),
     sectors: json('sectors.json'),
     growth: json('growth.json'),
@@ -50,11 +63,13 @@ function load(dir: string): Dataset {
 try {
   const baselineDir = flag('--baseline');
   const casesFile = flag('--cases') ?? 'scripts/fixtures/phase1-stale-cases.json';
-  const tickersFile = flag('--tickers') ?? 'ingest/tickers.txt';
+  const universeFile = flag('--universe') ?? flag('--tickers') ?? 'ingest/universe.csv';
   const dir = args[0] ?? 'public/data';
 
-  const universe = readFileSync(tickersFile, 'utf8').split('\n')
-    .map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+  const text = readFileSync(universeFile, 'utf8');
+  const universe = universeFile.endsWith('.csv')
+    ? parseRegistry(text)
+    : text.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
   const cases = existsSync(casesFile) ? JSON.parse(readFileSync(casesFile, 'utf8')).cases : [];
   const data = load(dir);
   const baseline = baselineDir ? load(baselineDir) : null;

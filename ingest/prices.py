@@ -2,7 +2,10 @@
 prices.py — daily closes for the universe, into price_history.
 
     DATABASE_URL=... ./.venv/bin/python ingest/prices.py AAPL MSFT
-    DATABASE_URL=... ./.venv/bin/python ingest/prices.py --file ingest/tickers.txt
+    DATABASE_URL=... ./.venv/bin/python ingest/prices.py --file active.txt   # one ticker per line
+
+The refresh workflow passes the companies ingest.py actually loaded (the
+`company` table), never a quarantined or inactive one.
 
 Downloaded in ONE batched request rather than per ticker: yfinance fetches
 hundreds of symbols in a single call, and looping instead turns a 20-second
@@ -47,7 +50,7 @@ def main() -> int:
 
     tickers = read_tickers(sys.argv[1:])
     if not tickers:
-        sys.exit("usage: prices.py TICKER... | --file tickers.txt")
+        sys.exit("usage: prices.py TICKER... | --file <one ticker per line>")
 
     print(f"downloading {PERIOD} of daily closes for {len(tickers)} tickers ...")
     df = yf.download(

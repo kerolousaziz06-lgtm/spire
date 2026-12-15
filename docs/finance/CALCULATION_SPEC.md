@@ -723,7 +723,7 @@ No methodology was changed for these; each needs a decision with evidence.
   - a price observed within 7 days of the run date;
   - a price history reaching that window;
   - a sector.
-- **Partial coverage.** A gap above the threshold is listed and passes. In the candidate: AES has no recent price history, and FISV has no sector.
+- **Partial coverage.** A gap above the threshold is listed and passes. In the candidate: FISV has no sector. (AES, which had no recent price history, was acquired and delisted and is now recorded inactive; market data is fetched only for companies ingested. DATA_COVERAGE_SPEC §2.4.)
 - **Export gate.** `validate:data` repeats the coverage checks on the files. It also requires:
   - no price dated after the export;
   - each company file's price date and age to agree with the Screener and the export date.

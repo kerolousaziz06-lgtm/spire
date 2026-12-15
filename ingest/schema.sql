@@ -34,6 +34,42 @@ CREATE INDEX IF NOT EXISTS company_ticker_idx ON company (ticker);
 CREATE INDEX IF NOT EXISTS company_sic_idx    ON company (sic);
 
 
+-- What the run did with each company in ingest/universe.csv (Phase 3B).
+-- One row per registry entry; the company table holds only the processed
+-- ones. outcome: processed | quarantined | inactive | investigate. A
+-- quarantined company is left out of the dataset with its reason
+-- (universe.py); inactive and investigate are registry decisions, kept
+-- with their evidence. cik is NULL only for an unmapped ad-hoc ticker.
+CREATE TABLE IF NOT EXISTS universe_status (
+    cik             CHAR(10),
+    ticker          TEXT NOT NULL,
+    registry_status TEXT NOT NULL CHECK (registry_status IN ('active','inactive','investigate')),
+    outcome         TEXT NOT NULL CHECK (outcome IN ('processed','quarantined','inactive','investigate')),
+    reason          TEXT,
+    detail          TEXT,
+    since           DATE,
+    evidence        TEXT,
+    former_tickers  TEXT,
+    checked_at      DATE NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS universe_status_cik ON universe_status (cik) WHERE cik IS NOT NULL;
+
+-- How each concept was resolved for each company (ingest/resolver.py),
+-- rewritten with the company's facts on every ingest. Keeps the evidence
+-- for any figure that is not simply the filer's first-priority tag (an
+-- EPS-verified ProfitLoss, a compatible replacement, a component sum) and
+-- the reason a concept is missing, so exports can state both.
+--   method: priority | replacement | component_sum | eps_verified |
+--           derived_parent | incomplete | unresolved
+CREATE TABLE IF NOT EXISTS concept_resolution (
+  cik      CHAR(10) NOT NULL,
+  concept  TEXT     NOT NULL,
+  raw_tag  TEXT,                       -- NULL when unresolved
+  method   TEXT     NOT NULL,
+  note     TEXT     NOT NULL,
+  PRIMARY KEY (cik, concept)
+);
+
 -- DEVIATION 1 -- the spec's PRIMARY KEY cannot be created.
 --
 --   PRIMARY KEY (cik, concept, period_end, period_start, form)
@@ -53,21 +89,6 @@ CREATE INDEX IF NOT EXISTS company_sic_idx    ON company (sic);
 -- So: a surrogate key, plus a natural-key UNIQUE that includes accn and
 -- uses NULLS NOT DISTINCT (Postgres 15+) so two NULL period_starts
 -- collide as intended rather than silently allowing duplicate rows.
--- How each concept was resolved for each company (ingest/resolver.py),
--- rewritten with the company's facts on every ingest. Keeps the evidence
--- for any figure that is not simply the filer's first-priority tag (an
--- EPS-verified ProfitLoss, a compatible replacement, a component sum) and
--- the reason a concept is missing, so exports can state both.
---   method: priority | replacement | component_sum | eps_verified |
---           derived_parent | incomplete | unresolved
-CREATE TABLE IF NOT EXISTS concept_resolution (
-  cik      CHAR(10) NOT NULL,
-  concept  TEXT     NOT NULL,
-  raw_tag  TEXT,                       -- NULL when unresolved
-  method   TEXT     NOT NULL,
-  note     TEXT     NOT NULL,
-  PRIMARY KEY (cik, concept)
-);
 
 CREATE TABLE IF NOT EXISTS financial_fact (
   id           BIGSERIAL   PRIMARY KEY,

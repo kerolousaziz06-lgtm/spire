@@ -3,8 +3,9 @@
 //
 //   npm run fixture:dataset -- <dir> [--fault <name>]
 //
-// Writes screener.json, sectors.json, growth.json, companies/*.json, plus
-// tickers.txt and cases.json for validate-data's --tickers and --cases.
+// Writes screener.json, sectors.json, growth.json, universe.json,
+// companies/*.json, plus universe.csv and cases.json for validate-data's
+// --universe and --cases.
 // The CI publication-gate job (.github/workflows/verify.yml) runs the
 // refresh workflow's validation command on these files: a valid set must
 // pass and a deliberately broken one must be refused, with no database,
@@ -14,11 +15,13 @@
 //   market-outage  every price, market cap and company-file price missing,
 //                  as after a failed Yahoo fetch
 //   negative-de    a negative-equity company exported with a negative D/E
+//   silent-drop    a company missing from the export with no recorded
+//                  outcome (neither quarantined nor inactive)
 // ============================================================
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { type Dataset } from './verify/data-checks';
-import { CASES, dataset } from './verify/fixture-dataset';
+import { CASES, dataset, registryOf } from './verify/fixture-dataset';
 
 const FAULTS: Record<string, (d: Dataset) => void> = {
   'market-outage': (d) => {
@@ -33,6 +36,10 @@ const FAULTS: Record<string, (d: Dataset) => void> = {
     const r = d.screener.rows[0];
     r.equity = -500;
     r.debt_to_equity = r.total_debt / r.equity;
+  },
+  'silent-drop': (d) => {
+    const t = d.screener.rows.pop()!.ticker;
+    d.companies.delete(t);
   },
 };
 
@@ -51,6 +58,7 @@ if (out.includes(`${resolve('public')}`)) {
 }
 
 const d = dataset();
+const registry = registryOf(d);          // written before any fault
 if (fault) FAULTS[fault](d);
 mkdirSync(join(out, 'companies'), { recursive: true });
 const write = (f: string, v: unknown) => writeFileSync(join(out, f), JSON.stringify(v, null, 1));
@@ -59,6 +67,8 @@ write('sectors.json', { generated: d.screener.generated, count: d.sectors.sector
   min_peers: 3, small_sample_below: 10, sectors: d.sectors.sectors });
 write('growth.json', { generated: d.screener.generated, rows: d.growth.rows });
 for (const c of d.companies.values()) write(join('companies', `${c.ticker}.json`), c);
-writeFileSync(join(out, 'tickers.txt'), d.screener.rows.map((r) => r.ticker).join('\n') + '\n');
+write('universe.json', d.universe);
+writeFileSync(join(out, 'universe.csv'), ['cik,ticker,status,since,reason,evidence,former_tickers',
+  ...registry.map((e) => `${e.cik},${e.ticker},${e.status},,,,`)].join('\n') + '\n');
 write('cases.json', { cases: CASES });
 console.log(`wrote ${d.screener.rows.length} companies to ${out}${fault ? ` with fault ${fault}` : ''}`);

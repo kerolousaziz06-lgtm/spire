@@ -3,11 +3,14 @@
     python ingest/test_pipeline.py                     # resolver + SQL
     TEST_DATABASE_URL=postgres://... python ingest/test_pipeline.py
 
-Two parts, deterministic, no network:
+Three parts, deterministic, no network:
 
   1. Resolver (ingest/resolver.py) on synthetic SEC companyfacts.
   2. The SQL views (schema.sql, analytics.sql) on synthetic facts, in a
-     scratch schema created and dropped by this script. It never touches
+     scratch schema created and dropped by this script.
+  3. Universe lifecycle: ingest.py run end to end against a fake SEC (no
+     requests leave the process) into its own scratch schema, then the
+     database gate's universe checks (universe.py, validate_pipeline.py). It never touches
      the `public` schema, so it is safe on any database, but it needs one:
      TEST_DATABASE_URL must be set. There is no skip -- a run without the
      database fails, because a test that silently did not run is how the
@@ -478,6 +481,214 @@ def test_sql(dsn: str) -> None:
         conn.close()
 
 
+# ---------------------------------------------------------------------------
+# 3. Universe lifecycle
+# ---------------------------------------------------------------------------
+AES_CIK = "0000874761"
+AES_SUBMISSIONS = {"filings": {"recent": {
+    "form": ["15-15D", "15-12G", "EFFECT", "8-K", "25-NSE", "10-Q"],
+    "filingDate": ["2026-12-14", "2026-12-14", "2026-12-07", "2026-12-02", "2026-12-02", "2026-11-03"],
+    "items": ["", "", "", "2.01,3.01,3.03,5.01,5.02,5.03,7.01,9.01", "", ""],
+    "accessionNumber": ["0001140361-26-047888", "0001140361-26-047885", "x", "0001140361-26-046489",
+                        "0000876661-26-000979", "0000874761-26-000156"]}}}
+
+
+def test_universe(dsn: str) -> None:
+    global section
+    import psycopg2
+    section = "universe"
+    print("\n3. universe lifecycle and quarantine")
+    os.environ.setdefault("SEC_CONTACT", "fixture-only")      # never sent: _get is replaced
+    import universe as U
+    import ingest as I
+    import validate_pipeline as V
+
+    # --- registry: a lifecycle claim needs its evidence -------------------
+    head = "cik,ticker,status,since,reason,evidence,former_tickers\n"
+    def reg_error(body):
+        try:
+            U.parse_registry([head, *body])
+            return None
+        except U.RegistryError as e:
+            return str(e)
+    check("registry: inactive without evidence is refused",
+          bool(reg_error(["0000874761,AES,inactive,2026-12-02,acquired,,\n"])))
+    check("registry: a CIK listed twice is refused",
+          bool(reg_error(["0000000001,AAA,active,,,,\n", "0000000001,BBB,active,,,,\n"])))
+    check("registry: an unknown status is refused",
+          bool(reg_error(["0000000001,AAA,delisted,,,,\n"])))
+    check("registry: a ticker change without evidence is refused",
+          bool(reg_error(["0000000001,NEW,active,,,,OLD\n"])))
+    check("the committed registry parses: 189 companies, AES inactive with evidence",
+          (lambda e: len(e) == 189 and [x.status for x in e if x.ticker == "AES"] == ["inactive"]
+           and all(x.evidence for x in e if x.status != "active"))(U.read_registry(str(HERE / "universe.csv"))))
+    leads = U.lifecycle_signals(AES_SUBMISSIONS, since="2025-12-15")
+    check("lifecycle leads: Forms 15 and 25 and 8-K items 2.01/3.01 are listed, other filings are not",
+          any("25-NSE" in l for l in leads) and any("15-12G" in l for l in leads)
+          and any("8-K items" in l for l in leads) and not any("EFFECT" in l or "10-Q" in l for l in leads), str(leads))
+
+    # --- end to end: ingest.main against a fake SEC -----------------------
+    base = psycopg2.connect(dsn)
+    base.autocommit = True
+    bc = base.cursor()
+    sep = "&" if "?" in dsn else "?"
+    scoped = f"{dsn}{sep}options=-csearch_path%3Dlifecycle_test"
+    os.environ["DATABASE_URL"] = scoped
+
+    N = 100                                   # 2% of 100 allows 2 held back
+    names = [f"T{i:03d}" for i in range(N - 1)] + ["AES"]
+    ciks = {t: f"{i + 1:010d}" for i, t in enumerate(names)}
+    ciks["AES"] = AES_CIK
+
+    def entries(**over):
+        out = []
+        for t in names:
+            e = U.Entry(ciks[t], t)
+            if t in over:
+                e = U.Entry(ciks[t], **over[t])
+            out.append(e)
+        return out
+
+    def scenario(reg, tmap, facts_fail=(), shell=(), subs=None):
+        bc.execute("DROP SCHEMA IF EXISTS lifecycle_test CASCADE; CREATE SCHEMA lifecycle_test;")
+        bc.execute("SET search_path TO lifecycle_test")
+        bc.execute((HERE / "schema.sql").read_text())
+        bc.execute("SET search_path TO public")
+        requested = []
+
+        class Resp:
+            def __init__(self, o): self.o = o
+            def json(self): return self.o
+
+        def fake_get(url):
+            requested.append(url)
+            if url == I.TICKER_MAP_URL:
+                return None if tmap is None else Resp({str(i): {"cik_str": int(c), "ticker": t, "title": t}
+                                                       for i, (t, c) in enumerate(tmap.items())})
+            cik = url.rsplit("CIK", 1)[1].split(".")[0]
+            if "/submissions/" in url:
+                return Resp((subs or {}).get(cik, {"name": cik, "sic": "1000", "filings": {"recent": {}}}))
+            return None if cik in facts_fail else Resp({"facts": {"us-gaap": {}}})
+
+        def fake_load(conn, c, facts):
+            # The real load's effect on the database (inside the caller's
+            # transaction), so a quarantine rollback is exercised for real.
+            with conn.cursor() as cur:
+                cur.execute("INSERT INTO company (cik, ticker, name, sic) VALUES (%s,%s,%s,%s)",
+                            (c.cik, c.ticker, c.name, c.sic))
+            return 400, [], [], (["only 12 facts (expected >250)"] if c.cik in shell else [])
+
+        saved = (I._get, I.load)
+        I._get, I.load = fake_get, fake_load
+        import io, contextlib
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                code = I.main(reg)
+        finally:
+            I._get, I.load = saved
+        bc.execute("SET search_path TO lifecycle_test")
+        bc.execute("SELECT ticker, outcome, reason, coalesce(detail,''), registry_status FROM universe_status")
+        st = {r[0]: r[1:] for r in bc.fetchall()}
+        bc.execute("SELECT ticker FROM company")
+        loaded = {r[0] for r in bc.fetchall()}
+        facts_req = [u for u in requested if "companyfacts" in u]
+        gate = V.universe_offenders(bc, reg)[0] + V.ceiling_offenders(bc, reg)[0]
+        bc.execute("SET search_path TO public")
+        return code, st, loaded, facts_req, gate
+
+    live_map = {t: ciks[t] for t in names if t != "AES"}     # SEC's map without AES, as on 2026-12-15
+    subs = {AES_CIK: AES_SUBMISSIONS}
+
+    try:
+        # The original failure: AES active in the registry, missing from the map.
+        code, st, loaded, freq, gate = scenario(entries(), live_map, subs=subs)
+        check("AES missing from the ticker map: the run continues (exit 0) instead of stopping the refresh",
+              code == 0, f"exit {code}")
+        check("AES is quarantined as unmapped, not reclassified as delisted",
+              st.get("AES", ("",))[0] == "quarantined" and st["AES"][1] == "unmapped" and st["AES"][3] == "active", str(st.get("AES")))
+        check("the quarantine records the lifecycle filings for review (Forms 25-NSE and 15-12G)",
+              "25-NSE" in st["AES"][2] and "15-12G" in st["AES"][2], st["AES"][2])
+        check("AES is not in the active dataset; the other 99 are", "AES" not in loaded and len(loaded) == 99)
+        check("the database gate reconciles it: 99 processed + 1 quarantined, within the ceiling", gate == [], str(gate))
+
+        # The recommended treatment: AES verified inactive.
+        aes_inactive = dict(status="inactive", since="2026-12-02", reason="acquired; delisted",
+                            evidence="8-K 2.01/3.01; Form 25-NSE; Form 15-12G", ticker="AES")
+        code, st, loaded, freq, gate = scenario(entries(AES=aes_inactive), live_map, subs=subs)
+        check("verified delisting: AES recorded inactive with its evidence, never fetched, nothing held back",
+              code == 0 and st["AES"][0] == "inactive" and not any(AES_CIK in u for u in freq)
+              and "AES" not in loaded and gate == [], f"{code} {st.get('AES')} {gate}")
+
+        # Ticker change, CIK unchanged.
+        m = dict(live_map); m.pop("T001"); m["NEW1"] = ciks["T001"]
+        code, st, loaded, freq, gate = scenario(entries(AES=aes_inactive), m)
+        check("unverified ticker change: quarantined, the new ticker named, not renamed automatically",
+              code == 0 and st["T001"][:2] == ("quarantined", "ticker_change_unverified") and "NEW1" in st["T001"][2]
+              and not {"T001", "NEW1"} & loaded, str(st.get("T001")))
+        reg = entries(AES=aes_inactive, T001=dict(ticker="NEW1", since="2026-11-01", reason="ticker change",
+                                                  evidence="8-K item 5.03", former_tickers=("T001",)))
+        code, st, loaded, freq, gate = scenario(reg, m)
+        check("verified ticker change: processed under the new ticker, same CIK", code == 0
+              and st.get("NEW1", ("",))[0] == "processed" and "NEW1" in loaded and gate == [], f"{st.get('NEW1')} {gate}")
+
+        # Identity: a ticker now pointing at another company; a registry entry under investigation.
+        m = dict(live_map); m["T002"] = "0009999999"
+        code, st, loaded, freq, gate = scenario(entries(AES=aes_inactive), m)
+        check("ticker reused by another CIK: quarantined as identity_conflict and not fetched",
+              st["T002"][:2] == ("quarantined", "identity_conflict") and not any("0009999999" in u for u in freq)
+              and "T002" not in loaded and code == 0)
+        code, st, loaded, freq, gate = scenario(
+            entries(AES=aes_inactive, T003=dict(ticker="T003", status="investigate", since="2026-12-15",
+                                                reason="identity unresolved", evidence="two CIKs claim it")), live_map)
+        check("an unresolved identity is excluded and counted as held back", code == 0
+              and st["T003"][0] == "investigate" and "T003" not in loaded and gate == [])
+
+        # Company-level retrieval and history failures.
+        code, st, loaded, freq, gate = scenario(entries(AES=aes_inactive), live_map, facts_fail={ciks["T004"]})
+        check("temporary retrieval failure: one company quarantined, the run continues",
+              code == 0 and st["T004"][:2] == ("quarantined", "retrieval_failed") and len(loaded) == 98 and gate == [])
+        code, st, loaded, freq, gate = scenario(entries(AES=aes_inactive), live_map, shell={ciks["T005"]})
+        check("shell-like history: quarantined and its rows rolled back",
+              code == 0 and st["T005"][:2] == ("quarantined", "incomplete_history") and "T005" not in loaded)
+
+        # Systemic failures still block.
+        m = {t: c for i, (t, c) in enumerate(live_map.items()) if i % 3}
+        code, st, loaded, freq, gate = scenario(entries(AES=aes_inactive), m)
+        check("widespread ticker-map failure (a third unmapped): exit 1, nothing fetched, nothing loaded",
+              code == 1 and not freq and not loaded, f"exit {code}, {len(freq)} fetched")
+        code, st, loaded, freq, gate = scenario(entries(AES=aes_inactive), None)
+        check("ticker map unavailable: exit 1", code == 1 and not loaded)
+        code, st, loaded, freq, gate = scenario(entries(AES=aes_inactive), live_map,
+                                                facts_fail={ciks["T006"], ciks["T007"], ciks["T008"]})
+        check("three retrieval failures of 99 (ceiling 1): quarantine ceiling exceeded, exit 1",
+              code == 1, f"exit {code}")
+        check("...and the database gate fails the same state", bool(gate), str(gate))
+        code, st, loaded, freq, gate = scenario(U.adhoc(["T000", "ZZZZ"]), live_map)
+        check("ad-hoc ticker list: an unknown ticker still fails the run (no ceiling to absorb it)", code == 1)
+
+        # Quarantine never masks an integrity failure, or a quarantined company left in the dataset.
+        code, st, loaded, freq, gate = scenario(entries(), live_map, subs=subs)
+        bc.execute("SET search_path TO lifecycle_test")
+        bc.execute("INSERT INTO company (cik, ticker, name) VALUES (%s, 'AES', 'AES')", (AES_CIK,))
+        leak = V.universe_offenders(bc, entries())[0]
+        bc.execute("DELETE FROM company WHERE cik = %s", (AES_CIK,))
+        bc.execute("INSERT INTO financial_fact (cik, concept, raw_tag, period_start, period_end, value, form, accn, filed_date) "
+                   "VALUES (%s, 'net_income', 'us-gaap:NetIncomeLoss', '2026-01-01', '2026-03-31', 1, 'DEF 14A', 'a', '2026-04-01')",
+                   (ciks["T000"],))
+        forms_sql = dict(V.CHECKS)["only financial-statement filings are loaded"]
+        bc.execute(forms_sql)
+        forms_bad = bc.fetchall()
+        quiet = V.universe_offenders(bc, entries())[0] + V.ceiling_offenders(bc, entries())[0]
+        bc.execute("SET search_path TO public")
+        check("a quarantined company found in the active dataset fails the gate", bool(leak), str(leak))
+        check("a financial integrity failure still fails while the universe reconciles",
+              bool(forms_bad) and quiet == [], f"{forms_bad} {quiet}")
+    finally:
+        bc.execute("SET search_path TO public")
+        bc.execute("DROP SCHEMA IF EXISTS lifecycle_test CASCADE")
+        base.close()
+
+
 def main() -> int:
     test_resolver()
     dsn = os.environ.get("TEST_DATABASE_URL")
@@ -486,6 +697,7 @@ def main() -> int:
         results.append(("sql", "SQL fixtures ran", False))
     else:
         test_sql(dsn)
+        test_universe(dsn)
     failed = [r for r in results if not r[2]]
     print(f"\nassertions  {len(results)}   passed {len(results) - len(failed)}   failed {len(failed)}")
     for s, n, _ in failed:

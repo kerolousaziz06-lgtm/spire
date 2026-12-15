@@ -98,10 +98,10 @@ These are the working decisions. Each lists the technical implication and anythi
 
 ### 2.6 Company universe
 
-**Decision:** keep the current 189 companies. Prioritise data integrity, reporting consistency and sector coverage before expanding.
+**Decision:** keep the current 189 companies. Prioritise data integrity, reporting consistency and sector coverage before expanding. Companies leave only through a documented lifecycle change: AES was acquired and delisted in December 2026 and is recorded `inactive`, so 188 are active (DATA_COVERAGE_SPEC §2.4).
 
 **Implications**
-- No change to `ingest/tickers.txt` in the near term.
+- No additions to `ingest/universe.csv` (which replaced `ingest/tickers.txt`) in the near term. A company is never deleted from it: it becomes `inactive` with evidence, and its last published figures are archived, not shown as current.
 - Fix stale TTM figures and add pipeline validation first (CALCULATION_SPEC §9).
 - Sector coverage gaps (Real Estate 1 company, Basic Materials 3, FISV with no sector) are documented. Every sector statistic exports its eligible count, and those from 3–9 companies are flagged `small_sample`: descriptive only, never called representative, never used for a strong/weak rating. Showing the count in the interface is Phase 3D.
 - Expansion is planned as Phase 3I (REMEDIATION_PLAN 1e; DATA_COVERAGE_SPEC): staged growth towards S&P 500 coverage and beyond, only with evidence-based concept mapping, incremental retrieval and per-company quarantine, and without relaxing any integrity rule.

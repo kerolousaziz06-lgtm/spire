@@ -49,7 +49,8 @@ export DATABASE_URL="postgres://spire@127.0.0.1:55432/spire"
 export SEC_CONTACT="you@example.com"   # required; SEC blocks a fake one
 
 psql "$DATABASE_URL" -f ingest/schema.sql
-ingest/.venv/bin/python ingest.py AAPL MSFT NVDA AMZN     # ~1s per company
+ingest/.venv/bin/python ingest/ingest.py --universe ingest/universe.csv   # the whole universe, ~3 min
+ingest/.venv/bin/python ingest.py AAPL MSFT NVDA AMZN     # or a few tickers, ~1s per company
 ingest/.venv/bin/python market.py --sql AAPL MSFT | psql "$DATABASE_URL"
 ```
 
@@ -91,10 +92,34 @@ says "enter the figures by hand", which is the same path a failed deploy takes.
 |---|---|
 | `schema.sql` | tables, `fact_current` (restatement resolution), `ttm`, `market_latest` |
 | `resolver.py` | normalized concept -> the XBRL tag a filer actually used |
-| `ingest.py` | fetch, resolve, load, then derive quarters |
+| `universe.csv` | the company universe, keyed by CIK, with lifecycle status and evidence |
+| `universe.py` | registry rules, quarantine reasons, the 2% ceiling, lifecycle leads |
+| `ingest.py` | plan from the registry and SEC's ticker map, fetch, resolve, load (or quarantine), record `universe_status`, then derive quarters |
 | `derive_quarters.sql` | discrete quarters from cumulative year-to-date periods |
 | `market.py` | price, market cap, beta via yfinance |
 | `explore_companyfacts.py` | prints a raw payload; read this before changing the resolver |
+
+## The universe and company lifecycle
+
+`universe.csv` is the universe. Each company is identified by its permanent
+SEC CIK; the ticker is only how SEC's map finds it.
+
+- **A company leaves the market** (acquired, delisted, deregistered): set
+  `status` to `inactive` with `since`, `reason` and `evidence` (accession
+  numbers of the 8-K, Form 25, Form 15). Never delete the row. The next
+  export archives its last published file as `archive/<CIK>.json`.
+- **A ticker changes** (same CIK): put the new ticker in `ticker` and the
+  old one in `former_tickers`, with `since`, `reason` and `evidence`.
+- **Identity unclear**: `status` `investigate`, with what is known. It counts
+  against the quarantine ceiling until resolved.
+
+A run never edits the registry. When a ticker vanishes from SEC's map, points
+at another CIK, or a fetch fails, `ingest.py` quarantines that one company,
+lists it in `universe.json` with the reason (and, for a vanished ticker, any
+recent Form 25 or 15 or 8-K item 2.01/3.01 as leads), and carries on. More
+than 2% of the expected universe held back, an unavailable or broadly failing
+ticker map, or a malformed registry stops the run before export.
+DATA_COVERAGE_SPEC §2.4 has the full policy.
 
 ## Integrity checks (Phase 3B)
 
@@ -133,7 +158,7 @@ To try the export gate without a database:
 ```bash
 npm run fixture:dataset -- /tmp/gate-ok
 npm run fixture:dataset -- /tmp/gate-bad --fault market-outage
-npm run validate:data -- /tmp/gate-bad --tickers /tmp/gate-bad/tickers.txt --cases /tmp/gate-bad/cases.json   # exit 1
+npm run validate:data -- /tmp/gate-bad --universe /tmp/gate-bad/universe.csv --cases /tmp/gate-bad/cases.json   # exit 1
 ```
 
 How each concept was resolved (priority tag, replacement, component sum,

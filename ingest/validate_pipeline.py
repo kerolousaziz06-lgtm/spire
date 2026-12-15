@@ -1,6 +1,6 @@
 """Database-level integrity checks, run after analytics.sql and before export.
 
-    DATABASE_URL=... python ingest/validate_pipeline.py [--tickers ingest/tickers.txt]
+    DATABASE_URL=... python ingest/validate_pipeline.py [--universe ingest/universe.csv]
 
 The export validator (scripts/validate-data.ts) can only see what the JSON
 files say. This checks what they cannot show: that every trailing-twelve-
@@ -23,6 +23,9 @@ import os
 import sys
 
 import psycopg2
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import universe as U  # noqa: E402
 
 STALE_DAYS = 400                 # resolver.py, schema.sql, mapCompany.ts
 STATEMENT_FORMS = ("10-K", "10-K/A", "10-Q", "10-Q/A",
@@ -185,28 +188,89 @@ CHECKS.append((f"market data present for at least {MARKET_MIN_COVERAGE:.0%} of c
                f"and observed within {MARKET_MAX_AGE_DAYS} days", market_offenders))
 
 
+def universe_offenders(cur, entries: list) -> tuple[list, list]:
+    """Expected universe = processed + quarantined + verified lifecycle changes.
+
+    Every registry company has exactly one recorded outcome that matches its
+    registry status; the company table holds exactly the processed ones,
+    under their registry ticker; every held-back company has a reason.
+    """
+    fails, notes = [], []
+    cur.execute("SELECT cik, ticker, registry_status, outcome, reason, detail FROM universe_status")
+    status = cur.fetchall()
+    cur.execute("SELECT cik, ticker FROM company")
+    loaded = {c: t for c, t in cur.fetchall()}
+    by_cik = {}
+    for cik, ticker, reg, outcome, reason, detail in status:
+        if cik in by_cik:
+            fails.append((ticker, "recorded twice"))
+        by_cik[cik] = (ticker, reg, outcome, reason, detail)
+    allowed_outcome = {"active": ("processed", "quarantined"),
+                       "inactive": ("inactive",), "investigate": ("investigate",)}
+    for e in entries:
+        got = by_cik.pop(e.cik, None)
+        if got is None:
+            fails.append((e.ticker, f"CIK {e.cik} has no recorded outcome this run"))
+            continue
+        ticker, reg, outcome, reason, detail = got
+        if ticker != e.ticker or reg != e.status:
+            fails.append((e.ticker, f"recorded as {ticker}/{reg}, registry says {e.ticker}/{e.status}"))
+        if outcome not in allowed_outcome[e.status]:
+            fails.append((e.ticker, f"{e.status} company recorded as {outcome}"))
+        if outcome == "processed":
+            if loaded.get(e.cik) != e.ticker:
+                fails.append((e.ticker, f"processed but the company table has {loaded.get(e.cik)!r}"))
+        elif e.cik in loaded:
+            fails.append((e.ticker, f"{outcome} company is in the active dataset"))
+        if outcome != "processed" and not (reason and detail):
+            fails.append((e.ticker, f"{outcome} without a reason and detail"))
+        if outcome in ("quarantined", "investigate"):
+            notes.append(f"held back {e.ticker} ({outcome}: {reason}): {detail}")
+    for cik, (ticker, *_rest) in by_cik.items():
+        fails.append((ticker, f"CIK {cik} recorded but not in the registry"))
+    for cik, ticker in loaded.items():
+        if cik not in {e.cik for e in entries}:
+            fails.append((ticker, f"CIK {cik} in the company table but not in the registry"))
+    return fails, notes
+
+
+def ceiling_offenders(cur, entries: list) -> tuple[list, list]:
+    expected = U.expected_count(entries)
+    allowed = U.allowed_quarantine(expected)
+    cur.execute("SELECT ticker FROM universe_status WHERE outcome IN ('quarantined','investigate') ORDER BY ticker")
+    held = [r[0] for r in cur.fetchall()]
+    note = [f"{len(held)} of {expected} expected companies held back (allowed {allowed})"]
+    if len(held) > allowed:
+        return [(f"{len(held)} held back, allowed {allowed} ({U.QUARANTINE_CEILING:.0%} of {expected})",
+                 ", ".join(held[:20]))], note
+    return [], note
+
+
 def main() -> int:
     dsn = os.environ.get("DATABASE_URL")
     if not dsn:
         print("DATABASE_URL is not set.", file=sys.stderr)
         return 2
     args = sys.argv[1:]
-    tickers_file = args[args.index("--tickers") + 1] if "--tickers" in args else "ingest/tickers.txt"
-    with open(tickers_file) as f:
-        expected = {l.strip() for l in f if l.strip() and not l.lstrip().startswith("#")}
+    registry = args[args.index("--universe") + 1] if "--universe" in args else "ingest/universe.csv"
+    try:
+        entries = U.read_registry(registry)
+    except (OSError, U.RegistryError) as e:
+        print(f"the universe registry cannot be used: {e}", file=sys.stderr)
+        return 2
 
     failed = 0
     conn = psycopg2.connect(dsn)
     conn.autocommit = True      # a failing check must not abort the others
     try:
         with conn.cursor() as cur:
-            cur.execute("SELECT ticker FROM company")
-            loaded = {r[0] for r in cur.fetchall()}
-            checks = CHECKS
-            missing = sorted(expected - loaded)
-            print(f"  {'PASS' if not missing else 'FAIL'}  every ticker in {tickers_file} was ingested"
-                  + (f"  ({len(missing)}: {', '.join(missing[:20])})" if missing else ""))
-            failed += bool(missing)
+            checks = [
+                (f"the universe reconciles with {registry}: processed + quarantined + "
+                 "verified lifecycle changes, each held-back company with its reason",
+                 lambda c: universe_offenders(c, entries)),
+                (f"no more than {U.QUARANTINE_CEILING:.0%} of the expected universe is held back",
+                 lambda c: ceiling_offenders(c, entries)),
+                *CHECKS]
             for name, sql in checks:
                 try:
                     if callable(sql):
@@ -229,7 +293,7 @@ def main() -> int:
                 failed += bool(bad)
     finally:
         conn.close()
-    total = len(CHECKS) + 1
+    total = len(CHECKS) + 2
     print(f"\npipeline checks  {total}   passed {total - failed}   failed {failed}")
     print("RESULT: PASS" if failed == 0 else "RESULT: FAIL")
     return 0 if failed == 0 else 1

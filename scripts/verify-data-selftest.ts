@@ -18,10 +18,10 @@
 // ============================================================
 import { createHarness, EXIT_ABORTED, EXIT_FAIL, EXIT_PASS } from './verify/harness';
 import { expectedChecks, validate, type Dataset, type Row } from './verify/data-checks';
-import { CASES, dataset, REF, UNIVERSE } from './verify/fixture-dataset';
+import { CASES, dataset, REF, registryOf, UNIVERSE, type Lifecycle } from './verify/fixture-dataset';
 import { mapCompany, type FactRow } from '../api/_lib/mapCompany';
 
-const MIN_ASSERTIONS = 67;
+const MIN_ASSERTIONS = 84;
 // An exception means verification did not run, not that it passed or failed.
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
@@ -106,7 +106,7 @@ const faults: Fault[] = [
     (d) => { R(d, 'AAA').net_margin_pct_in_sector = 0.25; }],
   ['percentile for a sector of one', 'in-sector percentiles rank eligible peers only, and only where >= 3',
     (d) => { R(d, 'EEE').net_margin_pct_in_sector = 0; }],
-  ['company dropped from the universe', 'universe matches ingest/tickers.txt',
+  ['company dropped from the universe', 'universe matches the registry: every active company published or quarantined, nothing else published',
     (d) => { d.screener.rows.splice(4, 1); d.companies.delete('EEE'); }],
   ['company file missing', 'every screener row has a company file',
     (d) => { d.companies.delete('DDD'); }],
@@ -148,7 +148,8 @@ for (const [what, ruleName, breakIt] of faults) {
   d.screener.rows.splice(0, 1);
   d.companies.delete('AAA');
   const { failed } = run(d, { baseline: base, universe: UNIVERSE.slice(1) });
-  say('catches: company lost against the baseline', failed.has('no company lost against the baseline'));
+  say('catches: company lost against the baseline with no recorded outcome',
+    failed.has('no company lost against the baseline without a recorded lifecycle outcome'));
 }
 {
   const { s } = run(dataset(), { cases: [] });
@@ -166,6 +167,94 @@ for (const [what, ruleName, breakIt] of faults) {
   const two = run(wide(2), { universe: all });
   say('two of 20 without a price (90%): failed fetch, does not pass',
     two.failed.has('a price observed within 7 days of the export, for at least 95% of companies'));
+}
+
+// ------------------------------------------------------------------
+// 1b. Universe lifecycle (ingest/universe.py, DATA_COVERAGE_SPEC §6.1, §6.5)
+// ------------------------------------------------------------------
+console.log('\n1b. universe lifecycle');
+h.section('1b. universe lifecycle and quarantine');
+{
+  const UNIV = {
+    reconcile: 'universe.json records every registry company once, with an outcome its status allows',
+    published: 'the Screener, company files and index hold exactly the processed companies',
+    ceiling: 'held-back companies within 2% of the expected universe, each with its reason',
+    inactive: 'inactive companies: dated evidence, nothing current, last published file archived unchanged',
+    lost: 'no company lost against the baseline without a recorded lifecycle outcome',
+    registry: 'universe matches the registry: every active company published or quarantined, nothing else published',
+  };
+  const q = (reason = 'unmapped', detail = 'not in SEC ticker map'): Partial<import('./verify/data-checks').UniverseRow> =>
+    ({ outcome: 'quarantined', reason, detail });
+  const gone = { registry_status: 'inactive', outcome: 'inactive', reason: 'acquired; delisted',
+    detail: 'acquired; delisted', since: '2026-12-02', evidence: '8-K items 2.01/3.01; Form 25-NSE; Form 15-12G' };
+  const runL = (lc: Lifecycle, wide = 0, extra: Partial<Parameters<typeof validate>[1]> = {},
+                breakIt?: (d: Dataset) => void) => {
+    const d = dataset(undefined, wide, lc);
+    const registry = registryOf(d);       // the registry, before any fault
+    breakIt?.(d);
+    return run(d, { universe: registry, ...extra });
+  };
+  const passes = (r: ReturnType<typeof run>) => r.s.exitCode === EXIT_PASS;
+  const show = (r: ReturnType<typeof run>) => { if (r.s.failed) for (const f of r.s.failures) console.log(`          ${f.name}`); };
+
+  // 155 expected companies: 2% allows 3 held back.
+  const one = runL({ F001: q() }, 150);
+  say('a single missing ticker mapping is quarantined; the rest publish', passes(one)); show(one);
+  const three = runL({ F001: q(), F002: q('retrieval_failed', 'SEC returned nothing'), F003: q('incomplete_history', 'shell') }, 150);
+  say('three held back of 155 (at the 2% ceiling) publishes', passes(three)); show(three);
+  const four = runL({ F001: q(), F002: q(), F003: q(), F004: q() }, 150);
+  say('four held back of 155 exceeds the ceiling and is refused', four.failed.has(UNIV.ceiling));
+  const inv = runL({ F001: q(), F002: q(), F003: q(),
+    F004: { registry_status: 'investigate', outcome: 'investigate', reason: 'identity', detail: 'two CIKs claim it' } }, 150);
+  say('an unresolved identity counts against the ceiling', inv.failed.has(UNIV.ceiling));
+  const small = runL({ AAA: q() });
+  say('with 5 companies, 2% allows none: one quarantine is refused', small.failed.has(UNIV.ceiling));
+  say('catches: quarantined without a reason',
+    runL({ F001: q('unmapped', '') }, 150).failed.has(UNIV.ceiling));
+  say('catches: quarantined company still published',
+    runL({ F001: q() }, 150, {}, (d) => { d.universe!.companies.find((u) => u.ticker === 'F002')!.outcome = 'quarantined';
+      d.universe!.companies.find((u) => u.ticker === 'F002')!.reason = 'unmapped';
+      d.universe!.companies.find((u) => u.ticker === 'F002')!.detail = 'x'; d.universe!.counts.processed--; d.universe!.counts.quarantined++; })
+      .failed.has(UNIV.published));
+  say('catches: registry company with no recorded outcome',
+    runL({}, 0, {}, (d) => { d.universe!.companies.pop(); d.universe!.count--; d.universe!.counts.processed--; d.universe!.expected--; })
+      .failed.has(UNIV.reconcile));
+  say('catches: export without universe.json', runL({}, 0, {}, (d) => { d.universe = null; }).failed.has(UNIV.reconcile));
+
+  // Verified delisting: excluded, evidence kept, last file archived unchanged.
+  const base = dataset();
+  const withArchive = (d: Dataset) => {
+    const u = d.universe!.companies.find((x) => x.ticker === 'EEE')!;
+    u.archive = `archive/${u.cik}.json`;
+    d.archive!.set(u.cik!, { cik: u.cik, ticker: 'EEE', status: 'inactive', since: gone.since, reason: gone.reason,
+      evidence: gone.evidence, archived_on: '2026-12-15', archived_from: 'companies/EEE.json',
+      last_published: JSON.parse(JSON.stringify(base.companies.get('EEE'))) });
+  };
+  const del = runL({ EEE: gone }, 0, { baseline: base }, withArchive);
+  say('a verified delisting leaves the active set with its evidence and archive', passes(del)); show(del);
+  say('catches: delisting without evidence', runL({ EEE: { ...gone, evidence: null } }, 0, { baseline: base }, withArchive).failed.has(UNIV.inactive));
+  say('catches: delisted company still presented as current',
+    runL({ EEE: gone }, 0, { baseline: base }, (d) => { withArchive(d); d.companies.set('EEE', base.companies.get('EEE')!); }).failed.has(UNIV.inactive));
+  say('catches: archived figures altered',
+    runL({ EEE: gone }, 0, { baseline: base }, (d) => { withArchive(d);
+      d.archive!.get(d.universe!.companies.find((x) => x.ticker === 'EEE')!.cik!).last_published.input.revenue = 1; }).failed.has(UNIV.inactive));
+  say('catches: last published file of a delisted company not archived',
+    runL({ EEE: gone }, 0, { baseline: base }).failed.has(UNIV.inactive));
+  say('catches: archive for a company that is not inactive',
+    runL({}, 0, {}, (d) => { d.archive!.set(d.universe!.companies[0].cik!, { status: 'inactive' }); }).failed.has(UNIV.inactive));
+  say('a delisted company missing from the Screener is not "lost"', !del.failed.has(UNIV.lost));
+
+  // Ticker change, same CIK: the new ticker publishes, the old one is accounted for.
+  const renamed = runL({ AAA: { ticker: 'ZZZ', former_tickers: 'AAA', since: '2026-11-01',
+    reason: 'ticker change', evidence: '8-K item 5.03' } }, 0,
+  { baseline: base, cases: [{ ticker: 'BBB', field: 'netIncome' }] }, (d) => {
+    const r = d.screener.rows.find((x) => x.ticker === 'AAA')!;
+    r.ticker = 'ZZZ';
+    const c = d.companies.get('AAA')!; d.companies.delete('AAA'); c.ticker = 'ZZZ'; d.companies.set('ZZZ', c);
+    for (const g of d.growth.rows) if (g.ticker === 'AAA') g.ticker = 'ZZZ';
+  });
+  say('a verified ticker change (same CIK) publishes under the new ticker and passes', passes(renamed));
+  if (renamed.s.failed) show(renamed);
 }
 
 // ------------------------------------------------------------------

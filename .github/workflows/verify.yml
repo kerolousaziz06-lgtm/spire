@@ -117,14 +117,14 @@ jobs:
         run: |
           D="$RUNNER_TEMP/invalid"
           code=0
-          npm run -s validate:data -- "$D" --tickers "$D/tickers.txt" --cases "$D/cases.json" || code=$?
+          npm run -s validate:data -- "$D" --universe "$D/universe.csv" --cases "$D/cases.json" || code=$?
           echo "validate:data exit code: $code"
           test "$code" -eq 1
 
       - name: Validate the dataset (the refresh workflow's gate)
         run: |
           D="$RUNNER_TEMP/$GATE_INPUT"
-          npm run validate:data -- "$D" --tickers "$D/tickers.txt" --cases "$D/cases.json"
+          npm run validate:data -- "$D" --universe "$D/universe.csv" --cases "$D/cases.json"
 
       - name: Publish (dry run, writes nothing)
         run: echo "gate passed for '$GATE_INPUT'; the refresh workflow would commit public/data here"

@@ -5,7 +5,8 @@
 // copy) and by write-fixture-dataset.ts (files on disk for the CI
 // publication-gate job). Never touches public/data.
 // ============================================================
-import { days, percentileCont, percentRank, type Company, type Dataset, type Row } from './data-checks';
+import { allowedHeldBack, days, percentileCont, percentRank, type Company, type Dataset,
+  type RegistryEntry, type Row, type UniverseFile, type UniverseRow } from './data-checks';
 
 // ------------------------------------------------------------------
 // A valid synthetic dataset: four companies in one sector, one alone.
@@ -109,12 +110,41 @@ function growth(rows: Row[]): Row[] {
   }
   return g;
 }
+/** Lifecycle outcomes by ticker. A company whose outcome is not
+ *  `processed` is left out of the published files, as the export does. */
+export type Lifecycle = Record<string, Partial<UniverseRow>>;
+export const cikOf = (i: number) => String(1000 + i).padStart(10, '0');
+
+function universeFor(all: string[], lifecycle: Lifecycle, generated: string): UniverseFile {
+  const companies: UniverseRow[] = all.map((ticker, i) => ({
+    cik: cikOf(i), ticker, registry_status: 'active', outcome: 'processed', reason: null, detail: null,
+    since: null, evidence: null, former_tickers: null, checked_at: generated, archive: null,
+    ...(lifecycle[ticker] ?? {}),
+  }));
+  const expected = companies.filter((u) => u.registry_status !== 'inactive').length;
+  const counts = Object.fromEntries(['processed', 'quarantined', 'inactive', 'investigate']
+    .map((k) => [k, companies.filter((u) => u.outcome === k).length]));
+  return { generated, count: companies.length, expected, ceiling: 0.02,
+    allowed_held_back: allowedHeldBack(expected), counts, companies };
+}
+
+/** The registry a dataset was built from (ingest/universe.csv). */
+export function registryOf(d: Dataset): RegistryEntry[] {
+  return d.universe!.companies.map((u) => ({
+    cik: u.cik ?? undefined, ticker: u.ticker, status: u.registry_status as RegistryEntry['status'],
+    since: u.since ?? undefined, reason: u.reason ?? undefined, evidence: u.evidence ?? undefined,
+    former: (u.former_tickers ?? '').split(';').filter(Boolean),
+  }));
+}
+
 /** `wide` adds that many companies in a sector of their own (F01, F02 ...),
  *  for coverage thresholds that a five-company set cannot express. */
-export function dataset(mutate?: (rows: Row[]) => void, wide = 0): Dataset {
-  const rows = [row('AAA', 'Tech', 1), row('BBB', 'Tech', 2), row('CCC', 'Tech', 3),
-                row('DDD', 'Tech', 4), row('EEE', 'Solo', 5)];
-  for (let i = 1; i <= wide; i++) rows.push(row(`F${String(i).padStart(2, '0')}`, 'Wide', 5 + i));
+export function dataset(mutate?: (rows: Row[]) => void, wide = 0, lifecycle: Lifecycle = {}): Dataset {
+  let rows = [row('AAA', 'Tech', 1), row('BBB', 'Tech', 2), row('CCC', 'Tech', 3),
+              row('DDD', 'Tech', 4), row('EEE', 'Solo', 5)];
+  for (let i = 1; i <= wide; i++) rows.push(row(`F${String(i).padStart(3, '0')}`, 'Wide', 5 + i));
+  const all = rows.map((r) => r.ticker as string);
+  rows = rows.filter((r) => (lifecycle[r.ticker]?.outcome ?? 'processed') === 'processed');
   mutate?.(rows);
   const g = growth(rows);
   rank(rows);
@@ -123,6 +153,9 @@ export function dataset(mutate?: (rows: Row[]) => void, wide = 0): Dataset {
     sectors: { sectors: sectors(rows) },
     growth: { rows: g },
     companies: new Map(rows.map((r) => [r.ticker, company(r)])),
+    universe: universeFor(all, lifecycle, '2026-12-15'),
+    archive: new Map(),
+    index: null,
   };
 }
 export const UNIVERSE = ['AAA', 'BBB', 'CCC', 'DDD', 'EEE'];
