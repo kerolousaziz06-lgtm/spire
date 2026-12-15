@@ -168,6 +168,7 @@ Estimates scale the measured 189-company figures linearly. They are not measurem
 - Share classes: one CIK, several tickers (GOOGL and GOOG). One company row; market cap across classes (R6).
 - Exclude by entity type and form history: funds, ETFs, trusts, SPACs before a business combination, and filers without 10-K/10-Q. Record every exclusion with its reason.
 - Keep the shell-CIK guard (minimum facts and history), reported rather than silently dropped.
+- A ticker that disappears from SEC's map (AES, December 2026: the scheduled refresh stopped with nothing published) needs a recorded decision: CIK pinned with a reason, or removed from the universe with its date. Today any unknown ticker stops the whole run. At scale this becomes a per-company quarantine entry (§6.5).
 - Foreign private issuers file 20-F/40-F under `ifrs-full`. The current `STATEMENT_FORMS` and us-gaap concept lists exclude them by design; supporting them is a separate decision.
 
 ### 6.2 Retrieval and incremental updates

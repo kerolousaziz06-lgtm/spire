@@ -266,7 +266,8 @@ Each phase is small and single-purpose. A phase is done only when its tests pass
   - **Committed data:** fails 21 of 42 export checks.
   - **Spot-checked against filings:** CAT, ABBV, WAT, MSFT and MA, plus MA, AVGO and ITW net income against EPS.
   - **Done-when met on the candidate:** the 47 cases are NULL or current, the consistency check passes, no exported D/E is negative.
-  - **CI:** a `publish-gate` job proves that a broken dataset is refused by the same validation the refresh runs.
+  - **CI:** passed on the feature branch (run 49657387929, `a990e97`); a `publish-gate` job proves that a broken dataset is refused by the same validation the refresh runs, and a temporary branch showed the dry-run publish skipped when the gate fails (run 49657433950, branch deleted).
+  - **Blocking the next refresh:** AES is no longer in SEC's ticker map, so the scheduled refresh on `main` failed on 2026-12-15 and published nothing. A decision on AES is needed before any refresh can publish (TESTING_STRATEGY §3.5).
   - **Open:** the candidate dataset is not committed or published, and a live refresh (SEC and Yahoo fetched in CI) has not been run.
 
 **1c. Input parsing, units and dates** (A13, D2)

@@ -109,6 +109,15 @@ Check the result with `echo $?` after `npm run verify:math`: it should print 0. 
 
 `npm run verify:harness` (`scripts/verify-harness-selftest.ts`) repeats the pass, fail, minimum-count, non-boolean and diagnostic cases on every CI run, so the suite itself never needs to contain a failing check.
 
+### 3.4.1 Publication gate on GitHub Actions (Phase 3B)
+
+| Run | Commit | Result |
+|---|---|---|
+| 49657387929 | `a990e97` (Phase 3B) | success. The jobs:<ul><li>`verify`: tsc, harness, `verify:math` 123/123, `verify:data` 67/67, build</li><li>`pipeline-fixtures`: 54/54 on its own Postgres 16</li><li>`publish-gate`: the broken dataset refused with exit 1 (38 of 42 passed); the valid one 42/42; the dry-run publish ran</li></ul> |
+| 49657433950 | `cf8354c` on the temporary branch `ci-demo/phase3b-gate-failure` (the gate fed the broken dataset; deleted afterwards, never merged) | failure. `publish-gate` failed at "Validate the dataset", which exited 1 naming four rules (price within 7 days, sector table, medians, small samples), and "Publish (dry run)" was **skipped**. `verify` and `pipeline-fixtures` passed. |
+
+The job has `contents: read`, no secrets and no database, and writes only to the runner's temporary directory, so neither run could publish data.
+
 ### 3.5 Remaining limitations
 
 - **`verify.yml` exists only on the feature branch until it is merged.** `main` does not run it yet. The weekly `refresh-data.yml` change has not run on GitHub either: it runs only from `main` (schedule) or on manual dispatch, and neither was triggered.
@@ -116,6 +125,8 @@ Check the result with `echo $?` after `npm run verify:math`: it should print 0. 
 - **Section A benchmarks are printed, not asserted.** The 6.03% annualized return, the LBO 13.65% → 20.64% IRRs and the 2008 trough figures are shown next to the CLAUDE.md values but no `check()` compares them. The default-mix trough prints −39.30% against a CLAUDE.md note of −23%. Turning these into assertions needs the expected values confirmed first (§6).
 - **One soft comparison.** In section K, "overall rate differs from the mean of monthly rates" prints `inconclusive` instead of failing when the two coincide. It was a diagnostic before Phase 3A and stays one.
 - **The weekly job checks the engines, not the data.** `verify:math` uses fixtures and does not read `public/data`. Validating the refreshed files is §4.5 (Phase 3B).
+- **The Phase 3B refresh has not run on GitHub.** It runs only from `main` or on manual dispatch, and neither was triggered. The publication gate was exercised on synthetic data (§3.4.1) and on the isolated candidate, not in a live refresh.
+- **The scheduled refresh on `main` failed on 2026-12-15** (run at 01:25 UTC, before any Phase 3B push). SEC's ticker map no longer lists AES, `ingest.py` counts the unknown ticker as a failure and exits 1, and the step stops. That is the intended safe outcome: nothing was published and the 2026-12-07 data stayed. The Phase 3B code behaves the same way. The next scheduled refresh will fail again until AES is resolved in `ingest/tickers.txt`, a universe decision for the product owner (DATA_COVERAGE_SPEC §6.1). The isolated candidate used a cached ticker map that still contains AES.
 - **`scripts/` is not type-checked** by `tsc -b`.
 - The engine coverage gaps listed in §1 ("Not covered") are unchanged.
 
