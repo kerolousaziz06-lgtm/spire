@@ -7,11 +7,16 @@
 // computed — there is no second implementation to drift from them.
 // ============================================================
 import type { ScreenerRow, SectorComp } from './screener';
+import { parseIsoDate } from './dates';
 
 const DATA_ROOT = '/data';
 
 export type ScreenerData = {
+  /** The day the export ran. Not the date of any price or filing. */
   generated: string;
+  /** The most recent price observation in the rows, when the dataset
+   *  carries per-row price dates (Phase 3B exports do; older ones do not). */
+  latestPrice: string | null;
   rows: ScreenerRow[];
   sectors: SectorComp[];
 };
@@ -82,6 +87,17 @@ function reviveSector(raw: unknown): SectorComp | null {
   };
 }
 
+/** The most recent valid `price_as_of` among raw rows, or null when no row
+ *  carries one (exports before Phase 3B). ISO dates sort as strings. */
+export function latestPriceDate(rowsRaw: unknown[]): string | null {
+  let latest: string | null = null;
+  for (const r of rowsRaw) {
+    const d = r && typeof r === 'object' ? (r as Record<string, unknown>).price_as_of : null;
+    if (typeof d === 'string' && parseIsoDate(d) && (latest === null || d > latest)) latest = d;
+  }
+  return latest;
+}
+
 async function getJson(path: string): Promise<unknown | null> {
   try {
     const res = await fetch(`${DATA_ROOT}/${path}`);
@@ -115,5 +131,5 @@ export async function loadScreenerData(): Promise<ScreenerData | null> {
   const generated = typeof (s as { generated?: unknown }).generated === 'string'
     ? (s as { generated: string }).generated : '';
 
-  return { generated, rows, sectors };
+  return { generated, latestPrice: latestPriceDate(rowsRaw), rows, sectors };
 }

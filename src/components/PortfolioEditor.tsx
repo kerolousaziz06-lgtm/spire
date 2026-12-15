@@ -12,7 +12,9 @@
 // ============================================================
 import { useState, useEffect } from 'react';
 import { ASSETS, ASSET_BY_ID, type Holding } from '../lib/assets';
-import { fmtMoney, fmtInputCommas, parseMoneyInput } from '../lib/format';
+import { fmtMoney } from '../lib/format';
+import { NumericInput } from './NumericInput';
+import { nonNegative } from '../lib/numberInput';
 import './PortfolioEditor.css';
 
 type Props = {
@@ -93,15 +95,16 @@ export function PortfolioEditor({ holdings, onSave, onClose }: Props) {
                 <div className="pe-controls">
                   <div className="pe-input-wrap">
                     <span className="pe-currency">$</span>
-                    {/* text input (not number) so we can show commas */}
-                    <input
+                    {/* Text, not a number input, so it can show commas. An
+                        empty or unreadable entry keeps the last amount and
+                        says so; it is no longer stored as $0. */}
+                    <NumericInput
                       className="pe-input tabular"
-                      type="text"
-                      inputMode="numeric"
-                      value={fmtInputCommas(h.dollars)}
+                      value={h.dollars}
+                      validate={nonNegative}
                       placeholder="0"
-                      onChange={(e) => setDollars(h.assetId, parseMoneyInput(e.target.value))}
-                      aria-label={`${asset.name} dollar amount`}
+                      ariaLabel={`${asset.name} dollar amount`}
+                      onCommit={(v) => v !== null && setDollars(h.assetId, v)}
                     />
                   </div>
 

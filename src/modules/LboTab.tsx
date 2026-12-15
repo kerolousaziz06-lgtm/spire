@@ -10,6 +10,7 @@ import { useMemo, useState, useEffect } from 'react';
 import { missingFields, type CompanyInput, type CompanyField } from '../lib/analysis';
 import { MissingData } from '../components/MissingData';
 import { runLbo, type LboInput } from '../lib/lbo';
+import { fmtStatement } from '../lib/format';
 import { Card } from '../components/Card';
 import './LboTab.css';
 
@@ -45,7 +46,8 @@ export function LboTab({ input }: { input: CompanyInput }) {
   const irrHealth = r.irr >= 0.20 ? 'good' : r.irr >= 0.12 ? 'ok' : 'bad';
   const irrWord = irrHealth === 'good' ? 'Strong' : irrHealth === 'ok' ? 'Modest' : 'Weak';
 
-  const money = (n: number) => (n < 0 ? '-$' : '$') + Math.abs(n).toFixed(0);
+  // LBO figures are in the display unit, like the inputs they come from.
+  const money = (n: number) => fmtStatement(n, 0);
 
   // attribution bridge widths
   const gain = r.exitEquity - r.entryEquity;
@@ -80,7 +82,7 @@ export function LboTab({ input }: { input: CompanyInput }) {
             <div className="lbo-moic-label">MONEY MULTIPLE</div>
             <div className="lbo-moic tabular">{r.moic.toFixed(2)}×</div>
             <div className="lbo-moic-note">
-              ${r.entryEquity.toFixed(0)} in → ${r.exitEquity.toFixed(0)} out
+              {money(r.entryEquity)} in → {money(r.exitEquity)} out
             </div>
           </div>
         </div>
@@ -113,7 +115,7 @@ export function LboTab({ input }: { input: CompanyInput }) {
             hint="blended cost of the debt" />
         </div>
         <div className="lbo-entry-note">
-          Entry EBITDA <strong className="tabular">${baseEbitda.toFixed(0)}</strong>
+          Entry EBITDA <strong className="tabular">{money(baseEbitda)}</strong>
           <em> (operating income + ~15% D&amp;A add-back, from your inputs)</em>
         </div>
       </Card>
@@ -159,16 +161,16 @@ export function LboTab({ input }: { input: CompanyInput }) {
             </thead>
             <tbody>
               <tr className="lbo-table-entry">
-                <td>Entry</td><td className="tabular">${r.schedule[0] ? (r.entryEV / entryMultiple).toFixed(0) : '—'}</td>
-                <td>—</td><td>—</td><td className="tabular">${r.entryDebt.toFixed(0)}</td>
+                <td>Entry</td><td className="tabular">{r.schedule[0] ? money(r.entryEV / entryMultiple) : '—'}</td>
+                <td>—</td><td>—</td><td className="tabular">{money(r.entryDebt)}</td>
               </tr>
               {r.schedule.map((y) => (
                 <tr key={y.year}>
                   <td>Y{y.year}</td>
-                  <td className="tabular">${y.ebitda.toFixed(0)}</td>
-                  <td className="tabular">${y.interest.toFixed(0)}</td>
-                  <td className="tabular">${y.fcfForPaydown.toFixed(0)}</td>
-                  <td className="tabular">${y.debtEnd.toFixed(0)}</td>
+                  <td className="tabular">{money(y.ebitda)}</td>
+                  <td className="tabular">{money(y.interest)}</td>
+                  <td className="tabular">{money(y.fcfForPaydown)}</td>
+                  <td className="tabular">{money(y.debtEnd)}</td>
                 </tr>
               ))}
             </tbody>

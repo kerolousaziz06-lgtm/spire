@@ -9,7 +9,7 @@
 import { useState } from 'react';
 import { FIELD_HINTS, FIELD_LABELS, OPTIONAL_FIELDS, reconcile, type CompanyInput, type CompanyField } from '../lib/analysis';
 import { TickerFill } from './TickerFill';
-import { fmtFieldValue, unitSuffix } from '../lib/format';
+import { decideInput, editValue, fmtFieldValue, fieldUnitLabel } from '../lib/format';
 import './InputSidebar.css';
 
 type Props = {
@@ -65,6 +65,15 @@ export function InputSidebar({ input, onChange, onReset, collapsed, onToggle, au
   //
   // Formatting is display only and is never written back.
   const [editing, setEditing] = useState<{ key: CompanyField; draft: string } | null>(null);
+  // An entry that could not be read, per field, shown in place of the
+  // field's hint until it is corrected. The stored value is left alone.
+  const [unread, setUnread] = useState<Partial<Record<CompanyField, string>>>({});
+  const setUnreadFor = (key: CompanyField, message: string | null) =>
+    setUnread((u) => {
+      const next = { ...u };
+      if (message) next[key] = message; else delete next[key];
+      return next;
+    });
 
   // Which fields take part in a failed check, and the first message for
   // each. Shown inline so the user is sent to the number to fix rather
@@ -83,21 +92,27 @@ export function InputSidebar({ input, onChange, onReset, collapsed, onToggle, au
   // A cleared field becomes null, NOT 0. Coercing to 0 used to make
   // "I haven't found this yet" indistinguishable from "this is genuinely
   // zero", and every metric downstream was computed from the 0.
+  //
+  // Parsing follows the Number format setting (numberInput.ts). The old
+  // code guessed the decimal mark from the LAST separator, so a pasted
+  // "331,839" was stored as 331.839 and "(4,200)" as +4.2. A half-typed
+  // number keeps the previous value; an unreadable one keeps it and says so.
+  // Whether a negative makes sense for a field is reconcile()'s job, which
+  // flags it beside the field, so every sign is accepted here.
   function setField(key: CompanyField, raw: string) {
-    // Strip grouping separators so a pasted "331,839" parses. Both
-    // locales are handled: en-US groups with "," and de-DE with ".", so
-    // the decimal mark is whichever separator appears LAST.
-    const trimmed = raw.trim();
-    if (trimmed === '') { onChange({ ...input, [key]: null }); return; }
-    const lastComma = trimmed.lastIndexOf(',');
-    const lastDot = trimmed.lastIndexOf('.');
-    const decimalMark = lastComma > lastDot ? ',' : '.';
-    const cleaned = trimmed
-      .replace(decimalMark === ',' ? /\./g : /,/g, '')
-      .replace(',', '.')
-      .replace(/[^0-9.\-]/g, '');
-    const n = parseFloat(cleaned);
-    onChange({ ...input, [key]: Number.isFinite(n) ? n : null });
+    const d = decideInput(raw, { allowEmpty: true });
+    if (d.action === 'commit') { setUnreadFor(key, null); onChange({ ...input, [key]: d.value }); }
+    else if (d.action === 'reject') setUnreadFor(key, d.message);
+    else setUnreadFor(key, null);
+  }
+
+  function finishField(key: CompanyField, raw: string) {
+    const d = decideInput(raw, { allowEmpty: true, final: true });
+    if (d.action === 'reject') {
+      const v = input[key];
+      setUnreadFor(key, `${d.message} Still using ${v === null ? 'no value' : fmtFieldValue(v)}.`);
+    }
+    setEditing(null);
   }
 
   if (collapsed) {
@@ -145,7 +160,9 @@ export function InputSidebar({ input, onChange, onReset, collapsed, onToggle, au
         {GROUPS[group].fields.map((key) => {
           const optional = OPTIONAL_FIELDS.has(key);
           const blank = input[key] === null;
-          const flag = flagged.get(key);
+          const flag = unread[key]
+            ? { severity: 'error' as const, message: unread[key] as string }
+            : flagged.get(key);
           return (
             <label className="isb-field" key={key}>
               <span className="isb-label">
@@ -170,10 +187,10 @@ export function InputSidebar({ input, onChange, onReset, collapsed, onToggle, au
                   // inside the old value rather than replacing it.
                   // Re-select once the swap has painted.
                   const el = e.currentTarget;
-                  setEditing({ key, draft: String(input[key] ?? '') });
+                  setEditing({ key, draft: input[key] === null ? '' : editValue(input[key] as number) });
                   requestAnimationFrame(() => el.select());
                 }}
-                onBlur={() => setEditing(null)}
+                onBlur={(e) => finishField(key, e.currentTarget.value)}
                 onChange={(e) => {
                   setEditing({ key, draft: e.target.value });
                   setField(key, e.target.value);
@@ -182,9 +199,10 @@ export function InputSidebar({ input, onChange, onReset, collapsed, onToggle, au
                 aria-describedby={`hint-${key}`}
               />
               {/* The unit these figures are in. Without it a bare 331,839
-                  is ambiguous, and the app deliberately never converts
-                  hand-typed figures -- so it has to say what it assumes. */}
-              <span className="isb-unit" aria-hidden="true">{unitSuffix()}</span>
+                  is ambiguous. Money reads "$B", a share count "B sh",
+                  and the share price "$/sh": a per-share figure is never
+                  in billions. */}
+              <span className="isb-unit" aria-hidden="true">{fieldUnitLabel(key)}</span>
               {/* Where to find it on a filing. Several of these are not
                   single line items, which was the slowest part of entry. */}
               {flag
@@ -204,7 +222,7 @@ export function InputSidebar({ input, onChange, onReset, collapsed, onToggle, au
           Reset to sample
         </button>
         <p className="isb-note">
-          All figures in the same unit (e.g. billions). Values flow into every tab.
+          Figures are in the unit set in Settings; the share price is per share. Values flow into every tab.
         </p>
       </div>
     </aside>

@@ -1,6 +1,6 @@
 # Spire remediation plan
 
-**Status:** Phase 2 plan. Phase 1a (test foundation, Phase 3A) and Phase 1b (pipeline data integrity, Phase 3B) are implemented on a feature branch, not yet merged; the Phase 3B dataset is verified on an isolated candidate and not yet published. Everything else is not implemented. Coverage and scaling: [DATA_COVERAGE_SPEC.md](../finance/DATA_COVERAGE_SPEC.md). Finding IDs (D1, V1, M1 …) refer to the Phase 1 audit (`SPIRE-PHASE-1-AUDIT.md`). Formulas live in [CALCULATION_SPEC.md](../finance/CALCULATION_SPEC.md); tests in [TESTING_STRATEGY.md](../finance/TESTING_STRATEGY.md); product decisions in [PRODUCT_SPEC.md](PRODUCT_SPEC.md).
+**Status:** Phase 2 plan. Phase 1a (test foundation, Phase 3A), Phase 1b (pipeline data integrity, Phase 3B) and Phase 1c (input parsing, units and dates, Phase 3C) are implemented on a feature branch, not yet merged; the Phase 3B dataset is verified on an isolated candidate and not yet published. Everything else is not implemented. Coverage and scaling: [DATA_COVERAGE_SPEC.md](../finance/DATA_COVERAGE_SPEC.md). Finding IDs (D1, V1, M1 …) refer to the Phase 1 audit (`SPIRE-PHASE-1-AUDIT.md`). Formulas live in [CALCULATION_SPEC.md](../finance/CALCULATION_SPEC.md); tests in [TESTING_STRATEGY.md](../finance/TESTING_STRATEGY.md); product decisions in [PRODUCT_SPEC.md](PRODUCT_SPEC.md).
 
 **Gate rule.** Items marked **Needs approval** in CALCULATION_SPEC are not implemented until the product owner approves the recommended option. Items marked **Needs investigation** are not implemented until the investigation is recorded in the relevant spec.
 
@@ -127,7 +127,7 @@ Each item: **Finding · Issue · Principle · Intended behaviour · Files and de
 - **Intended behaviour:** CALCULATION_SPEC §8.3, §9.3–9.6.
 - **Files and dependencies:** `src/components/TickerFill.tsx`, `src/lib/tickerFetch.ts`, `ingest/analytics.sql`, `ingest/export_analytics.py`, `src/modules/Screener.tsx`. Cash definition **Needs approval and investigation**.
 - **Tests:** T-D2 (age computed from asOf and a fixed "today" in the test), T-D3 (CAGR NULL when a year is missing), pipeline check that every row has `flows_as_of`.
-- **Status (Phase 3B):** pipeline parts implemented: per-row dates and provenance (CALCULATION_SPEC §9.8), date-based YoY and CAGR (§9.4), date-aligned D/E and EV (§9.3). Not done: price age (D2, UI), column labels, beta label, cash definition (needs approval).
+- **Status (Phase 3B):** pipeline parts implemented: per-row dates and provenance (CALCULATION_SPEC §9.8), date-based YoY and CAGR (§9.4), date-aligned D/E and EV (§9.3). Price age (D2) implemented in Phase 3C (worked out in the browser, CALCULATION_SPEC §8.3). Not done: column labels, beta label, cash definition (needs approval).
 
 ### A13. Display units and number parsing
 
@@ -137,6 +137,12 @@ Each item: **Finding · Issue · Principle · Intended behaviour · Files and de
 - **Intended behaviour:** CALCULATION_SPEC §8.1–8.2. Cross-format paste confirmation and unit-change rescaling **Need approval**.
 - **Files and dependencies:** `src/components/InputSidebar.tsx` (`setField`), `src/lib/format.ts` (shared parser and formatter), `src/modules/ValuationTab.tsx`, `src/modules/LboTab.tsx`, `src/modules/Mna.tsx`, `src/modules/SummaryTab.tsx`.
 - **Tests:** T-V1 table-driven parser tests (CALCULATION_SPEC §8.1 table plus edge cases); T-V16 every money string in these modules includes the unit suffix (string assertions on formatter output).
+- **Status (Phase 3C): implemented.**
+  - A format-aware parser with partial, invalid and empty states, used by every financial input (Vantage, M&A, Portfolio, Ledger, Screener limits, retirement).
+  - Shared `fmtStatement` and `fmtPerShare` in the analysis text, Valuation, LBO, Summary and M&A.
+  - A unit change converts stored figures (option b, CALCULATION_SPEC §8.2).
+  - Screener percentage limits fixed.
+  - Cross-format paste confirmation: not done (needs approval).
 
 ### A14. Other uninterpretable ratios and financial companies
 
@@ -279,6 +285,7 @@ Each phase is small and single-purpose. A phase is done only when its tests pass
 - **Dependencies:** 1a. Approval for cross-format paste confirmation and unit-change rescaling (can ship without them; behaviour then remains label-only, as today, but documented).
 - **Done when:** parser table passes; no hard-coded `$` or `B` remains in those modules.
 - **Test before proceeding:** T-V1, T-V16, T-A1, T-D2.
+- **Status (Phase 3C): done** on the feature branch: T-V1, T-V16, T-A1 and T-D2 pass in `npm run verify:inputs` (176 assertions, run in CI).
 
 **1d. Ratio correctness** (A2, A3, A14)
 - **Implements:** the four value states; negative-equity rules; `info` reconciliation severity; cash conversion, coverage and ROIC guards; financial-company suppression.
@@ -373,3 +380,16 @@ Split into independent pieces:
 - **Why last:** layout should be designed around corrected content and complete functionality.
 - **Dependencies:** Phases 1–6.
 - **Done when:** defined by the redesign brief (not in scope here). Browser tests from earlier phases must keep passing.
+
+## G. Backlog found during implementation
+
+Issues found while doing a phase, outside that phase's scope. Each item names the phase it belongs to.
+
+**Found in Phase 3C (input parsing, units and dates):**
+- **Cross-format paste confirmation (§8.1):** needs approval. In `eu` mode, pasting a US-formatted "331,839" reads as 331.839, as that format defines.
+- **Settings, asset return and volatility overrides:** still `type="number"` inputs. Empty correctly falls back to the built-in value. A non-numeric value (unreachable through a browser's number input) would clamp to the minimum. Move them to `NumericInput` with the asset-assumption work (MonteVue phase).
+- **Retirement years:** fractional years are accepted, as before. Whether the engine should require whole years belongs to the retirement correction (M10).
+- **Export `ageDays` and the frozen `priceNote`** ("price is N days old" in `mapCompany`): both are ignored by the UI since Phase 3C. Drop them from the export when the schema next changes (pipeline phase).
+- **Large figures in millions or thousands:** Valuation and LBO tables show every digit ("$1,293,763M"). These values are correct, so this is a readability item for the visual redesign (Phase 7).
+- **M&A "Earnings rise by":** still shows the target's net income alone (A3, Phase 2). The unit is now shown with it.
+- **Currency symbol:** cosmetic by design. Published Screener money is always "$" because the data is in US dollars. A real currency setting would need conversion, which is not planned.

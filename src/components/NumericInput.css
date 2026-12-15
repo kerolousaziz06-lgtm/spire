@@ -1,0 +1,12 @@
+/* Shared by every NumericInput. Uses the existing loss colour so a
+   rejected entry reads like the app's other errors. */
+input.is-invalid {
+  border-color: var(--loss, #e5484d) !important;
+}
+.num-input-msg {
+  display: block;
+  margin-top: 4px;
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--loss, #e5484d);
+}

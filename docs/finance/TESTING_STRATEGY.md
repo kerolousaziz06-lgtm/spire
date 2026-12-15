@@ -19,7 +19,7 @@
 | Diagnostics | Section B prints the strict Cholesky result for the **raw, pre-repair** matrix at each size. For n = 8..13 it is `not PD`; this is expected and labelled as a diagnostic. The assertions are in section D: zero repaired matrices non-PSD, zero strict Cholesky failures after repair, zero negative equal-weight variances. Before Phase 3A this line printed `strictCholesky=FAIL` and the section D counts were printed but not asserted. |
 | CI | `.github/workflows/verify.yml` (added in Phase 3A) runs on every push and pull request. `.github/workflows/refresh-data.yml` runs weekly and on manual dispatch, and since Phase 3A runs `verify:math` before it commits data. |
 | Test frameworks | None installed. `puppeteer-core` is a dev dependency (needs a separately installed Chrome to run). |
-| Not covered | `retirement.ts`, frontier geometry, number parsing, `tickerFetch.ts`, `mapCompany.ts`, SQL views, Python ingest, all UI interaction, all edge cases listed in the audit. |
+| Not covered | `retirement.ts`, frontier geometry, `mapCompany.ts` beyond the data self-test, all UI interaction (Phase 3C was smoke-tested in a browser by hand), the remaining audit edge cases. Number parsing, units, dates and `tickerFetch` revival are covered by `verify:inputs` since Phase 3C. |
 | Last run | Phase 3A, locally and on GitHub Actions (Verify run 49640223659, node 20, commit `9703da8`): 123 assertions, 123 passed, exit 0; harness self-test passed; `tsc -b` clean; `npm run build` succeeded. |
 
 ---
@@ -167,6 +167,7 @@ Table-driven tests of the number parser (CALCULATION_SPEC §8.1) in both formats
 | Export integrity (46 rules, 47 with a baseline) | `npm run validate:data -- <dir> [--baseline <dir>] [--universe ingest/universe.csv]` | Sections A–I, M, U and R below | Refresh workflow, after export, before build and commit |
 | Data-check self-test (84 assertions) | `npm run verify:data` | Universe lifecycle (17): one, three (pass) and four (refused) held back of 155; an unresolved identity counts against the ceiling; a quarantined company still published; a registry company with no outcome; a verified delisting with evidence and an unchanged archive passes, and without evidence, still current, altered or not archived is refused; a verified ticker change passes. A valid synthetic dataset passes; 43 injected faults (including a lost company, an empty case list, a failed market fetch and month-old prices) are each caught by the intended rule; partial market coverage within tolerance passes and beyond it fails; `mapCompany` staleness, basis, derivation, debt and source-note fixtures | Verify workflow, every push |
 | Pipeline fixtures (79 assertions) | `TEST_DATABASE_URL=… python ingest/test_pipeline.py` | Universe lifecycle (25), with `ingest.py` run end to end against a fake SEC into its own schema: registry rules (lifecycle claims need evidence, no duplicate CIK); the AES case (missing from the map: quarantined with its Forms 25/15 as leads, the rest ingested, exit 0; verified inactive: never fetched); unverified and verified ticker change with the same CIK; a ticker reused by another CIK; an unresolved identity; a temporary retrieval failure; a shell history rolled back; widespread map failure, an unavailable map and the ceiling exceeded each exit 1; a quarantined company left in the dataset and a financial integrity failure each still fail the gate. Resolver on synthetic companyfacts (including the EPS-verified net income rule: used, derived, refused, never displacing a current tag, refused without EPS, refused at the wrong share scale); SQL views on synthetic facts in a scratch schema; small-sample flags; `incomplete` debt status; the database market check (no data, complete, partial within tolerance, beyond tolerance, month-old prices, a future date) | Verify workflow, `pipeline-fixtures` job with its own Postgres |
+| Input parsing, units and dates (176 assertions, Phase 3C) | `npm run verify:inputs` | Number parsing in both formats (P), empty against zero and field rules (E), formatters and unit labels (F), unit conversion keeping economic value (U), M&A monetary scale (M), dates and runtime price age (D). Fixed "today", time zones set explicitly | Verify workflow, every push |
 | Publication gate (CI) | `publish-gate` job | Writes a valid and a broken synthetic dataset (`npm run fixture:dataset`) to the runner's temp directory; runs the refresh workflow's `validate:data` command on both: the broken one must exit exactly 1, the valid one must pass before a dry-run publish step | Verify workflow, every push; read-only, no secrets, no database |
 
 Export rules (`scripts/verify/data-checks.ts`, one assertion per rule over the whole dataset; offenders are listed):
@@ -240,7 +241,7 @@ Each test must fail on the current code and pass after the fix. "Fixture" means 
 | ID | Finding | Test |
 |---|---|---|
 | T-D1 | D1 stale TTM | **Implemented (Phase 3B):** export rule A and rule R (§4.5) over the 111 stale inputs, including the audit's 47 |
-| T-D2 | D2 price age | With `asOf` = 2026-12-07 and a fixed test "today" of 2026-12-20, age is 13 days and the stale style applies |
+| T-D2 | D2 price age | **Implemented (Phase 3C, `verify:inputs` D):** with `asOf` = 2026-12-07 and a fixed "today" of 2026-12-20, age is 13 days and stale. Also tested: 7 against 8 days, future, missing and malformed dates, year, leap-day and daylight-saving boundaries, the reader's time zone (New York against Tokyo), and both dataset shapes |
 | T-D3 | D3 CAGR gap | **Implemented (Phase 3B), revised:** with the fiscal year three years before the latest missing, `cagr_3y` is NULL, and YoY across a missing year is NULL (`ingest/test_pipeline.py`). The original wording (FY2025, FY2024, FY2022 → NULL) was changed: FY2025 against FY2022 is a correct three-year CAGR; the intermediate year is not needed (CALCULATION_SPEC §9.4) |
 | T-D5 | Bank suppression | Fixture with a bank SIC: current, quick, cash ratios, D/E, EV/EBITDA, gross margin, FCF margin and cash conversion are Not meaningful with the reason |
 
@@ -248,7 +249,7 @@ Each test must fail on the current code and pass after the fix. "Fixture" means 
 
 | ID | Finding | Test |
 |---|---|---|
-| T-V1 | Number parser | CALCULATION_SPEC §8.1 table, both formats, plus invalid inputs |
+| T-V1 | Number parser | **Implemented (Phase 3C, `verify:inputs` P and E):** the §8.1 table in both formats, currency and signs, 18 malformed inputs, partial entries, empty against 0, field rules, percentage round trips |
 | T-V2 | Negative-equity ratios | MCD-shaped fixture (equity −2.5, debt 40, NI 8.2): ROE, D/E, equity multiplier, P/B Not meaningful; ROA, D/A, coverage rated |
 | T-V3 | Validation severity | Same fixture: one `info` issue, no `error`, Summary verdict present. Fixture with equity +10 and TL > TA: `identity` error remains |
 | T-V4 | Cash conversion | NI −5, OCF −10: Not meaningful, not rated |
@@ -264,7 +265,7 @@ Each test must fail on the current code and pass after the fix. "Fixture" means 
 | T-V13 | LBO attribution | Over a grid of inputs, EBITDA growth + multiple change + net debt reduction − fees = gain within 1e-9 |
 | T-V14 | LBO wipeout | Exit EV below debt: MOIC 0, IRR −1, wiped-out state; entry equity ≤ 0: Not defined |
 | T-V15 | LBO label | Hold 7 years: header text "7-year IRR" |
-| T-V16 | Units | Every money string produced in Valuation, LBO, Summary and M&A includes the configured unit suffix and currency |
+| T-V16 | Units | **Implemented (Phase 3C, `verify:inputs` F):** formatter output per unit, format and currency, plus a source scan that fails on any hard-coded "$" or "B" money text in Valuation, LBO, Summary, M&A and the ticker panel (35 such places before Phase 3C, 0 after) |
 
 ### Portfolio
 
@@ -291,7 +292,7 @@ Each test must fail on the current code and pass after the fix. "Fixture" means 
 
 | ID | Finding | Test |
 |---|---|---|
-| T-A1 | Units | Net income 132.175 in billions formats as "$132.2B" (exact format per the formatter spec) |
+| T-A1 | Units | **Implemented (Phase 3C):** net income 132.175 in billions formats as "$132.2B" |
 | T-A2 | Null cause | Mix summing to 90%: message names the mix; acquirer NI −1: message names negative EPS; missing NI: message names NI |
 | T-A3 | Earnings change | "Earnings change" value equals pro-forma NI − acquirer NI |
 

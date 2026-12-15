@@ -22,6 +22,8 @@
 // ============================================================
 import { SAMPLE_INPUT, type CompanyInput, type CompanyField } from './analysis';
 import { unitDivisor } from './format';
+import { PER_SHARE_FIELDS } from './units';
+import { parseIsoDate } from './dates';
 
 export type FetchedCompany = {
   ticker: string;
@@ -31,7 +33,11 @@ export type FetchedCompany = {
   asOf: Partial<Record<CompanyField, string>>;
   /** Figures the server deliberately withheld, with the reason. */
   blanked: { field: CompanyField; reason: string }[];
-  price: { value: number; asOf: string; ageDays: number } | null;
+  /** The latest price and the calendar date it was observed. Its age is
+   *  NOT stored: the export's `ageDays` was frozen on the day the file was
+   *  written (always 0), so the age is worked out when it is shown
+   *  (dates.ts, ageOf). */
+  price: { value: number; asOf: string } | null;
   priceNote?: string;
 };
 
@@ -76,17 +82,18 @@ export function reviveFetched(raw: unknown): FetchedCompany | null {
     }
   }
 
+  // A price is only shown with a real observation date. One with a missing
+  // or malformed date is not presented as current: it is dropped and the
+  // note says why. `ageDays` in the file is ignored (see the type above).
   let price: FetchedCompany['price'] = null;
+  let priceNote = typeof meta.priceNote === 'string' ? meta.priceNote : undefined;
   const p = meta.price as Record<string, unknown> | null | undefined;
-  if (p && typeof p.value === 'number' && Number.isFinite(p.value)
-      && typeof p.asOf === 'string' && typeof p.ageDays === 'number') {
-    price = { value: p.value, asOf: p.asOf, ageDays: p.ageDays };
+  if (p && typeof p.value === 'number' && Number.isFinite(p.value)) {
+    if (parseIsoDate(p.asOf)) price = { value: p.value, asOf: p.asOf as string };
+    else priceNote = 'The price has no valid observation date, so it is not shown.';
   }
 
-  return {
-    ticker: r.ticker, name: r.name, input, asOf, blanked, price,
-    priceNote: typeof meta.priceNote === 'string' ? meta.priceNote : undefined,
-  };
+  return { ticker: r.ticker, name: r.name, input, asOf, blanked, price, priceNote };
 }
 
 /** Where the frozen figures live. Emitted by ingest/export_static.mjs. */
@@ -139,16 +146,15 @@ export async function fetchTicker(ticker: string): Promise<FetchResult> {
 // quantity: dividing them all by the same divisor keeps every ratio, every
 // product (shares x price) and every per-share result identical, while the
 // figures land in the unit the user is actually working in.
-const NEVER_SCALED: ReadonlySet<CompanyField> = new Set(['sharePrice']);
+const NEVER_SCALED: ReadonlySet<CompanyField> = PER_SHARE_FIELDS;
 
 /**
  * EDGAR reports in actual dollars; the app displays in billions by default.
  * Without this a filled company reads 331839000000 where the sample reads
  * 391, and the unit suffix elsewhere would label raw dollars as "B".
  *
- * This is a conversion FROM a known unit, which is why it is allowed where
- * hand-typed figures are never rescaled -- there the app has no idea what
- * unit the user meant, so the suffix stays a label.
+ * This is a conversion FROM a known unit (actual dollars) into the active
+ * display unit; units.ts converts between display units.
  */
 export function scaleToDisplayUnits(input: CompanyInput): CompanyInput {
   const d = unitDivisor();

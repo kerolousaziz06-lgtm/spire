@@ -16,7 +16,9 @@ import { runMna, type MnaCompany, type MnaDeal } from '../lib/mna';
 import { FIELD_LABELS, type CompanyInput, type CompanyField } from '../lib/analysis';
 import type { CompanyPreset } from '../lib/presets';
 import { fetchTicker, fetchLoadedTickers, scaleToDisplayUnits, type LoadedTicker } from '../lib/tickerFetch';
-import { fmtMoney, fmtPct, fmtPctSigned } from '../lib/format';
+import { fmtPct, fmtPctSigned, fmtPerShare, fmtStatement, moneyUnitLabel, unitSuffix, currencySymbol } from '../lib/format';
+import { NumericInput } from '../components/NumericInput';
+import { anySign, fractionBetween, nonNegative, positive } from '../lib/numberInput';
 import './Mna.css';
 
 export type MnaSide = { label: string; company: MnaCompany };
@@ -38,9 +40,17 @@ export function companyFromInput(input: CompanyInput): MnaCompany | null {
   };
 }
 
+// Aggregates (net income, shares, synergies) are in the display unit, like
+// every company figure; prices are per share. These defaults are stated in
+// billions (DEFAULT_MNA_UNITS) and converted when another unit is active.
+// Phase 3C restated them from 500 / 100 to 5 / 1: at billions the old
+// figures described a $5 trillion acquirer. Every ratio, per-share figure
+// and the accretion result are unchanged, because all aggregates moved by
+// the same factor.
+export const DEFAULT_MNA_UNITS = 'billions' as const;
 export const DEFAULT_MNA: MnaState = {
-  acquirer: { label: 'Acquirer', company: { netIncome: 500, sharesOutstanding: 100, sharePrice: 50 } },
-  target: { label: 'Target', company: { netIncome: 100, sharesOutstanding: 50, sharePrice: 20 } },
+  acquirer: { label: 'Acquirer', company: { netIncome: 5, sharesOutstanding: 1, sharePrice: 50 } },
+  target: { label: 'Target', company: { netIncome: 1, sharesOutstanding: 0.5, sharePrice: 20 } },
   deal: {
     offerPricePerShare: 25,
     pctStock: 0.5, pctCash: 0.3, pctDebt: 0.2,
@@ -138,15 +148,15 @@ export function Mna({ state, onState, onReset, presets, currentCompany }: Props)
           <h2 className="section-title">Deal structure</h2>
 
           <Field label="Offer per share" note={`${fmtPct(r.premium)} premium to the market price`}>
-            <input className="mna-num tabular" type="number" step="0.5" min={0}
-              value={deal.offerPricePerShare}
-              onChange={(e) => setDeal({ offerPricePerShare: Math.max(0, Number(e.target.value) || 0) })} />
+            <NumericInput className="mna-num tabular" value={deal.offerPricePerShare}
+              validate={nonNegative} ariaLabel={`Offer per share, ${currencySymbol()} per share`}
+              onCommit={(v) => v !== null && setDeal({ offerPricePerShare: v })} />
           </Field>
 
           <div className="mna-mix">
             <div className="mna-mix-head">
               <span>Consideration mix</span>
-              <span className="mna-mix-total tabular">{fmtMoney(r.offerValue)} total</span>
+              <span className="mna-mix-total tabular">{fmtStatement(r.offerValue)} total</span>
             </div>
             <MixRow label="Stock" v={deal.pctStock} amount={r.stockConsideration}
               onChange={(v) => setMix('pctStock', v)} />
@@ -166,10 +176,10 @@ export function Mna({ state, onState, onReset, presets, currentCompany }: Props)
             <Field label="Tax rate" note="Interest is deductible; synergies are taxed">
               <PctInput v={deal.taxRate} onChange={(v) => setDeal({ taxRate: v })} />
             </Field>
-            <Field label="Annual synergies" note="Pre-tax cost savings. Leave at 0 to claim none.">
-              <input className="mna-num tabular" type="number" step="1"
-                value={deal.synergies}
-                onChange={(e) => setDeal({ synergies: Number(e.target.value) || 0 })} />
+            <Field label={`Annual synergies (${moneyUnitLabel()})`} note="Pre-tax cost savings. Enter 0 to claim none.">
+              <NumericInput className="mna-num tabular" value={deal.synergies} validate={anySign}
+                ariaLabel={`Annual synergies, ${moneyUnitLabel()}`}
+                onCommit={(v) => v !== null && setDeal({ synergies: v })} />
             </Field>
           </div>
         </Card>
@@ -197,9 +207,9 @@ export function Mna({ state, onState, onReset, presets, currentCompany }: Props)
                 <span className="mna-verdict-num tabular">{fmtPctSigned(r.accretion)}</span>
               </div>
               <p className="mna-verdict-sub">
-                Pro-forma EPS of <strong className="tabular">{r.proFormaEps.toFixed(2)}</strong> against a standalone{' '}
-                <strong className="tabular">{r.acquirerEps.toFixed(2)}</strong>. Earnings rise by{' '}
-                {fmtMoney(target.company.netIncome)}, and the share count rises{' '}
+                Pro-forma EPS of <strong className="tabular">{fmtPerShare(r.proFormaEps)}</strong> against a standalone{' '}
+                <strong className="tabular">{fmtPerShare(r.acquirerEps)}</strong>. Earnings rise by{' '}
+                {fmtStatement(target.company.netIncome)}, and the share count rises{' '}
                 {fmtPct(r.newSharesIssued / (r.proFormaShares - r.newSharesIssued))}; whichever grew faster decides
                 the sign.
               </p>
@@ -216,16 +226,16 @@ export function Mna({ state, onState, onReset, presets, currentCompany }: Props)
               <div className="mna-breakevens">
                 <Breakeven
                   label="Breakeven offer price"
-                  value={r.breakevenOfferPrice !== null ? `$${r.breakevenOfferPrice.toFixed(2)}` : '—'}
+                  value={r.breakevenOfferPrice !== null ? fmtPerShare(r.breakevenOfferPrice) : '—'}
                   note={r.breakevenOfferPrice !== null
-                    ? `Above this the deal turns dilutive. You are offering $${deal.offerPricePerShare.toFixed(2)}.`
+                    ? `Above this the deal turns dilutive. You are offering ${fmtPerShare(deal.offerPricePerShare)}.`
                     : 'Not defined for this structure.'}
                 />
                 <Breakeven
                   label="Synergies needed"
-                  value={r.breakevenSynergies !== null ? fmtMoney(Math.max(0, r.breakevenSynergies)) : '—'}
+                  value={r.breakevenSynergies !== null ? fmtStatement(Math.max(0, r.breakevenSynergies)) : '—'}
                   note={r.breakevenSynergies !== null && r.breakevenSynergies <= 0
-                    ? `None. The deal works without synergies, with ${fmtMoney(-r.breakevenSynergies)} of headroom.`
+                    ? `None. The deal works without synergies, with ${fmtStatement(-r.breakevenSynergies)} of headroom.`
                     : 'Annual pre-tax savings required just to hold EPS flat.'}
                 />
               </div>
@@ -357,24 +367,30 @@ function SidePanel({ role, side, presets, currentCompany, onChange, onFilled, ep
       </div>
 
       <div className="mna-fields">
-        <Field label={FIELD_LABELS.netIncome} note="">
-          <input className="mna-num tabular" type="number" step="1" value={side.company.netIncome}
-            onChange={(e) => set({ netIncome: Number(e.target.value) || 0 })} />
+        {/* Units in the labels: net income and shares are in the display
+            unit (shares scaled with it, so EPS and market cap come out
+            right), the price is per share. */}
+        <Field label={`${FIELD_LABELS.netIncome} (${moneyUnitLabel()})`} note="">
+          <NumericInput className="mna-num tabular" value={side.company.netIncome} validate={anySign}
+            ariaLabel={`${role} net income, ${moneyUnitLabel()}`}
+            onCommit={(v) => v !== null && set({ netIncome: v })} />
         </Field>
-        <Field label={FIELD_LABELS.sharesOutstanding} note="">
-          <input className="mna-num tabular" type="number" step="0.1" min={0} value={side.company.sharesOutstanding}
-            onChange={(e) => set({ sharesOutstanding: Math.max(0, Number(e.target.value) || 0) })} />
+        <Field label={`${FIELD_LABELS.sharesOutstanding} (${unitSuffix()})`} note="">
+          <NumericInput className="mna-num tabular" value={side.company.sharesOutstanding} validate={positive}
+            ariaLabel={`${role} shares outstanding, ${unitSuffix()}`}
+            onCommit={(v) => v !== null && set({ sharesOutstanding: v })} />
         </Field>
-        <Field label={FIELD_LABELS.sharePrice} note="">
-          <input className="mna-num tabular" type="number" step="0.5" min={0} value={side.company.sharePrice}
-            onChange={(e) => set({ sharePrice: Math.max(0, Number(e.target.value) || 0) })} />
+        <Field label={`${FIELD_LABELS.sharePrice} (${currencySymbol()}/share)`} note="">
+          <NumericInput className="mna-num tabular" value={side.company.sharePrice} validate={nonNegative}
+            ariaLabel={`${role} share price, ${currencySymbol()} per share`}
+            onCommit={(v) => v !== null && set({ sharePrice: v })} />
         </Field>
       </div>
 
       <div className="mna-derived">
-        <span>EPS <strong className="tabular">{eps.toFixed(2)}</strong></span>
+        <span>EPS <strong className="tabular">{fmtPerShare(eps)}</strong></span>
         <span>{peLabel} <strong className="tabular">{pe !== null && Number.isFinite(pe) ? pe.toFixed(1) + '×' : '—'}</strong></span>
-        <span>Market cap <strong className="tabular">{fmtMoney(side.company.sharesOutstanding * side.company.sharePrice)}</strong></span>
+        <span>Market cap <strong className="tabular">{fmtStatement(side.company.sharesOutstanding * side.company.sharePrice)}</strong></span>
       </div>
     </Card>
   );
@@ -392,12 +408,13 @@ function Field({ label, note, children }: { label: string; note: string; childre
   );
 }
 
+// Typed and shown as a percentage, stored as a decimal: "6.5" is 0.065.
+// Out-of-range entries are refused with a message, not clamped silently.
 function PctInput({ v, onChange }: { v: number; onChange: (v: number) => void }) {
   return (
     <div className="mna-pct">
-      <input className="mna-num tabular" type="number" step="0.5" min={0} max={100}
-        value={+(v * 100).toFixed(2)}
-        onChange={(e) => onChange(Math.min(1, Math.max(0, (Number(e.target.value) || 0) / 100)))} />
+      <NumericInput className="mna-num tabular" value={v} percent validate={fractionBetween(0, 1)}
+        onCommit={(x) => x !== null && onChange(x)} />
       <span className="mna-pct-sign">%</span>
     </div>
   );
@@ -415,7 +432,7 @@ function MixRow({ label, v, amount, onChange }: {
         aria-label={`${label} share of consideration`}
       />
       <span className="mna-mixrow-pct tabular">{fmtPct(v, 0)}</span>
-      <span className="mna-mixrow-amt tabular">{fmtMoney(amount)}</span>
+      <span className="mna-mixrow-amt tabular">{fmtStatement(amount)}</span>
     </div>
   );
 }

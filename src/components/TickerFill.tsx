@@ -13,6 +13,8 @@
 import { useEffect, useState } from 'react';
 import { FIELD_LABELS, type CompanyInput } from '../lib/analysis';
 import { fetchTicker, fetchLoadedTickers, scaleToDisplayUnits, type FetchedCompany, type LoadedTicker } from '../lib/tickerFetch';
+import { ageOf, describeAge, localToday } from '../lib/dates';
+import { fmtPerShare } from '../lib/format';
 import './TickerFill.css';
 
 type Props = {
@@ -142,16 +144,7 @@ export function TickerFill({ onFill, autoFill, onAutoFilled, onTicker }: Props) 
             )}
           </p>
 
-          {got.price && (
-            <p className={`tf-price${got.price.ageDays > 7 ? ' tf-stale' : ''}`}>
-              {/* Each clause is its own nowrap span: at this tracking the
-                  line wraps, and it was splitting the date itself across
-                  two lines ("as of 2026-08-" / "22"). */}
-              <span>Price {got.price.value.toFixed(2)}</span>{' · '}
-              <span>as of {got.price.asOf}</span>
-              {got.price.ageDays > 0 && <>{' · '}<span>{got.price.ageDays}d old</span></>}
-            </p>
-          )}
+          {got.price && <PriceLine value={got.price.value} asOf={got.price.asOf} />}
           {!got.price && got.priceNote && (
             <p className="tf-price tf-stale">{got.priceNote}</p>
           )}
@@ -169,5 +162,28 @@ export function TickerFill({ onFill, autoFill, onAutoFilled, onTicker }: Props) 
         </div>
       )}
     </div>
+  );
+}
+
+// The price, its observation date, and its age TODAY. The age used to come
+// from the file, frozen at 0 on the day it was exported, so the stale style
+// could never appear (audit D2). A date after today is flagged rather than
+// shown as fresh; a missing or malformed date never reaches here
+// (reviveFetched drops the price).
+function PriceLine({ value, asOf }: { value: number; asOf: string }) {
+  const age = ageOf(asOf, localToday());
+  const stale = age.kind !== 'ok' || age.stale;
+  return (
+    <p className={`tf-price${stale ? ' tf-stale' : ''}`}>
+      {/* Each clause is its own nowrap span: at this tracking the line
+          wraps, and it was splitting the date itself across two lines. */}
+      <span>Price {fmtPerShare(value)}</span>{' · '}
+      <span>as of {asOf}</span>{' · '}
+      <span>
+        {age.kind === 'ok' ? describeAge(age.days)
+          : age.kind === 'future' ? 'date is after today'
+          : 'date unreadable'}
+      </span>
+    </p>
   );
 }

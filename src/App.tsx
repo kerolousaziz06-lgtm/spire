@@ -17,7 +17,8 @@ import { StressTest } from './modules/StressTest';
 import { Vantage } from './modules/Vantage';
 import { Landing } from './modules/Landing';
 import { Settings } from './modules/Settings';
-import { Mna, DEFAULT_MNA, type MnaState } from './modules/Mna';
+import { Mna, DEFAULT_MNA, DEFAULT_MNA_UNITS, type MnaState } from './modules/Mna';
+import { convertCompanyInput, convertMnaState } from './lib/units';
 import { Ledger } from './modules/Ledger';
 import { Screener } from './modules/Screener';
 import { SAMPLE_BUDGET, reviveBudget, type BudgetData } from './lib/budget';
@@ -31,7 +32,7 @@ import {
 import { DEFAULT_SETTINGS, reviveSettings, type Settings as SettingsType } from './lib/settings';
 import { setDisplaySettings } from './lib/format';
 import { ASSET_BY_ID, type Holding } from './lib/assets';
-import { SAMPLE_INPUT, type CompanyInput } from './lib/analysis';
+import { SAMPLE_INPUT, SAMPLE_UNITS, type CompanyInput } from './lib/analysis';
 import {
   savePreset, deletePreset, renamePreset, makePresetsReviver,
   type CompanyPreset,
@@ -61,9 +62,22 @@ export default function App() {
     (raw) => reviveHoldings<Holding>(raw, (id) => id in ASSET_BY_ID)
   );
 
-  const [company, setCompany, resetCompany] = usePersistedState<CompanyInput>(
+  const [settings, setSettings, resetSettings] = usePersistedState<SettingsType>(
+    STORAGE_KEYS.settings,
+    DEFAULT_SETTINGS,
+    reviveSettings
+  );
+
+  // Company figures are stored in the display unit. The sample company and
+  // the default deal are written in billions, so they are converted into
+  // whatever unit is active before they are shown or restored.
+  const units = settings.display.units;
+  const sampleCompany = () => convertCompanyInput(SAMPLE_INPUT, SAMPLE_UNITS, units);
+  const defaultDeal = () => convertMnaState(DEFAULT_MNA, DEFAULT_MNA_UNITS, units);
+
+  const [company, setCompany] = usePersistedState<CompanyInput>(
     STORAGE_KEYS.company,
-    SAMPLE_INPUT,
+    sampleCompany(),
     reviveNumericRecord
   );
 
@@ -78,9 +92,9 @@ export default function App() {
 
   // The deal. Revived shallowly: every field is a plain number, so the
   // shape check is "are the three blocks present with finite numbers".
-  const [mna, setMna, resetMna] = usePersistedState<MnaState>(
+  const [mna, setMna] = usePersistedState<MnaState>(
     STORAGE_KEYS.mna,
-    DEFAULT_MNA,
+    defaultDeal(),
     (raw, fallback) => {
       if (!raw || typeof raw !== 'object') return null;
       const r = raw as MnaState;
@@ -107,11 +121,22 @@ export default function App() {
     reviveBudget
   );
 
-  const [settings, setSettings, resetSettings] = usePersistedState<SettingsType>(
-    STORAGE_KEYS.settings,
-    DEFAULT_SETTINGS,
-    reviveSettings
-  );
+
+  // Changing the unit converts every stored statement-scale figure: the
+  // live company, each saved company and the deal (net income, shares,
+  // synergies; never a per-share price). Before Phase 3C the unit was a
+  // label only, so switching billions to millions made every company
+  // 1,000 times smaller without a word.
+  function applySettings(next: SettingsType) {
+    const from = settings.display.units;
+    const to = next.display.units;
+    if (from !== to) {
+      setCompany(convertCompanyInput(company, from, to));
+      setPresets(presets.map((p) => ({ ...p, input: convertCompanyInput(p.input, from, to) })));
+      setMna(convertMnaState(mna, from, to));
+    }
+    setSettings(next);
+  }
 
   useEffect(() => {
     document.body.classList.add('v2');
@@ -131,13 +156,15 @@ export default function App() {
   // would keep showing data it has just deleted and write it back on the
   // next edit.
   function clearAllData() {
-    clearAllPersisted();
     resetHoldings();
-    resetCompany();
     resetSettings();
     resetPresets();
-    resetMna();
     resetBudget();
+    // Back to the defaults, which are in billions like the default unit.
+    setCompany(SAMPLE_INPUT);
+    setMna(DEFAULT_MNA);
+    // Last, so the two writes above do not survive in storage.
+    clearAllPersisted();
   }
 
   function renderModule() {
@@ -147,7 +174,7 @@ export default function App() {
           <Vantage
             input={company}
             onInput={setCompany}
-            onResetInput={resetCompany}
+            onResetInput={() => setCompany(sampleCompany())}
             presets={presets}
             onSavePreset={(name) => setPresets(savePreset(presets, name, company))}
             onDeletePreset={(id) => setPresets(deletePreset(presets, id))}
@@ -170,7 +197,7 @@ export default function App() {
           <Mna
             state={mna}
             onState={setMna}
-            onReset={resetMna}
+            onReset={() => setMna(defaultDeal())}
             presets={presets}
             currentCompany={company}
           />
@@ -190,8 +217,8 @@ export default function App() {
         return (
           <Settings
             settings={settings}
-            onSettings={setSettings}
-            onResetSettings={resetSettings}
+            onSettings={applySettings}
+            onResetSettings={() => applySettings(DEFAULT_SETTINGS)}
             onClearAllData={clearAllData}
           />
         );

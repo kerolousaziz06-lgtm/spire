@@ -16,7 +16,9 @@ import {
   CATEGORIES, INCOME_SOURCES, childrenOf, computeMonth,
   type CategoryId, type MonthEntry, type SubcategoryId,
 } from '../lib/budget';
-import { fmtInputCommas, fmtMoney, parseMoneyInput } from '../lib/format';
+import { fmtMoney } from '../lib/format';
+import { NumericInput } from './NumericInput';
+import { nonNegative } from '../lib/numberInput';
 import './BudgetEntry.css';
 
 type Props = {
@@ -33,20 +35,23 @@ export function BudgetEntry({ entry, onChange, onReset, collapsed, onToggle }: P
   const [open, setOpen] = useState<GroupId>('income');
   const totals = computeMonth(entry);
 
-  const setIncome = (id: string, raw: string) => {
+  // Parsing happens in NumericInput: a cleared field arrives as null and an
+  // unreadable or negative entry never arrives at all. The old parser kept
+  // only digits and dots, so "-50" was stored as 50 and "1.2.3" as 1.2.
+  const setIncome = (id: string, v: number | null) => {
     const income = { ...entry.income };
-    if (raw.trim() === '') delete income[id as keyof typeof income];
-    else income[id as keyof typeof income] = parseMoneyInput(raw);
+    if (v === null) delete income[id as keyof typeof income];
+    else income[id as keyof typeof income] = v;
     onChange({ ...entry, income });
   };
 
-  const setSpend = (id: SubcategoryId, raw: string) => {
+  const setSpend = (id: SubcategoryId, v: number | null) => {
     const spend = { ...entry.spend };
     // A cleared field becomes ABSENT, not 0. "I have not entered this" and
     // "this really was zero" are different facts, and Vantage already paid
     // for conflating them once.
-    if (raw.trim() === '') delete spend[id];
-    else spend[id] = parseMoneyInput(raw);
+    if (v === null) delete spend[id];
+    else spend[id] = v;
     onChange({ ...entry, spend });
   };
 
@@ -140,7 +145,7 @@ function Group({ id, title, total, color, open, onOpen, children }: {
 
 function Field({ label, hint, value, fixed, onChange }: {
   label: string; hint: string; value: number | null | undefined;
-  fixed?: boolean; onChange: (raw: string) => void;
+  fixed?: boolean; onChange: (v: number | null) => void;
 }) {
   return (
     <label className="be-field">
@@ -148,12 +153,16 @@ function Field({ label, hint, value, fixed, onChange }: {
         {label}
         {fixed && <span className="be-fixed" title="Hard to change this month">fixed</span>}
       </span>
-      <input
+      {/* Empty is "not entered" and stays distinct from an entered 0,
+          which now displays as 0 rather than blank. */}
+      <NumericInput
         className="be-input tabular"
-        inputMode="decimal"
-        value={typeof value === 'number' ? fmtInputCommas(value) : ''}
+        value={typeof value === 'number' ? value : null}
+        allowEmpty
+        validate={nonNegative}
         placeholder="—"
-        onChange={(e) => onChange(e.target.value)}
+        ariaLabel={label}
+        onCommit={onChange}
       />
       <span className="be-field-hint">{hint}</span>
     </label>

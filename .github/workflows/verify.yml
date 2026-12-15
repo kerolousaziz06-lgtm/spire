@@ -41,6 +41,9 @@ jobs:
       - name: Data-check self-test (each known data fault must be caught)
         run: npm run verify:data
 
+      - name: Input parsing, units and dates (Phase 3C)
+        run: npm run verify:inputs
+
       - name: Build
         run: npm run build
 

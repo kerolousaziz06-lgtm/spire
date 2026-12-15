@@ -328,7 +328,7 @@ function DisplaySection({ display, setD }:
       <Card>
         <SettingHead
           title="Units"
-          note="A label only. The app never rescales your figures — enter everything in one unit and this says which."
+          note="The unit company figures are entered and shown in. Changing it converts the figures you have entered, so their value is unchanged: 391 billions becomes 391,000 millions. Share prices are per share and never change. Published Screener data is always in dollars."
         />
         <div className="set-choices">
           {(['billions', 'millions', 'thousands'] as Units[]).map((u) => (

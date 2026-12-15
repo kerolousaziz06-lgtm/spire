@@ -9,7 +9,8 @@
 // cannot change a computed value, only how it is written. Engine
 // assumptions get threaded as arguments precisely because they CAN.
 // ============================================================
-import { DEFAULT_DISPLAY, UNIT_DIVISOR, UNIT_LOCALE, UNIT_SUFFIX, type DisplaySettings } from './settings';
+import { DEFAULT_DISPLAY, UNIT_DIVISOR, UNIT_LOCALE, UNIT_SUFFIX, type DisplaySettings, type NumberFormat } from './settings';
+import { decide, editString, type Decision, type Validator } from './numberInput';
 
 let display: DisplaySettings = DEFAULT_DISPLAY;
 
@@ -17,9 +18,9 @@ export function setDisplaySettings(next: DisplaySettings): void {
   display = next;
 }
 
-// The unit suffix for statement-scale figures ("B", "M", "K"). This is a
-// LABEL, not a conversion: the user enters figures in whatever unit they
-// choose and the app never rescales them.
+// The unit suffix for statement-scale figures ("B", "M", "K"). The stored
+// figures are IN this unit; changing it in Settings converts them
+// (units.ts), so the suffix always describes the numbers it sits beside.
 export function unitSuffix(): string {
   return UNIT_SUFFIX[display.units];
 }
@@ -32,6 +33,24 @@ export function currencySymbol(): string {
 // unit is known; see UNIT_DIVISOR.
 export function unitDivisor(): number {
   return UNIT_DIVISOR[display.units];
+}
+
+export function numberFormat(): NumberFormat {
+  return display.numberFormat;
+}
+
+/** The unit beside a Vantage field: "$B" for money, "B sh" for the share
+ *  count (scaled with the money so shares x price stays in $B), "$/sh"
+ *  for the share price, which is never scaled. */
+export function fieldUnitLabel(field: string): string {
+  if (field === 'sharePrice') return display.currencySymbol + '/sh';
+  if (field === 'sharesOutstanding') return UNIT_SUFFIX[display.units] + ' sh';
+  return moneyUnitLabel();
+}
+
+/** "$B": what a statement-scale money figure is measured in. */
+export function moneyUnitLabel(): string {
+  return display.currencySymbol + UNIT_SUFFIX[display.units];
 }
 
 const locale = () => UNIT_LOCALE[display.numberFormat];
@@ -61,12 +80,6 @@ export function fmtPct(fraction: number, decimals = 1): string {
   return (fraction * 100).toFixed(decimals) + '%';
 }
 
-// For editable money inputs: turn 100000 -> "100,000" for display.
-export function fmtInputCommas(n: number): string {
-  if (!isFinite(n) || n === 0) return '';
-  return Math.round(n).toLocaleString(locale());
-}
-
 // A statement figure as it should READ in a field the user can edit:
 // grouped, and keeping enough decimals to stay honest at any unit.
 //
@@ -89,9 +102,40 @@ export function fmtFieldValue(n: number): string {
   });
 }
 
-// ...and turn a typed string like "100,000" or "$100,000" back into 100000.
-export function parseMoneyInput(s: string): number {
-  const cleaned = s.replace(/[^0-9.]/g, '');
-  const n = parseFloat(cleaned);
-  return isFinite(n) ? n : 0;
+// A statement-scale money figure with its currency and unit:
+// 132.175 -> "$132.2B"; -4.2 -> "-$4.2B". The value is in the display unit
+// already (company figures are stored in it), so this only labels it.
+export function fmtStatement(n: number, decimals = 1): string {
+  if (!Number.isFinite(n)) return '\u2014';
+  const body = Math.abs(n).toLocaleString(locale(), {
+    minimumFractionDigits: decimals, maximumFractionDigits: decimals,
+  });
+  const neg = n < 0 && Number(body.replace(/\D/g, '')) !== 0;
+  return (neg ? '-' : '') + cur() + body + UNIT_SUFFIX[display.units];
+}
+
+// A per-share amount: currency, no unit suffix (a share price is never in
+// billions). 214.7 -> "$214.70".
+export function fmtPerShare(n: number, decimals = 2): string {
+  if (!Number.isFinite(n)) return '\u2014';
+  const body = Math.abs(n).toLocaleString(locale(), {
+    minimumFractionDigits: decimals, maximumFractionDigits: decimals,
+  });
+  const neg = n < 0 && Number(body.replace(/\D/g, '')) !== 0;
+  return (neg ? '-' : '') + cur() + body;
+}
+
+// The text a numeric field shows while focused: full precision, no
+// grouping, in the active number format, so it parses back unchanged.
+export function editValue(n: number, percent = false): string {
+  return editString(percent ? n * 100 : n, display.numberFormat);
+}
+
+// Read what was typed into a numeric field, under the active number format
+// and currency symbol. See numberInput.ts for the rules.
+export function decideInput(
+  raw: string,
+  opts: { percent?: boolean; allowEmpty?: boolean; validate?: Validator; final?: boolean } = {},
+): Decision {
+  return decide(raw, { ...opts, format: display.numberFormat, currency: display.currencySymbol });
 }

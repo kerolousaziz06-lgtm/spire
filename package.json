@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "verify:math": "esbuild scripts/verify-math.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/verify-math.mjs --log-level=error && node node_modules/.cache/verify-math.mjs",
     "verify:harness": "esbuild scripts/verify-harness-selftest.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/verify-harness-selftest.mjs --log-level=error && node node_modules/.cache/verify-harness-selftest.mjs",
+    "verify:inputs": "esbuild scripts/verify-inputs.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/verify-inputs.mjs --log-level=error && node node_modules/.cache/verify-inputs.mjs",
     "verify:data": "esbuild scripts/verify-data-selftest.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/verify-data-selftest.mjs --log-level=error && node node_modules/.cache/verify-data-selftest.mjs",
     "validate:data": "esbuild scripts/validate-data.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/validate-data.mjs --log-level=error && node node_modules/.cache/validate-data.mjs",
     "fixture:dataset": "esbuild scripts/write-fixture-dataset.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/write-fixture-dataset.mjs --log-level=error && node node_modules/.cache/write-fixture-dataset.mjs",

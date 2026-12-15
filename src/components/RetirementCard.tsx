@@ -7,6 +7,8 @@ import { useMemo, useState } from 'react';
 import { runRetirement, type RetirementInput } from '../lib/retirement';
 import { Card } from './Card';
 import { fmtMoneyShort } from '../lib/format';
+import { NumericInput } from './NumericInput';
+import { nonNegative } from '../lib/numberInput';
 import './RetirementCard.css';
 
 const DEFAULTS: RetirementInput = {
@@ -91,15 +93,18 @@ export function RetirementCard() {
   );
 }
 
-function Field({ label, value, step, onChange, prefix }:
+function Field({ label, value, onChange, prefix }:
   { label: string; value: number; step: number; onChange: (v: number) => void; prefix?: string }) {
   return (
     <label className="ret-field">
       <span>{label}</span>
       <div className="ret-input-wrap">
         {prefix && <span className="ret-prefix">{prefix}</span>}
-        <input className="ret-input tabular" type="number" value={value} step={step}
-          onChange={(e) => onChange(Math.max(0, parseFloat(e.target.value) || 0))} />
+        {/* An empty or unreadable entry keeps the last value instead of
+            becoming 0. `step` is kept in the props for
+            the callers but no longer drives a spinner. */}
+        <NumericInput className="ret-input tabular" value={value} validate={nonNegative}
+          ariaLabel={label} onCommit={(v) => v !== null && onChange(v)} />
       </div>
     </label>
   );

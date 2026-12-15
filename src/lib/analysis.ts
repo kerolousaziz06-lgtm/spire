@@ -1,4 +1,4 @@
-import { unitSuffix, currencySymbol } from './format';
+import { currencySymbol, fmtStatement } from './format';
 // ============================================================
 // analysis.ts — the Vantage fundamentals engine (pure math).
 //
@@ -112,7 +112,9 @@ export const FIELD_HINTS: Record<CompanyField, string> = {
 };
 
 // A sensible default so the module opens with something real to see.
-// (Approximate Apple-like figures, in billions — illustrative.)
+// (Approximate Apple-like figures, in billions — illustrative.) Converted
+// to the active unit before it is shown (units.ts).
+export const SAMPLE_UNITS = 'billions' as const;
 export const SAMPLE_INPUT: CompanyInput = {
   revenue: 391,
   grossProfit: 180,
@@ -154,10 +156,9 @@ export type Metric = {
 // Small helpers for formatting inside this file.
 const pct = (x: number) => (x * 100).toFixed(1) + '%';
 const mult = (x: number) => x.toFixed(2) + '\u00D7';   // ×
-// Follows the Display settings: the currency glyph and the unit suffix
-// are labels chosen by the user, never a conversion.
-const money = (x: number) =>
-  (x < 0 ? '-' : '') + currencySymbol() + Math.abs(x).toFixed(1) + unitSuffix();
+// Statement-scale money in the display unit, through the shared formatter
+// so the analysis text, Valuation, LBO and M&A all write figures alike.
+const money = (x: number) => fmtStatement(x, 1);
 
 // Build a verdict from thresholds. `bands` is [goodAt, okAt] for
 // higher-is-better metrics, or [goodBelow, okBelow] when lower is better.

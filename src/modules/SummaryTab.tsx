@@ -13,6 +13,7 @@ import { MissingData } from '../components/MissingData';
 import { profitability, liquidity, leverage, efficiency, missingFields, reconcile, applyReconciliation } from '../lib/analysis';
 import { ReconNotice } from '../components/ReconNotice';
 import { runDcf } from '../lib/dcf';
+import { fmtPerShare } from '../lib/format';
 import { Card } from '../components/Card';
 import './SummaryTab.css';
 
@@ -136,11 +137,11 @@ export function SummaryTab({ input }: { input: CompanyInput }) {
           <div className="summary-val-rows">
             <div className="summary-val-row">
               <span>Intrinsic value / share</span>
-              <span className="tabular">${dcf.intrinsicPerShare.toFixed(2)}</span>
+              <span className="tabular">{fmtPerShare(dcf.intrinsicPerShare)}</span>
             </div>
             <div className="summary-val-row">
               <span>Market price</span>
-              <span className="tabular">${sharePrice.toFixed(2)}</span>
+              <span className="tabular">{fmtPerShare(sharePrice)}</span>
             </div>
             <div className="summary-val-row summary-val-row--emph">
               <span>Upside / downside</span>

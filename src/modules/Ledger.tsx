@@ -35,7 +35,9 @@ import { computeRiskProfile } from '../lib/risk';
 import { runRetirement } from '../lib/retirement';
 import type { Holding } from '../lib/assets';
 import type { Assumptions } from '../lib/settings';
-import { fmtInputCommas, fmtMoney, fmtPct, parseMoneyInput } from '../lib/format';
+import { fmtMoney, fmtPct } from '../lib/format';
+import { NumericInput } from '../components/NumericInput';
+import { nonNegative } from '../lib/numberInput';
 import './Ledger.css';
 
 type Tab = 'flow' | 'categories' | 'goals';
@@ -342,14 +344,14 @@ function GoalsTab({ data, onChange, series, holdings, assumptions }: {
         <h2 className="section-title">Emergency fund</h2>
         <label className="ledger-cash">
           <span>Cash on hand</span>
-          <input
-            className="be-input tabular" inputMode="decimal"
-            value={data.cashOnHand === null ? '' : fmtInputCommas(data.cashOnHand)}
+          <NumericInput
+            className="be-input tabular"
+            value={data.cashOnHand}
+            allowEmpty
+            validate={nonNegative}
             placeholder="—"
-            onChange={(e) => {
-              const v = e.target.value.trim();
-              onChange({ ...data, cashOnHand: v === '' ? null : Math.max(0, parseMoneyInput(v)) });
-            }}
+            ariaLabel="Cash on hand"
+            onCommit={(v) => onChange({ ...data, cashOnHand: v })}
           />
         </label>
         {months === null ? (

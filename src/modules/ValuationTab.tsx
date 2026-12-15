@@ -16,6 +16,7 @@ import { SectorComps } from '../components/SectorComps';
 import { MetricRow } from '../components/MetricRow';
 import { MissingData } from '../components/MissingData';
 import { runDcf, dcfSensitivity, type DcfInput } from '../lib/dcf';
+import { currencySymbol, fmtPerShare, fmtStatement } from '../lib/format';
 import { Card } from '../components/Card';
 import './ValuationTab.css';
 
@@ -107,9 +108,9 @@ export function ValuationTab({ input, ticker = null }: { input: CompanyInput; ti
         <div className="val-hero-grid">
           <div>
             <div className="val-label">INTRINSIC VALUE / SHARE</div>
-            <div key={pulse} className="val-intrinsic tabular is-fresh">${result.intrinsicPerShare.toFixed(2)}</div>
+            <div key={pulse} className="val-intrinsic tabular is-fresh">{fmtPerShare(result.intrinsicPerShare)}</div>
             <div className="val-vs">
-              vs. market price <span className="tabular">${sharePrice.toFixed(2)}</span>
+              vs. market price <span className="tabular">{fmtPerShare(sharePrice)}</span>
             </div>
           </div>
           <div className="val-verdict-side">
@@ -145,8 +146,8 @@ export function ValuationTab({ input, ticker = null }: { input: CompanyInput; ti
             hint="required return; higher = future cash worth less today" />
         </div>
         <div className="val-derived">
-          <span>Starting FCF <strong className="tabular">${baseFcf.toFixed(1)}B</strong> <em>(operating cash flow − capex, from your inputs)</em></span>
-          <span>Net debt <strong className="tabular">${netDebt.toFixed(1)}B</strong> <em>(total debt − cash)</em></span>
+          <span>Starting FCF <strong className="tabular">{fmtStatement(baseFcf, 1)}</strong> <em>(operating cash flow − capex, from your inputs)</em></span>
+          <span>Net debt <strong className="tabular">{fmtStatement(netDebt, 1)}</strong> <em>(total debt − cash)</em></span>
         </div>
       </Card>
 
@@ -157,20 +158,20 @@ export function ValuationTab({ input, ticker = null }: { input: CompanyInput; ti
         </div>
         <div className="val-buildup">
           <BuildRow label="PV of projected cash flows"
-            value={`$${result.pvExplicit.toFixed(0)}B`}
+            value={fmtStatement(result.pvExplicit, 0)}
             note={`${years} years of free cash flow, each discounted to today's dollars`} />
           <BuildRow label="PV of terminal value"
-            value={`$${result.pvTerminal.toFixed(0)}B`}
+            value={fmtStatement(result.pvTerminal, 0)}
             note={`everything beyond year ${years}, via the Gordon Growth model — ${(result.terminalShare * 100).toFixed(0)}% of total value`}
             warn={result.terminalShare > 0.75} />
           <BuildRow label="Enterprise value"
-            value={`$${result.enterpriseValue.toFixed(0)}B`}
+            value={fmtStatement(result.enterpriseValue, 0)}
             note="total business value (the two above combined)" bold />
           <BuildRow label="− Net debt"
-            value={`$${netDebt.toFixed(0)}B`}
+            value={fmtStatement(netDebt, 0)}
             note="subtract debt (net of cash) to get what equity holders own" />
           <BuildRow label="Equity value"
-            value={`$${result.equityValue.toFixed(0)}B`}
+            value={fmtStatement(result.equityValue, 0)}
             note="value belonging to shareholders" bold />
         </div>
         {result.terminalShare > 0.75 && (
@@ -184,7 +185,7 @@ export function ValuationTab({ input, ticker = null }: { input: CompanyInput; ti
       <Card delay={3}>
         <div className="section-head">
           <h2 className="section-title">Sensitivity</h2>
-          <span className="section-note">intrinsic value ($/share) across assumptions</span>
+          <span className="section-note">intrinsic value ({currencySymbol()}/share) across assumptions</span>
         </div>
         <p className="val-sens-intro">
           A DCF is only as good as its assumptions. This grid shows how the per-share value swings with the discount rate and terminal growth — see how much the conclusion depends on inputs you can't know for certain.
@@ -208,7 +209,7 @@ export function ValuationTab({ input, ticker = null }: { input: CompanyInput; ti
                     const cls = diff > 0.1 ? 'is-under' : diff < -0.1 ? 'is-over' : 'is-fair';
                     return (
                       <td key={j} className={`tabular val-sens-cell ${cls}`}>
-                        ${cell.value.toFixed(0)}
+                        {fmtPerShare(cell.value, 0)}
                       </td>
                     );
                   })}

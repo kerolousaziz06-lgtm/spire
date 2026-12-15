@@ -19,6 +19,8 @@ import {
   type Filter, type Metric, type Query, type ScreenerRow, type SectorComp,
 } from '../lib/screener';
 import { loadScreenerData } from '../lib/screenerData';
+import { NumericInput } from '../components/NumericInput';
+import { ageOf, localToday } from '../lib/dates';
 import { fmtPct } from '../lib/format';
 import './Screener.css';
 
@@ -28,27 +30,40 @@ const COLUMNS: Metric[] = [
   'market_cap', 'revenue', 'yoy_growth', 'net_margin', 'roe', 'ev_ebitda', 'pe',
 ];
 
+// "2026-12-07 (8 days ago)". An unreadable date is said to be unknown,
+// not shown as if it were fresh.
+function datedPhrase(iso: string): string {
+  const age = ageOf(iso, localToday(), Infinity);
+  if (age.kind === 'ok') return `${iso} (${age.days === 0 ? 'today' : age.days === 1 ? '1 day ago' : `${age.days} days ago`})`;
+  if (age.kind === 'future') return `${iso} (after today)`;
+  return 'on an unknown date';
+}
+
 function fmtValue(v: number | null, kind: 'pct' | 'ratio' | 'money'): string {
   if (v === null || !Number.isFinite(v)) return '—';
   if (kind === 'pct') return fmtPct(v, 1);
   if (kind === 'ratio') return v.toFixed(1) + '×';
+  // Published figures are in actual US dollars (SEC filings), whatever the
+  // Display unit and currency glyph, which describe hand-entered figures.
   const a = Math.abs(v);
-  if (a >= 1e12) return (v / 1e12).toFixed(2) + 'T';
-  if (a >= 1e9) return (v / 1e9).toFixed(1) + 'B';
-  if (a >= 1e6) return (v / 1e6).toFixed(0) + 'M';
-  return v.toFixed(0);
+  const s = v < 0 ? '-$' : '$';
+  if (a >= 1e12) return s + (a / 1e12).toFixed(2) + 'T';
+  if (a >= 1e9) return s + (a / 1e9).toFixed(1) + 'B';
+  if (a >= 1e6) return s + (a / 1e6).toFixed(0) + 'M';
+  return s + a.toFixed(0);
 }
 
 export function Screener({ onOpenCompany }: { onOpenCompany?: (t: string) => void }) {
   const [rows, setRows] = useState<ScreenerRow[] | null>(null);
   const [sectors, setSectors] = useState<SectorComp[]>([]);
   const [generated, setGenerated] = useState('');
+  const [latestPrice, setLatestPrice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState<Query>(EMPTY_QUERY);
 
   useEffect(() => {
     loadScreenerData().then((d) => {
-      if (d) { setRows(d.rows); setSectors(d.sectors); setGenerated(d.generated); }
+      if (d) { setRows(d.rows); setSectors(d.sectors); setGenerated(d.generated); setLatestPrice(d.latestPrice); }
       setLoading(false);
     });
   }, []);
@@ -57,9 +72,12 @@ export function Screener({ onOpenCompany }: { onOpenCompany?: (t: string) => voi
   const available = useMemo(() => sectorsOf(all), [all]);
   const result = useMemo(() => runQuery(all, q), [all, q]);
 
-  const setFilter = (metric: Metric, which: 'min' | 'max', raw: string) => {
-    const n = raw.trim() === '' ? null : Number(raw);
-    const value = n !== null && Number.isFinite(n) ? n : null;
+  // `value` arrives parsed (NumericInput): null for an empty box, and for
+  // a percentage metric already converted from the typed "15" to 0.15,
+  // the scale the rows are stored in. Before Phase 3C the typed number was
+  // compared as-is, so a 15% margin floor excluded every company, and a
+  // typed "1,5" or "abc" silently removed the limit.
+  const setFilter = (metric: Metric, which: 'min' | 'max', value: number | null) => {
     setQ((prev) => {
       const filters = prev.filters.filter((f) => f.metric !== metric);
       const existing = prev.filters.find((f) => f.metric === metric)
@@ -109,7 +127,11 @@ export function Screener({ onOpenCompany }: { onOpenCompany?: (t: string) => voi
         <div>
           <h1 className="scr-title">Screener</h1>
           <p className="scr-sub">
-            {all.length} companies · filings and prices as of {generated || 'the last refresh'}
+            {/* The export date is when the data was assembled, not the date
+                of any price or filing; the two are shown apart, with ages
+                worked out today rather than at export. */}
+            {all.length} companies · data generated {datedPhrase(generated)}
+            {latestPrice && <> · latest price {datedPhrase(latestPrice)}</>}
           </p>
         </div>
         <button className="scr-reset" onClick={() => setQ(EMPTY_QUERY)}>Reset</button>
@@ -156,12 +178,14 @@ export function Screener({ onOpenCompany }: { onOpenCompany?: (t: string) => voi
                     <span className="scr-filter-cov">{n}/{all.length}</span>
                   </div>
                   <div className="scr-filter-row">
-                    <input className="scr-num" inputMode="decimal" placeholder="min"
-                      value={f?.min ?? ''} aria-label={`${m.label} minimum`}
-                      onChange={(e) => setFilter(m.key, 'min', e.target.value)} />
-                    <input className="scr-num" inputMode="decimal" placeholder="max"
-                      value={f?.max ?? ''} aria-label={`${m.label} maximum`}
-                      onChange={(e) => setFilter(m.key, 'max', e.target.value)} />
+                    <NumericInput className="scr-num" placeholder={m.kind === 'pct' ? 'min %' : 'min'}
+                      value={f?.min ?? null} allowEmpty percent={m.kind === 'pct'}
+                      ariaLabel={`${m.label} minimum${m.kind === 'pct' ? ', percent' : ''}`}
+                      onCommit={(v) => setFilter(m.key, 'min', v)} />
+                    <NumericInput className="scr-num" placeholder={m.kind === 'pct' ? 'max %' : 'max'}
+                      value={f?.max ?? null} allowEmpty percent={m.kind === 'pct'}
+                      ariaLabel={`${m.label} maximum${m.kind === 'pct' ? ', percent' : ''}`}
+                      onCommit={(v) => setFilter(m.key, 'max', v)} />
                   </div>
                   <p className="scr-filter-why">{m.meaning}</p>
                 </div>

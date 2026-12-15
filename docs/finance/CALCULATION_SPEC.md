@@ -369,7 +369,7 @@ Add income-tax expense to the pipeline later (§3.3) to replace (a).
 
 ### 4.8 Display (V16)
 
-**Status: Specified.** All DCF money figures use the shared formatter with the display unit and currency. The terminal-growth hint must not say "keep below GDP ~3%" without stating whether it means real or nominal GDP. Recommendation: "Long-run growth above the economy's growth rate cannot last forever", with the deeper explanation discussing real vs nominal.
+**Status: Formatter implemented in Phase 3C (§8.2); the hint wording is not changed.** All DCF money figures use the shared formatter with the display unit and currency. The terminal-growth hint must not say "keep below GDP ~3%" without stating whether it means real or nominal GDP. Recommendation: "Long-run growth above the economy's growth rate cannot last forever", with the deeper explanation discussing real vs nominal.
 
 ---
 
@@ -540,39 +540,81 @@ Files: `src/components/InputSidebar.tsx`, `src/lib/format.ts`, `src/lib/tickerFe
 
 ### 8.1 Number parsing (V1)
 
-**Status: Specified.**
+**Status: Implemented in Phase 3C** (`src/lib/numberInput.ts`, `src/components/NumericInput.tsx`; tests: `npm run verify:inputs`, section P).
 
-**Current behaviour:** the last separator in the string is treated as the decimal mark, so "331,839" → 331.839 and "(4,200)" → 4.2.
+**Before:** the Vantage parser took the last separator as the decimal mark: "331,839" became 331.839, "-1,500" became -1.5, "$1,500" became 1.5 and "(4,200)" became +4.2. The Ledger and Portfolio parser kept only digits and dots: "-50" became +50, "1.2.3" became 1.2 and "abc" became 0. The M&A, retirement and empty Ledger or Portfolio fields stored 0 for an empty or unreadable entry.
 
-**Intended behaviour:** parsing follows the **number-format setting** (`us`: comma thousands, dot decimal; `eu`: dot thousands, comma decimal). It never guesses from the string.
+**Now:** one parser follows the Number format setting (`us`: comma groups, dot decimal; `eu`: the reverse) and never guesses.
+- **Accepted:** surrounding spaces, one currency symbol ($ € £ ¥ or the configured one) and a sign: "1500", "1,500", "1,500.00", "$1,500", "-1,500", "-$1,500", "$-1,500", "−12.5". A value in parentheses is negative.
+- **Rejected:**
+  - thousands groups that are not exactly three digits;
+  - a second decimal mark;
+  - letters, exponents or spaces inside the digits;
+  - "Infinity" or "NaN", and digit strings too long to be finite;
+  - two signs, or a sign inside parentheses;
+  - "%" outside a percentage field, or a currency symbol inside one.
+- **Four outcomes:**
+  - *empty*: the field was cleared;
+  - *value*: a number was read;
+  - *partial*: a prefix of a valid number, such as "1,2" on the way to "1,250", or "-" or "(4,200";
+  - *invalid*: anything else.
 
-1. Trim whitespace; remove the currency symbol and non-breaking spaces.
-2. A value in parentheses is negative. A leading `-` or Unicode minus `−` is negative.
-3. Remove thousands separators for the active format, but only where they group exactly three digits; otherwise the input is invalid.
-4. Convert the decimal mark to `.`.
-5. If the result is not a finite number, keep the field's previous value and show an inline message ("Couldn't read this number. Use 1,234.5 format" for `us`). Never silently store a different value.
+  Nothing becomes 0.
+- **Fields.** Each field states three things.
+  - **Empty:** either "no value" (Vantage, Ledger and Screener limits) or "keep the last value" (M&A, Portfolio, retirement).
+  - **Rule:** may it be negative or zero? Sign rules are separate from parsing. Vantage keeps every sign and lets `reconcile()` flag it.
+  - **Percentage:** whether it is typed as a percentage and stored as a decimal.
+- **While typing:** a partial entry keeps the stored value and shows nothing. An invalid entry, or one that breaks the field's rule, keeps the stored value and shows the message at once.
+- **On leaving the field:** a partial or rejected entry reverts to the stored value, and the message names it ("Couldn't read this number. Use 1,234.5 format. Still using 1,250.").
+- **Focused field:** shows the stored value at full precision, ungrouped, in the active format, so it reads back unchanged.
 
 | Input | `us` result | `eu` result |
 |---|---|---|
-| `331,839` | 331839 | invalid (comma is the decimal mark, "331,839" = 331.839) |
+| `331,839` | 331839 | 331.839 (comma is the decimal mark) |
 | `1,234,567` | 1234567 | invalid |
 | `1.234,56` | invalid | 1234.56 |
 | `(4,200)` | −4200 | −4.2 |
 | `−12.5` | −12.5 | invalid |
-| `12,5` | invalid (not a group of 3) | 12.5 |
+| `12,5` | partial while typing; invalid when finished | 12.5 |
 
-**Needs approval:** in `eu` mode, "331,839" is a valid decimal (331.839). This is correct for that format, but users pasting US-formatted filings in `eu` mode will get a 1,000× error. Recommendation: when a pasted value matches the other format's thousands pattern, show a confirmation ("Did you mean 331,839?").
+**Decided:** in `eu` mode "331,839" is the decimal 331.839, as that format defines. **Still needs approval:** the cross-format paste confirmation ("Did you mean 331,839?"). It is not implemented.
+
+**Screener limits (found in Phase 3C).** A percentage metric was compared in decimal form against the typed number, so a "15" net-margin floor (meaning 15%) excluded every company. Limits on percentage metrics are now typed as percentages and stored as decimals. Against the committed data, a 15% floor matches 93 of 189 companies, as a direct count does.
 
 ### 8.2 Display units (V16, A1)
 
-**Status: Specified (formatter); rescaling behaviour needs approval.**
+**Status: Implemented in Phase 3C** (`src/lib/format.ts`, `src/lib/units.ts`; tests: `verify:inputs` sections F, U, M).
 
-- One formatter, `formatMoney(value, { unit, currency })`, used by Vantage, Valuation, LBO, Summary and M&A. It appends the unit suffix (K, M, B) and currency symbol from Settings.
-- Ticker fills already scale figures into the display unit. When the user changes the unit **after** entering figures: options are (a) label only (current: the numbers are reinterpreted, a silent 1,000× change); (b) rescale stored figures; (c) ask. Recommendation: (c).
+- **Statement-scale money** goes through `fmtStatement` in the analysis text, Valuation, LBO, Summary and M&A. It writes the currency symbol, grouping for the active format and the unit suffix: 132.175 in billions is "$132.2B" (T-A1). Per-share amounts use `fmtPerShare` ("$214.70", no unit). No hard-coded "$…B" remains (T-V16 scans the module sources).
+- **Three kinds of figure:**
+  - aggregate money: revenue, net income, synergies, offer value;
+  - share counts: scaled with the money unit, so shares × price stays in that unit and EPS, P/E and per-share DCF value do not depend on it;
+  - per-share amounts: share price and offer per share, never scaled.
 
-### 8.3 Price age (D2)
+  Vantage labels each field "$B", "B sh" or "$/sh". M&A labels net income "($B)", shares "(B)" and prices "($/share)".
+- **Unit change: option (b), rescale.**
+  - Changing the unit in Settings converts every stored statement-scale figure: the live Vantage company, every saved company, and the M&A aggregates (net income, shares, synergies). It never converts prices or rates.
+  - Conversion uses an exact power of 1,000, and the result is rounded to 15 significant digits. Every unit pair round-trips exactly, and 100 cycles show no drift.
+  - The sample company and the default deal are declared in billions and converted into the active unit when shown or restored.
+  - Stored data keeps its format (figures in the active unit), so assumptions saved before Phase 3C load unchanged.
+- **Default deal.** It was restated from 500 / 100 / $50 and 100 / 50 / $20 to 5 / 1 / $50 and 1 / 0.5 / $20 (billions), because at billions the old figures described a $5 trillion acquirer. All aggregates moved by the same factor, so accretion, EPS, premium and verdict are identical (tested).
+- **Screener money** is published in actual US dollars and is shown as "$394.3B" whatever the Display unit and symbol, which describe hand-entered figures.
 
-**Status: Specified.** Compute age in the browser: `ageDays = today − price.asOf` (calendar days). Remove reliance on the exported `ageDays`. Show the stale style when age exceeds the existing 7-day threshold already in the code.
+### 8.3 Price age and dates (D2)
+
+**Status: Implemented in Phase 3C** (`src/lib/dates.ts`; tests: `verify:inputs` section D).
+
+- **Before:** the price age was the export's `ageDays`, frozen on the day the file was written (always 0), so the stale style never appeared. The Screener said "filings and prices as of" the export date.
+- **Four dates, kept apart:**
+  - price observation (`meta.price.asOf`);
+  - reporting-period end (`meta.asOf.<field>`);
+  - dataset generated (`generated`);
+  - today.
+- **Date-only handling.** Every data date is a calendar date ("YYYY-MM-DD"). It is parsed by hand (a real calendar day, no time), never through `new Date(string)`, which reads it as UTC midnight and moves it a day west of Greenwich. "Today" is the reader's local calendar date. Ages are whole days between two calendar dates, unaffected by daylight-saving changes.
+- **Price age** = today − observation date, worked out when shown. More than 7 days (`PRICE_STALE_DAYS`, the existing threshold) is stale. A date after today is flagged "date is after today", not shown as fresh. A price with a missing or malformed date is not shown, and the note says why. The exported `ageDays` is ignored, so committed files (which carry it) and candidate files (with `referenceDate` and `sourceNotes`) both load.
+  - Example: committed AAPL priced on 2026-12-07 reads "8 days old" on 2026-12-15, with the stale style. Before, it read as current.
+- **Screener header.** It reads "data generated 2026-12-07 (8 days ago)". Where the rows carry price dates (Phase 3B exports), it adds "latest price 2026-12-15 (today)". It no longer presents the export date as the date of the prices and filings.
+- **Unchanged:** the pipeline's freshness policy and dates (Phase 3B).
 
 ---
 
@@ -713,7 +755,7 @@ No methodology was changed for these; each needs a decision with evidence.
 | Capex tags | `PaymentsToAcquireProductiveAssets` replaces the discontinued PP&E tag for some filers but includes intangibles | Not mapped; would need its own compatibility evidence |
 | Zero debt | `mapCompany` derived debt = 0 from absent debt tags plus immaterial interest expense. **Removed in Phase 3B finalisation:** zero is never inferred. ALGN, ISRG, TROW and TW (whose 0 came from this rule) show debt as unavailable; XBRL and full-text evidence for each in DATA_COVERAGE_SPEC §2.3 (TROW reported $404M of long-term debt proceeds in 2026) | A reviewed disclosed-zero registry (DATA_COVERAGE_SPEC §6.4) |
 | Market data failure | The refresh continued past a failed price or market fetch (`continue-on-error`), and `market.py` exited 0 even when every ticker failed; the export would have overwritten the published files with no prices, market caps or sectors. **Fixed:** see §9.11 | — |
-| Price age (D2) | Still frozen at export | UI phase (§8.3) |
+| Price age (D2) | **Fixed in Phase 3C:** worked out in the browser from the observation date (§8.3). The export still writes `ageDays`, which is now ignored | Drop `ageDays` from the export when the schema next changes |
 
 ### 9.11 Market data safeguards (Phase 3B finalisation)
 
