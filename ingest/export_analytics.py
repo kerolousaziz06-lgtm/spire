@@ -113,7 +113,8 @@ def main() -> int:
                        gross_profit, gross_profit_basis, operating_income,
                        d_and_a, ebitda, ocf, capex, total_assets, equity,
                        cash, total_debt, enterprise_value,
-                       negative_equity, input_status, source_notes
+                       negative_equity, input_status, source_notes,
+                       sic
                 FROM screener
                 -- A row with no revenue and no market cap can be filtered
                 -- and sorted but says nothing; it pads the table and makes

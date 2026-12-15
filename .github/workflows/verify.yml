@@ -44,6 +44,9 @@ jobs:
       - name: Input parsing, units and dates (Phase 3C)
         run: npm run verify:inputs
 
+      - name: Financial ratio correctness (Phase 3D)
+        run: npm run verify:ratios
+
       - name: Build
         run: npm run build
 

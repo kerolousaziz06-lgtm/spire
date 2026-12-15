@@ -23,7 +23,7 @@ type Props = {
   autoFill?: string | null;
   onAutoFilled?: () => void;
   /** Reports which company is now on screen, so Vantage can find its sector. */
-  onTicker?: (ticker: string | null) => void;
+  onTicker?: (ticker: string, sic: string | null) => void;
 };
 
 export function TickerFill({ onFill, autoFill, onAutoFilled, onTicker }: Props) {
@@ -60,7 +60,7 @@ export function TickerFill({ onFill, autoFill, onAutoFilled, onTicker }: Props) 
     const scaled = scaleToDisplayUnits(res.company.input);
     setGot({ ...res.company, input: scaled });
     onFill(scaled);
-    onTicker?.(res.company.ticker);
+    onTicker?.(res.company.ticker, res.company.sic);
   }
 
   // A ticker handed over from the Screener fills once on arrival.

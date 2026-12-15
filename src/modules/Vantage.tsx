@@ -17,6 +17,7 @@ import { ValuationTab } from './ValuationTab';
 import { SummaryTab } from './SummaryTab';
 import { LboTab } from './LboTab';
 import { type CompanyInput } from '../lib/analysis';
+import { financialGroupOf, type CompanyProfile } from '../lib/financialSector';
 import { PresetBar } from '../components/PresetBar';
 import type { CompanyPreset } from '../lib/presets';
 import './Vantage.css';
@@ -37,6 +38,9 @@ type Props = {
   input: CompanyInput;
   onInput: (next: CompanyInput) => void;
   onResetInput: () => void;
+  /** The company the figures came from, when filled from a ticker. */
+  profile: CompanyProfile | null;
+  onProfile: (p: CompanyProfile | null) => void;
   // Saved companies live in App with the rest of the user's data, so they
   // survive navigating away from this module.
   presets: CompanyPreset[];
@@ -46,14 +50,13 @@ type Props = {
 };
 
 export function Vantage({
-  input, onInput, onResetInput,
+  input, onInput, onResetInput, profile, onProfile,
   presets, onSavePreset, onDeletePreset, onRenamePreset, autoFillTicker, onAutoFilled }: Props) {
-  // Which company is on screen, if it came from a ticker. Used only to find
-  // its sector for the comps card. It survives field edits on purpose --
-  // editing a figure does not change which company is being analysed, and
-  // the comps card reads the LIVE figures anyway -- but is cleared on
-  // reset, when the sidebar goes back to the sample.
-  const [filledTicker, setFilledTicker] = useState<string | null>(null);
+  // Which company is on screen, if it came from a ticker: its sector for
+  // the comps card, and its SIC code, which decides whether bank or insurer
+  // rules apply (CALCULATION_SPEC §3.6). Held in App and saved with the
+  // figures, so it survives navigation and reloads.
+  const group = financialGroupOf(profile?.sic);
 
   const [tab, setTab] = useState<Tab>('health');
   const [collapsed, setCollapsed] = useState(false);
@@ -65,8 +68,8 @@ export function Vantage({
         onChange={onInput}
         autoFillTicker={autoFillTicker}
         onAutoFilled={onAutoFilled}
-        onReset={() => { setFilledTicker(null); onResetInput(); }}
-        onTicker={setFilledTicker}
+        onReset={() => { onProfile(null); onResetInput(); }}
+        onTicker={(ticker, sic) => onProfile({ ticker, sic })}
         collapsed={collapsed}
         onToggle={() => setCollapsed((c) => !c)}
       />
@@ -80,7 +83,7 @@ export function Vantage({
           <PresetBar
             presets={presets}
             input={input}
-            onLoad={(p) => onInput(p.input)}
+            onLoad={(p) => { onProfile(null); onInput(p.input); }}
             onSave={onSavePreset}
             onDelete={onDeletePreset}
             onRename={onRenamePreset}
@@ -104,10 +107,10 @@ export function Vantage({
         </div>
 
         <div className="vantage-content">
-          {tab === 'health' && <HealthTab input={input} />}
-          {tab === 'valuation' && <ValuationTab input={input} ticker={filledTicker} />}
+          {tab === 'health' && <HealthTab input={input} group={group} />}
+          {tab === 'valuation' && <ValuationTab input={input} ticker={profile?.ticker ?? null} group={group} />}
           {tab === 'lbo' && <LboTab input={input} />}
-          {tab === 'summary' && <SummaryTab input={input} />}
+          {tab === 'summary' && <SummaryTab input={input} group={group} />}
         </div>
       </div>
     </div>

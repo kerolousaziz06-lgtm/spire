@@ -28,6 +28,8 @@ import { parseIsoDate } from './dates';
 export type FetchedCompany = {
   ticker: string;
   name: string;
+  /** SEC SIC code, used to recognise banks and insurers (financialSector.ts). */
+  sic: string | null;
   input: CompanyInput;
   /** Period each figure is as of, so the UI can show provenance. */
   asOf: Partial<Record<CompanyField, string>>;
@@ -93,7 +95,10 @@ export function reviveFetched(raw: unknown): FetchedCompany | null {
     else priceNote = 'The price has no valid observation date, so it is not shown.';
   }
 
-  return { ticker: r.ticker, name: r.name, input, asOf, blanked, price, priceNote };
+  const sic = typeof r.sic === 'string' && /^\d{3,4}$/.test(r.sic) ? r.sic
+    : typeof r.sic === 'number' && Number.isInteger(r.sic) ? String(r.sic) : null;
+
+  return { ticker: r.ticker, name: r.name, sic, input, asOf, blanked, price, priceNote };
 }
 
 /** Where the frozen figures live. Emitted by ingest/export_static.mjs. */

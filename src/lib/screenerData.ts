@@ -6,7 +6,7 @@
 // the SQL views, so the numbers on screen are the numbers the queries
 // computed — there is no second implementation to drift from them.
 // ============================================================
-import type { ScreenerRow, SectorComp } from './screener';
+import { markNotMeaningful, type ScreenerRow, type SectorComp } from './screener';
 import { parseIsoDate } from './dates';
 
 const DATA_ROOT = '/data';
@@ -19,6 +19,9 @@ export type ScreenerData = {
   latestPrice: string | null;
   rows: ScreenerRow[];
   sectors: SectorComp[];
+  /** Where the SIC codes came from: the export itself (Phase 3D on), the
+   *  company files (older exports), or nowhere (no bank or insurer rules). */
+  sicSource: 'export' | 'company-files' | 'none';
 };
 
 const num = (v: unknown): number | null =>
@@ -35,7 +38,7 @@ const str = (v: unknown): string | null =>
  * identified, so anything it contributed to a filter or a sort would be
  * attributed to nothing.
  */
-function reviveRow(raw: unknown): ScreenerRow | null {
+export function reviveRow(raw: unknown): ScreenerRow | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
   if (typeof r.ticker !== 'string' || !r.ticker) return null;
@@ -67,10 +70,16 @@ function reviveRow(raw: unknown): ScreenerRow | null {
     cheapness_pct_in_sector: num(r.cheapness_pct_in_sector),
     roe_pct_in_sector: num(r.roe_pct_in_sector),
     sector_size: num(r.sector_size),
+    sic: sicOf(r.sic),
+    // Phase 3B exports flag it; older ones are recognised by a negative
+    // D/E, which only negative equity can produce.
+    negative_equity: r.negative_equity === true
+      || (num(r.debt_to_equity) !== null && (num(r.debt_to_equity) as number) < 0),
+    not_meaningful: {},
   };
 }
 
-function reviveSector(raw: unknown): SectorComp | null {
+export function reviveSector(raw: unknown): SectorComp | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
   if (typeof r.sector !== 'string' || !r.sector) return null;
@@ -84,6 +93,11 @@ function reviveSector(raw: unknown): SectorComp | null {
     pe_median: num(r.pe_median),
     ps_median: num(r.ps_median),
     ev_revenue_median: num(r.ev_revenue_median),
+    with_pe: num(r.with_pe),
+    with_ps: num(r.with_ps),
+    with_ev_revenue: num(r.with_ev_revenue),
+    small_sample: Array.isArray(r.small_sample)
+      ? r.small_sample.filter((x): x is string => typeof x === 'string') : null,
   };
 }
 
@@ -96,6 +110,27 @@ export function latestPriceDate(rowsRaw: unknown[]): string | null {
     if (typeof d === 'string' && parseIsoDate(d) && (latest === null || d > latest)) latest = d;
   }
   return latest;
+}
+
+export const sicOf = (v: unknown): string | null =>
+  typeof v === 'string' && /^\d{3,4}$/.test(v) ? v
+    : typeof v === 'number' && Number.isInteger(v) ? String(v) : null;
+
+// Exports before Phase 3D carry no SIC on the rows. The company files do,
+// so for those exports the code is read from the file of every row that
+// could be a bank or insurer (Financial Services, or an insurance or
+// health-plan industry). The classification itself is still by SIC.
+const MAYBE_FINANCIAL = (r: ScreenerRow) =>
+  r.sector === 'Financial Services' || /insurance|healthcare plans/i.test(r.industry ?? '');
+
+async function lookUpSic(rows: ScreenerRow[]): Promise<ScreenerRow[]> {
+  const found = await Promise.all(rows.map(async (r) => {
+    if (!MAYBE_FINANCIAL(r)) return r;
+    const f = await getJson(`companies/${encodeURIComponent(r.ticker)}.json`);
+    const sic = f && typeof f === 'object' ? sicOf((f as { sic?: unknown }).sic) : null;
+    return sic ? { ...r, sic } : r;
+  }));
+  return found;
 }
 
 async function getJson(path: string): Promise<unknown | null> {
@@ -119,8 +154,14 @@ export async function loadScreenerData(): Promise<ScreenerData | null> {
 
   const rowsRaw = (s as { rows?: unknown }).rows;
   if (!Array.isArray(rowsRaw)) return null;
-  const rows = rowsRaw.flatMap((r) => { const v = reviveRow(r); return v ? [v] : []; });
+  let rows = rowsRaw.flatMap((r) => { const v = reviveRow(r); return v ? [v] : []; });
   if (rows.length === 0) return null;
+  let sicSource: ScreenerData['sicSource'] = 'export';
+  if (!rows.some((r) => r.sic)) {
+    rows = await lookUpSic(rows);
+    sicSource = rows.some((r) => r.sic) ? 'company-files' : 'none';
+  }
+  rows = rows.map(markNotMeaningful);
 
   const secRaw = sec && typeof sec === 'object'
     ? (sec as { sectors?: unknown }).sectors : null;
@@ -131,5 +172,5 @@ export async function loadScreenerData(): Promise<ScreenerData | null> {
   const generated = typeof (s as { generated?: unknown }).generated === 'string'
     ? (s as { generated: string }).generated : '';
 
-  return { generated, latestPrice: latestPriceDate(rowsRaw), rows, sectors };
+  return { generated, latestPrice: latestPriceDate(rowsRaw), rows, sectors, sicSource };
 }

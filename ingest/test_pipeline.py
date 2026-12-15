@@ -237,11 +237,11 @@ def test_sql(dsn: str) -> None:
         cos: dict[str, str] = {}
         seq = iter(range(1, 10**9))       # unique accession numbers
 
-        def co(ticker, sector="Tech"):
+        def co(ticker, sector="Tech", sic=None):
             cik = f"{len(cos) + 1:010d}"
             cos[ticker] = cik
-            cur.execute("INSERT INTO company (cik, ticker, name, sector) VALUES (%s,%s,%s,%s)",
-                        (cik, ticker, ticker, sector))
+            cur.execute("INSERT INTO company (cik, ticker, name, sector, sic) VALUES (%s,%s,%s,%s,%s)",
+                        (cik, ticker, ticker, sector, sic))
             return cik
 
         def put(ticker, concept, start, end, value, form="10-Q", filed=None, derived=False, accn=None, tag="t"):
@@ -334,6 +334,15 @@ def test_sql(dsn: str) -> None:
                 if t == "CAGRGAP" and y == A.year - 4:
                     continue          # the year three before the latest is missing
                 put(t, "revenue", date(y, 1, 1), date(y, 12, 31), 1000.0 * 1.1 ** (y - years[-1]), form="10-K")
+        # --- growth from a zero or negative starting revenue: not defined /
+        # not meaningful, so NULL rather than an infinite or sign-flipped rate
+        for t, prior in (("GZERO", 0.0), ("GNEG", -100.0)):
+            standard(t)
+            for y in (A.year - 1, A.year - 2, A.year - 3, A.year - 4):
+                rev = 1000.0 if y in (A.year - 1, A.year - 3) else prior
+                put(t, "revenue", date(y, 1, 1), date(y, 12, 31), rev, form="10-K")
+        # --- a bank (SIC 6021): the screener carries the code for the app
+        co("BANKX", "Fin", sic="6021")
         # --- sector benchmark eligibility: a sector of two, and a NULL peer
         standard("TINY1", sector="Tiny")
         standard("TINY2", sector="Tiny")
@@ -413,6 +422,17 @@ def test_sql(dsn: str) -> None:
         chk("YoY across a missing year is NULL",
             lambda: (lambda yy: (yy[0] is None, yy))(
                 one("SELECT yoy_growth FROM revenue_growth WHERE ticker='CAGRGAP' AND period_end=%s", date(A.year - 3, 12, 31))))
+        for t in ("GZERO", "GNEG"):
+            chk(f"growth from a {'zero' if t == 'GZERO' else 'negative'} prior year is NULL",
+                lambda t=t: (lambda yy: (yy is not None and yy[0] is None, yy))(
+                    one("SELECT yoy_growth FROM revenue_growth WHERE ticker=%s AND period_end=%s",
+                        t, date(A.year - 1, 12, 31))))
+            chk(f"3-year CAGR from a {'zero' if t == 'GZERO' else 'negative'} base is NULL",
+                lambda t=t: (lambda cg: (cg is not None and cg[0] is None, cg))(
+                    one("SELECT cagr_3y FROM revenue_growth WHERE ticker=%s AND period_end=%s",
+                        t, date(A.year - 1, 12, 31))))
+        chk("the screener exports each company's SIC code",
+            lambda: (lambda v: (v == "6021", v))(one("SELECT sic FROM screener WHERE ticker='BANKX'")[0]))
         chk("a sector of two gets no comparables row",
             lambda: (lambda n: (n == 0, n))(one("SELECT count(*) FROM sector_comps WHERE sector='Tiny'")[0]))
         chk("a sector of two gets no percentiles",

@@ -23,6 +23,7 @@ import { Ledger } from './modules/Ledger';
 import { Screener } from './modules/Screener';
 import { SAMPLE_BUDGET, reviveBudget, type BudgetData } from './lib/budget';
 import { usePersistedState } from './lib/hooks';
+import { reviveProfile, type CompanyProfile } from './lib/financialSector';
 import {
   STORAGE_KEYS,
   clearAllPersisted,
@@ -80,6 +81,11 @@ export default function App() {
     sampleCompany(),
     reviveNumericRecord
   );
+
+  // The company the figures came from (ticker and SIC), so bank and insurer
+  // rules still apply after navigating away or reloading.
+  const [profile, setProfile] = usePersistedState<CompanyProfile | null>(
+    STORAGE_KEYS.profile, null, (raw) => reviveProfile(raw));
 
   // Saved companies. Each stored input is run through the SAME numeric
   // reviver the live figures use, so a corrupt preset is dropped rather
@@ -162,6 +168,7 @@ export default function App() {
     resetBudget();
     // Back to the defaults, which are in billions like the default unit.
     setCompany(SAMPLE_INPUT);
+    setProfile(null);
     setMna(DEFAULT_MNA);
     // Last, so the two writes above do not survive in storage.
     clearAllPersisted();
@@ -175,6 +182,8 @@ export default function App() {
             input={company}
             onInput={setCompany}
             onResetInput={() => setCompany(sampleCompany())}
+            profile={profile}
+            onProfile={setProfile}
             presets={presets}
             onSavePreset={(name) => setPresets(savePreset(presets, name, company))}
             onDeletePreset={(id) => setPresets(deletePreset(presets, id))}

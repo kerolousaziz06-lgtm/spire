@@ -41,3 +41,7 @@
   color: var(--text-muted);
   border: 1px dashed var(--border-strong);
 }
+
+/* Not available / not meaningful / not defined: the state is the value. */
+.mr--absent .mr-value { font-size: var(--fs-sm); font-weight: 600; color: var(--text-muted); }
+.mr-note { color: var(--text-muted); font-style: italic; }

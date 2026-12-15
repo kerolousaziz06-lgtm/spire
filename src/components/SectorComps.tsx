@@ -14,14 +14,21 @@
 // sector to infer, so the user picks one -- the input-driven design holds.
 // ============================================================
 import { useEffect, useMemo, useState } from 'react';
-import { multiples, type CompanyInput } from '../lib/analysis';
+import { assessMultiples, type CompanyInput } from '../lib/analysis';
+import type { FinancialGroup } from '../lib/financialSector';
 import { loadScreenerData } from '../lib/screenerData';
-import type { SectorComp } from '../lib/screener';
+import { descriptiveOnly, type SectorComp } from '../lib/screener';
 import './SectorComps.css';
 
 type Row = {
   label: string;
   mine: number | null;
+  /** This company's multiple is not meaningful or not defined. */
+  mineState: string | null;
+  /** Companies behind the median; null when the export does not say. */
+  eligible: number | null;
+  /** 3 to 9 eligible, or a count the export does not give. */
+  descriptiveOnly: boolean;
   median: number | null;
   q1?: number | null;
   q3?: number | null;
@@ -32,17 +39,28 @@ const x = (v: number | null) => (v === null || !Number.isFinite(v) ? '—' : v.t
 /** Where a multiple sits against its sector, in words. A premium is not a
  *  verdict -- the market may be right to pay it -- so this says what the
  *  gap IS and leaves the judgement to the DCF below. */
-function readGap(mine: number | null, median: number | null): { text: string; tone: string } | null {
+// A median over 3 to 9 companies (or an unknown count) is descriptive:
+// the gap is stated, without a tone, and labelled as a small sample
+// (CALCULATION_SPEC §9.9). It is not "the industry".
+function readGap(r: Row): { text: string; tone: string } | null {
+  const { mine, median } = r;
   if (mine === null || median === null || median <= 0) return null;
   const gap = mine / median - 1;
-  if (Math.abs(gap) < 0.1) return { text: 'in line with the sector', tone: 'ok' };
   const pct = Math.round(Math.abs(gap) * 100);
+  const base = Math.abs(gap) < 0.1 ? 'in line with the median'
+    : gap > 0 ? `${pct}% premium to the median` : `${pct}% discount to the median`;
+  if (r.descriptiveOnly) {
+    return { text: `${base} · ${r.eligible === null ? 'peer count not in this dataset' : `small sample of ${r.eligible}`}, descriptive only`, tone: 'neutral' };
+  }
+  if (Math.abs(gap) < 0.1) return { text: 'in line with the sector', tone: 'ok' };
   return gap > 0
     ? { text: `${pct}% premium to the sector median`, tone: 'warn' }
     : { text: `${pct}% discount to the sector median`, tone: 'good' };
 }
 
-export function SectorComps({ input, ticker }: { input: CompanyInput; ticker: string | null }) {
+
+
+export function SectorComps({ input, ticker, group = null }: { input: CompanyInput; ticker: string | null; group?: FinancialGroup | null }) {
   const [sectors, setSectors] = useState<SectorComp[]>([]);
   const [sectorOf, setSectorOf] = useState<Record<string, string>>({});
   const [picked, setPicked] = useState<string>('');
@@ -65,18 +83,27 @@ export function SectorComps({ input, ticker }: { input: CompanyInput; ticker: st
   const comp = sectors.find((s) => s.sector === sector) ?? null;
 
   const rows: Row[] = useMemo(() => {
-    const live = Object.fromEntries(multiples(input).map((m) => [m.key, m.value]));
+    const live = Object.fromEntries(assessMultiples(input, { group }).map((m) => [m.key, m]));
     const mine = (k: string) => {
-      const v = live[k];
+      const v = live[k]?.value;
       return typeof v === 'number' && Number.isFinite(v) ? v : null;
     };
+    const mineState = (k: string) => {
+      const st = live[k]?.state;
+      return st === 'nm' ? 'n/m' : st === 'nd' ? 'n/d' : null;
+    };
+    const row = (label: string, k: string, sk: string, eligible: number | null,
+      median: number | null, q1?: number | null, q3?: number | null): Row => ({
+      label, mine: mine(k), mineState: mineState(k), eligible,
+      descriptiveOnly: descriptiveOnly(comp, sk, eligible), median, q1, q3,
+    });
     return [
-      { label: 'EV / EBITDA', mine: mine('evEbitda'),
-        median: comp?.ev_ebitda_median ?? null, q1: comp?.ev_ebitda_q1 ?? null, q3: comp?.ev_ebitda_q3 ?? null },
-      { label: 'Price / earnings', mine: mine('pe'), median: comp?.pe_median ?? null },
-      { label: 'Price / sales', mine: mine('ps'), median: comp?.ps_median ?? null },
+      row('EV / EBITDA', 'evEbitda', 'ev_ebitda', comp?.with_ev_ebitda ?? null,
+        comp?.ev_ebitda_median ?? null, comp?.ev_ebitda_q1 ?? null, comp?.ev_ebitda_q3 ?? null),
+      row('Price / earnings', 'pe', 'pe', comp?.with_pe ?? null, comp?.pe_median ?? null),
+      row('Price / sales', 'ps', 'ps', comp?.with_ps ?? null, comp?.ps_median ?? null),
     ];
-  }, [input, comp]);
+  }, [input, comp, group]);
 
   // No published universe means no benchmark to show. Render nothing
   // rather than a card of dashes that reads as a broken feature.
@@ -113,16 +140,17 @@ export function SectorComps({ input, ticker }: { input: CompanyInput; ticker: st
         <>
           <table className="sc-table tabular">
             <thead>
-              <tr><th></th><th>This company</th><th>Sector median</th><th>Middle half</th></tr>
+              <tr><th></th><th>This company</th><th>Sector median</th><th>Peers</th><th>Middle half</th></tr>
             </thead>
             <tbody>
               {rows.map((r) => {
-                const g = readGap(r.mine, r.median);
+                const g = readGap(r);
                 return (
                   <tr key={r.label}>
                     <td className="sc-lab">{r.label}</td>
-                    <td>{x(r.mine)}</td>
+                    <td>{r.mineState ?? x(r.mine)}</td>
                     <td>{x(r.median)}</td>
+                    <td className="sc-range">{r.eligible ?? '—'}</td>
                     <td className="sc-range">
                       {r.q1 != null && r.q3 != null ? `${x(r.q1)} – ${x(r.q3)}` : '—'}
                     </td>
@@ -137,6 +165,8 @@ export function SectorComps({ input, ticker }: { input: CompanyInput; ticker: st
             an average above anything its peers trade at.
             {comp.with_ev_ebitda < comp.companies &&
               ` EV/EBITDA from ${comp.with_ev_ebitda} of ${comp.companies} — the rest have no usable EBITDA.`}
+            {' '}A median from fewer than 10 companies is a small sample: it describes those peers, not the industry, and is not used to judge.
+            {rows.some((r) => r.mineState === 'n/m') && ' n/m: this company\'s multiple is not meaningful (a loss, negative EBITDA or equity, or a bank or insurer); see the reasons above.'}
           </p>
         </>
       )}

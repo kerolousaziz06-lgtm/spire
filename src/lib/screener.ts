@@ -12,6 +12,8 @@
 // screen shows would be the one nobody verified.
 // ============================================================
 
+import { FINANCIAL_REASON, financialGroupOf, type FinancialGroup } from './financialSector';
+
 /** One row of the screener view, as exported to /data/screener.json. */
 export type ScreenerRow = {
   ticker: string;
@@ -41,6 +43,15 @@ export type ScreenerRow = {
   cheapness_pct_in_sector: number | null;
   roe_pct_in_sector: number | null;
   sector_size: number | null;
+  /** SEC SIC code: exported since Phase 3D, looked up from the company
+   *  file for older exports (screenerData.ts). */
+  sic: string | null;
+  /** Equity <= 0: D/E and ROE are not meaningful (CALCULATION_SPEC §9.2). */
+  negative_equity: boolean;
+  /** Metrics set to null because they are not meaningful for this row,
+   *  with the reason. Null, so filters exclude them and sorts put them
+   *  last; the reason is shown as "n/m" in the table. */
+  not_meaningful: Partial<Record<Metric, string>>;
 };
 
 export type SectorComp = {
@@ -53,6 +64,14 @@ export type SectorComp = {
   pe_median: number | null;
   ps_median: number | null;
   ev_revenue_median: number | null;
+  /** Eligible companies behind each statistic. Exports before Phase 3B
+   *  carry only with_ev_ebitda; the rest are then null (unknown). */
+  with_pe: number | null;
+  with_ps: number | null;
+  with_ev_revenue: number | null;
+  /** Metrics whose statistic rests on 3 to 9 eligible companies; null when
+   *  the export predates the flag (CALCULATION_SPEC §9.9). */
+  small_sample: string[] | null;
 };
 
 /** Numeric columns a user may filter or sort on. */
@@ -101,17 +120,19 @@ export const METRICS: MetricSpec[] = [
   { key: 'free_cash_flow',    label: 'Free cash flow',   kind: 'money',
     meaning: 'Operating cash left after capital spending.' },
   { key: 'pe',                label: 'P/E',              kind: 'ratio',
-    meaning: 'Price per dollar of earnings. Omitted on losses.', lowerIsBetter: true },
+    meaning: 'Price per dollar of earnings. Blank on losses, where it is not meaningful.', lowerIsBetter: true },
   { key: 'ps',                label: 'P/S',              kind: 'ratio',
     meaning: 'Price per dollar of sales.', lowerIsBetter: true },
   { key: 'ev_ebitda',         label: 'EV / EBITDA',      kind: 'ratio',
     meaning: 'Whole-company value against pre-tax operating cash earnings.', lowerIsBetter: true },
   { key: 'ev_revenue',        label: 'EV / Revenue',     kind: 'ratio',
     meaning: 'Whole-company value against sales.', lowerIsBetter: true },
-  { key: 'annual_volatility', label: 'Volatility',       kind: 'pct',
-    meaning: 'Measured from two years of daily closes, not assumed.' },
-  { key: 'beta_vs_universe',  label: 'Beta',             kind: 'ratio',
-    meaning: 'How much it moves with the rest of this universe. 1.0 is average.' },
+  // Labels say what is actually computed (finding D4, CALCULATION_SPEC §9.6;
+  // ingest/analytics.sql company_risk). The benchmark is NOT the S&P 500.
+  { key: 'annual_volatility', label: 'Volatility (2y daily)', kind: 'pct',
+    meaning: 'Sample standard deviation of daily price returns over about the last two years, annualised by √252. Measured, not assumed; needs at least 120 trading days.' },
+  { key: 'beta_vs_universe',  label: 'Beta vs Spire universe', kind: 'ratio',
+    meaning: 'Beta against the equal-weighted average daily return of the companies in this universe (not the S&P 500), over about two years. 1.0 moves like the average company here.' },
 ];
 
 export const METRIC_BY_KEY: Record<Metric, MetricSpec> =
@@ -185,4 +206,52 @@ export function coverage(rows: ScreenerRow[], metric: Metric): number {
 
 export function sectorsOf(rows: ScreenerRow[]): string[] {
   return [...new Set(rows.map((r) => r.sector).filter((s): s is string => !!s))].sort();
+}
+
+// ---- Not meaningful values (CALCULATION_SPEC §1.1, §3.6, §9.2) ----------
+//
+// The SQL already NULLs D/E and ROE on negative equity, but exports before
+// Phase 3B do not: there MCD's D/E is -116.5, which passed a "max D/E 1"
+// filter as low leverage (finding S1). A negative D/E can only come from
+// negative equity (debt is never negative), so the row is recognised from
+// it. Bank and insurer metrics are applied here, by SIC, for every export.
+export const NEGATIVE_EQUITY_NOTE =
+  "Not meaningful: shareholders' equity is negative, so ratios that divide by equity have no normal reading.";
+
+/** The Screener columns that are Not meaningful for each financial group:
+ *  the Screener counterparts of the Vantage list (free cash flow stands in
+ *  for FCF margin, which rests on the same operating cash flow). */
+export const SCREENER_NOT_MEANINGFUL: Record<FinancialGroup, Metric[]> = {
+  bank: ['gross_margin', 'debt_to_equity', 'ev_ebitda', 'free_cash_flow'],
+  insurer: ['gross_margin', 'ev_ebitda'],
+  broker: [],
+};
+
+export function markNotMeaningful(row: ScreenerRow): ScreenerRow {
+  const out: ScreenerRow = { ...row, not_meaningful: { ...row.not_meaningful } };
+  if (out.negative_equity) {
+    for (const k of ['debt_to_equity', 'roe'] as const) {
+      out[k] = null;
+      out.not_meaningful[k] = NEGATIVE_EQUITY_NOTE;
+    }
+    out.roe_pct_in_sector = null;
+  }
+  const group = financialGroupOf(out.sic);
+  if (group) {
+    for (const k of SCREENER_NOT_MEANINGFUL[group]) {
+      out[k] = null;
+      out.not_meaningful[k] = `Not meaningful: ${FINANCIAL_REASON}`;
+    }
+    if (out.not_meaningful.ev_ebitda) out.cheapness_pct_in_sector = null;
+  }
+  return out;
+}
+
+/** Whether a sector statistic is descriptive only: it rests on 3 to 9
+ *  eligible companies, or the export does not say how many (CALCULATION_SPEC
+ *  §9.9). Such a statistic is never used to rate a company. */
+export function descriptiveOnly(comp: SectorComp | null, key: string, eligible: number | null): boolean {
+  if (!comp) return false;
+  if (comp.small_sample) return comp.small_sample.includes(key);
+  return eligible === null || eligible < 10;
 }

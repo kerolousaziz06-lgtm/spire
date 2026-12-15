@@ -1,4 +1,5 @@
 import { currencySymbol, fmtStatement } from './format';
+import { FINANCIAL_REASON, GUIDELINE_NOTE, NOT_MEANINGFUL, UNCLASSIFIED_REASON, rateable, type FinancialGroup } from './financialSector';
 // ============================================================
 // analysis.ts — the Vantage fundamentals engine (pure math).
 //
@@ -139,23 +140,59 @@ export const SAMPLE_INPUT: CompanyInput = {
 // ---- Verdict scale: every metric gets one of these ----
 export type Health = 'good' | 'ok' | 'bad';
 
+// ---- Value states (CALCULATION_SPEC §1.1) ----
+//
+//   available — inputs present and the result is interpretable
+//   na        — Not available: a required input is missing
+//   nm        — Not meaningful: the arithmetic works but cannot be read
+//               normally (debt-to-equity on negative equity)
+//   nd        — Not defined: the formula has no finite answer (a margin on
+//               zero revenue)
+//
+// Only `available` carries a value. The other three are never rated, never
+// counted in a verdict and never shown as a number: a ratio whose
+// denominator has changed sign does not measure what its name says, and
+// rating it "strong" is how MCD's debt-to-equity of -116.54x was shown.
+export type ValueState = 'available' | 'na' | 'nm' | 'nd';
+
 export type Metric = {
   key: string;
   label: string;
-  value: number;
-  display: string;      // preformatted (e.g. "24.0%" or "1.85×")
-  meaning: string;      // plain-English "what this tells you"
-  // null when the figures it depends on failed a reconciliation check.
-  // The value still shows; the judgement is withheld.
+  state: ValueState;
+  /** The figure, for `available` only; null in every other state. */
+  value: number | null;
+  display: string;      // "24.0%", "1.85×", or the state in words
+  meaning: string;      // plain-English "what this tells you", or the reason
+  // null when unrated: not available, a reconciliation error on an input,
+  // or no guideline applies (financial companies). Never a rating on a
+  // value that is not `available`.
   health: Health | null;
-  verdict: string;      // short health label (e.g. "strong", "thin")
+  verdict: string;      // short label ("strong", "unrated", "n/m")
   inputs: CompanyField[];  // which fields it was computed from
   higherIsBetter: boolean;
+  /** Why the metric is not available, meaningful or defined, or why an
+   *  available value carries no rating. */
+  reason?: string;
+  /** For `na`: the inputs that are missing. */
+  missing?: CompanyField[];
 };
+
+/** What Vantage knows about the company besides its figures. */
+export type AnalysisContext = { group?: FinancialGroup | null };
+
+export const STATE_LABEL: Record<Exclude<ValueState, 'available'>, string> = {
+  na: 'Not available', nm: 'Not meaningful', nd: 'Not defined',
+};
+const STATE_VERDICT: Record<Exclude<ValueState, 'available'>, string> = {
+  na: 'n/a', nm: 'n/m', nd: 'n/d',
+};
+
+/** Only the metrics with a value. */
+export const availableOnly = (ms: Metric[]): Metric[] => ms.filter((m) => m.state === 'available');
 
 // Small helpers for formatting inside this file.
 const pct = (x: number) => (x * 100).toFixed(1) + '%';
-const mult = (x: number) => x.toFixed(2) + '\u00D7';   // ×
+const mult = (x: number) => x.toFixed(2) + '×';   // ×
 // Statement-scale money in the display unit, through the shared formatter
 // so the analysis text, Valuation, LBO and M&A all write figures alike.
 const money = (x: number) => fmtStatement(x, 1);
@@ -184,14 +221,17 @@ function rate(value: number, bands: [number, number], higherIsBetter: boolean): 
 // three STRONG. A product whose entire value is trustworthy
 // interpretation must never put a confident verdict on nonsense.
 //
-// Two severities, because the distinction is real:
-//   error   — an arithmetic impossibility. Ratings that depend on the
-//             offending fields are withheld.
+// Three severities, because the distinction is real:
+//   error   — an accounting impossibility (gross profit above revenue, a
+//             balance sheet that does not balance). Ratings that depend
+//             on the offending fields are withheld.
 //   caution — unusual but genuinely possible (a one-off gain can push net
 //             income above operating income). Flagged, never suppressed.
+//   info    — a real condition worth knowing, such as negative equity.
+//             Never withholds a rating or a verdict (CALCULATION_SPEC §3.2).
 // ============================================================
 
-export type ReconSeverity = 'error' | 'caution';
+export type ReconSeverity = 'error' | 'caution' | 'info';
 
 export type ReconIssue = {
   id: string;
@@ -204,12 +244,17 @@ export type ReconIssue = {
 const both = (a: number | null, b: number | null): boolean =>
   a !== null && b !== null && Number.isFinite(a) && Number.isFinite(b);
 
+export const NEGATIVE_EQUITY_REASON =
+  "Shareholders' equity is negative (liabilities exceed assets), so ratios that divide by equity have no normal interpretation. This is common after large buybacks or accumulated losses.";
+
 export function reconcile(c: CompanyInput): ReconIssue[] {
   const issues: ReconIssue[] = [];
   const err = (id: string, fields: CompanyField[], message: string) =>
     issues.push({ id, severity: 'error', fields, message });
   const caution = (id: string, fields: CompanyField[], message: string) =>
     issues.push({ id, severity: 'caution', fields, message });
+  const info = (id: string, fields: CompanyField[], message: string) =>
+    issues.push({ id, severity: 'info', fields, message });
 
   // ---- Income statement: each line is a subtotal of the one above ----
   if (both(c.grossProfit, c.revenue) && (c.grossProfit as number) > (c.revenue as number)) {
@@ -233,9 +278,18 @@ export function reconcile(c: CompanyInput): ReconIssue[] {
     err('ca>ta', ['currentAssets', 'totalAssets'],
       'Current assets exceed total assets. Current assets are a subset of the total.');
   }
-  if (both(c.totalLiabilities, c.totalAssets) && (c.totalLiabilities as number) > (c.totalAssets as number)) {
-    err('tl>ta', ['totalLiabilities', 'totalAssets'],
-      'Total liabilities exceed total assets, which would mean negative equity. Check both figures, and enter equity directly if it really is negative.');
+  // Liabilities above assets is negative equity: a real, reportable
+  // condition (MCD, ABBV, LOW and others file it), not an impossibility.
+  // Before Phase 3D this was an error, which withheld the ratings and the
+  // verdict for every such company. A POSITIVE equity typed alongside it is
+  // still caught, by the identity check below.
+  const tlExceeds = both(c.totalLiabilities, c.totalAssets)
+    && (c.totalLiabilities as number) > (c.totalAssets as number);
+  const equityNonPositive = c.shareholdersEquity !== null && Number.isFinite(c.shareholdersEquity)
+    && (c.shareholdersEquity as number) <= 0;
+  if (equityNonPositive || (tlExceeds && c.shareholdersEquity === null)) {
+    info('negative-equity', ['shareholdersEquity'],
+      `Shareholders' equity is ${equityNonPositive && c.shareholdersEquity === 0 ? 'zero' : 'negative'}${tlExceeds ? ' (liabilities exceed assets)' : ''}. A real condition, common after large buybacks or accumulated losses, not an error. Ratios that divide by equity are shown as not meaningful.`);
   }
   if (both(c.inventory, c.currentAssets) && (c.inventory as number) > (c.currentAssets as number)) {
     err('inv>ca', ['inventory', 'currentAssets'],
@@ -254,7 +308,8 @@ export function reconcile(c: CompanyInput): ReconIssue[] {
   }
 
   // Assets = Liabilities + Equity. Tolerance of 1% of total assets, since
-  // filings round and the user may be typing from a summary table.
+  // filings round and the user may be typing from a summary table. This is
+  // the accounting check; nothing is adjusted to make it balance.
   if (c.totalAssets !== null && c.totalLiabilities !== null && c.shareholdersEquity !== null) {
     const implied = (c.totalAssets as number) - (c.totalLiabilities as number);
     const gap = Math.abs((c.shareholdersEquity as number) - implied);
@@ -277,6 +332,7 @@ export function reconcile(c: CompanyInput): ReconIssue[] {
 // Fields caught by an ERROR. Any metric depending on one of these has its
 // rating withheld: the value is still arithmetic, but a good/average/bad
 // judgement on an impossible figure would be worse than no judgement.
+// Cautions and information never withhold anything.
 export function unratableFields(issues: ReconIssue[]): Set<CompanyField> {
   const out = new Set<CompanyField>();
   for (const i of issues) {
@@ -285,116 +341,207 @@ export function unratableFields(issues: ReconIssue[]): Set<CompanyField> {
   return out;
 }
 
-// Strip the verdict from any metric that leans on a contradicted field.
+// Strip the verdict from any rated metric that leans on a contradicted field.
 export function applyReconciliation(metrics: Metric[], issues: ReconIssue[]): Metric[] {
   const bad = unratableFields(issues);
   if (bad.size === 0) return metrics;
   return metrics.map((m) => {
+    if (m.state !== 'available' || m.health === null) return m;
     const hit = m.inputs.find((f) => bad.has(f));
     if (!hit) return m;
     return { ...m, health: null, verdict: 'unrated' };
   });
 }
 
-// ---- Missing-input guards -------------------------------------------
+// ============================================================
+// THE METRIC BUILDER
 //
-// "Skip, never fake." A metric whose inputs are absent is omitted from the
-// list entirely; it is not computed from 0, and it is not rated. The one
-// thing this tool sells is that a number on screen can be trusted, so
-// showing a confident verdict derived from a blank field would be worse
-// than showing nothing.
+// Each metric is defined once: its inputs, its rule for when the result
+// cannot be read normally, its value and its guideline bands. build() then
+// applies the same order everywhere:
+//   1. not meaningful for this kind of company (banks, insurers), even
+//      when the bank simply files no such figure
+//   2. a required input missing            -> Not available, naming it
+//   3. the metric's own rule (negative equity, a loss, zero revenue ...)
+//   4. a non-finite result                 -> Not defined
+//   5. a value, rated against the general guideline unless no guideline
+//      applies to this kind of company.
+// "Skip, never fake": no input is ever replaced by 0 or a stand-in.
+// ============================================================
 
-// Every argument must be a real, finite number.
-function has(...vals: (number | null)[]): boolean {
-  return vals.every((v) => v !== null && Number.isFinite(v));
+type Outcome =
+  | { value: number }
+  | { state: 'nm' | 'nd'; reason: string; display?: string };
+
+type MetricSpec = {
+  key: string;
+  label: string;
+  inputs: CompanyField[];
+  higherIsBetter: boolean;
+  bands: [number, number];
+  fmt: (x: number) => string;
+  meaning: (x: number) => string;
+  /** Called only when every input is present and finite. */
+  compute: (c: Num) => Outcome;
+  /** Extra text after "Needs X" when this input is the missing one. */
+  whyNeeded?: Partial<Record<CompanyField, string>>;
+};
+
+// Inside compute every input is known to be present; this type says so.
+type Num = { [K in CompanyField]: number };
+
+const LIQUIDITY_KEYS = new Set(['currentRatio', 'quickRatio', 'cashRatio']);
+
+function absent(s: Pick<MetricSpec, 'key' | 'label' | 'inputs' | 'higherIsBetter'>,
+  state: Exclude<ValueState, 'available'>, reason: string,
+  extra: { display?: string; missing?: CompanyField[] } = {}): Metric {
+  return {
+    key: s.key, label: s.label, state, value: null,
+    display: extra.display ?? STATE_LABEL[state],
+    meaning: reason, reason, health: null, verdict: STATE_VERDICT[state],
+    inputs: s.inputs, higherIsBetter: s.higherIsBetter,
+    ...(extra.missing ? { missing: extra.missing } : {}),
+  };
 }
 
-// Denominators additionally must not be zero, or the metric is Infinity.
-function ratio(numerator: number | null, denominator: number | null): number | null {
-  if (!has(numerator, denominator)) return null;
-  if (denominator === 0) return null;
-  return (numerator as number) / (denominator as number);
+function build(c: CompanyInput, ctx: AnalysisContext, s: MetricSpec): Metric {
+  const group = ctx.group ?? null;
+  const missing = missingFields(c, s.inputs);
+
+  // Brokers, exchanges and asset managers: an unclassified balance sheet
+  // has no current figures, which is a property of the filer, not a gap.
+  if (group === 'broker' && LIQUIDITY_KEYS.has(s.key)
+      && (missing.includes('currentAssets') || missing.includes('currentLiabilities'))) {
+    return absent(s, 'nm', UNCLASSIFIED_REASON);
+  }
+  // A bank's gross margin is not meaningful whether or not a gross profit
+  // was filed (banks do not file one): the business model, not a data gap.
+  if (group && NOT_MEANINGFUL[group].has(s.key)) {
+    return absent(s, 'nm', FINANCIAL_REASON);
+  }
+  if (missing.length > 0) {
+    const names = missing.map((f) => FIELD_LABELS[f].toLowerCase());
+    const why = missing.map((f) => s.whyNeeded?.[f]).filter(Boolean).join(' ');
+    return absent(s, 'na', `Needs ${names.join(', ')}.${why ? ' ' + why : ''}`, { missing });
+  }
+
+  const out = s.compute(c as Num);
+  if ('state' in out) return absent(s, out.state, out.reason, { display: out.display });
+  if (!Number.isFinite(out.value)) {
+    return absent(s, 'nd', 'The formula has no finite answer for these figures.');
+  }
+
+  const v = out.value;
+  const base = {
+    key: s.key, label: s.label, state: 'available' as const, value: v,
+    display: s.fmt(v), meaning: s.meaning(v),
+    inputs: s.inputs, higherIsBetter: s.higherIsBetter,
+  };
+  if (!rateable(group)) return { ...base, health: null, verdict: 'unrated', reason: GUIDELINE_NOTE };
+  return { ...base, ...verdictify(rate(v, s.bands, s.higherIsBetter)) };
+}
+
+// A denominator must be positive for a margin or turnover to mean anything.
+// Zero has no answer; a negative one inverts the reading.
+function perRevenue(num: number, revenue: number): Outcome {
+  if (revenue === 0) return { state: 'nd', reason: 'Revenue is zero, so a margin is not defined.' };
+  if (revenue < 0) return { state: 'nm', reason: 'Revenue is negative, so a margin has no normal reading.' };
+  return { value: num / revenue };
+}
+function perAssets(num: number, assets: number): Outcome {
+  if (assets <= 0) return { state: 'nd', reason: 'Total assets must be greater than zero for this ratio.' };
+  return { value: num / assets };
+}
+function perEquity(num: number, equity: number): Outcome {
+  if (equity <= 0) return { state: 'nm', reason: NEGATIVE_EQUITY_REASON };
+  return { value: num / equity };
+}
+function perCurrentLiabilities(num: number, cl: number): Outcome {
+  if (cl === 0) return { state: 'nd', reason: 'There are no current liabilities, so the ratio is not defined.' };
+  if (cl < 0) return { state: 'nm', reason: 'Current liabilities are negative, so the ratio has no normal reading.' };
+  return { value: num / cl };
 }
 
 // ============================================================
 // PROFITABILITY — how much profit the company squeezes out.
 // ============================================================
-export function profitability(c: CompanyInput): Metric[] {
-  const out: Metric[] = [];
-
-  const grossMargin = ratio(c.grossProfit, c.revenue);
-  if (grossMargin !== null) out.push({
-    key: 'grossMargin', label: 'Gross margin', value: grossMargin, display: pct(grossMargin),
-    meaning: `Of every $1 in sales, ${(grossMargin * 100).toFixed(0)}\u00A2 is left after the direct cost of making the product. Higher means pricing power.`,
-    ...verdictify(rate(grossMargin, [0.40, 0.25], true), 'gross margin'), inputs: ['grossProfit', 'revenue'], higherIsBetter: true,
+export function assessProfitability(c: CompanyInput, ctx: AnalysisContext = {}): Metric[] {
+  const roe = build(c, ctx, {
+    key: 'roe', label: 'Return on equity (ROE)', inputs: ['netIncome', 'shareholdersEquity'],
+    higherIsBetter: true, bands: [0.15, 0.08], fmt: pct,
+    meaning: (x) => `For every $1 owners have invested, the company earned ${(x * 100).toFixed(0)}¢ this year. The headline profitability number — but watch how much debt drives it (see DuPont).`,
+    compute: (n) => perEquity(n.netIncome, n.shareholdersEquity),
   });
 
-  const operatingMargin = ratio(c.operatingIncome, c.revenue);
-  if (operatingMargin !== null) out.push({
-    key: 'operatingMargin', label: 'Operating margin', value: operatingMargin, display: pct(operatingMargin),
-    meaning: `After running the whole business (not just making the product), ${(operatingMargin * 100).toFixed(0)}\u00A2 of each sales dollar remains. It shows core operating efficiency.`,
-    ...verdictify(rate(operatingMargin, [0.15, 0.08], true), 'operating margin'), inputs: ['operatingIncome', 'revenue'], higherIsBetter: true,
-  });
-
-  const netMargin = ratio(c.netIncome, c.revenue);
-  if (netMargin !== null) out.push({
-    key: 'netMargin', label: 'Net margin', value: netMargin, display: pct(netMargin),
-    meaning: `The bottom line: ${(netMargin * 100).toFixed(0)}\u00A2 of every sales dollar becomes actual profit after everything — costs, interest, taxes.`,
-    ...verdictify(rate(netMargin, [0.15, 0.05], true), 'net margin'), inputs: ['netIncome', 'revenue'], higherIsBetter: true,
-  });
-
-  const roe = ratio(c.netIncome, c.shareholdersEquity);
-  if (roe !== null) out.push({
-    key: 'roe', label: 'Return on equity (ROE)', value: roe, display: pct(roe),
-    meaning: `For every $1 owners have invested, the company earned ${(roe * 100).toFixed(0)}\u00A2 this year. The headline profitability number — but watch how much debt drives it (see DuPont).`,
-    ...verdictify(rate(roe, [0.15, 0.08], true), 'ROE'), inputs: ['netIncome', 'shareholdersEquity'], higherIsBetter: true,
-  });
+  const out: Metric[] = [
+    build(c, ctx, {
+      key: 'grossMargin', label: 'Gross margin', inputs: ['grossProfit', 'revenue'],
+      higherIsBetter: true, bands: [0.40, 0.25], fmt: pct,
+      meaning: (x) => `Of every $1 in sales, ${(x * 100).toFixed(0)}¢ is left after the direct cost of making the product. Higher means pricing power.`,
+      compute: (n) => perRevenue(n.grossProfit, n.revenue),
+    }),
+    build(c, ctx, {
+      key: 'operatingMargin', label: 'Operating margin', inputs: ['operatingIncome', 'revenue'],
+      higherIsBetter: true, bands: [0.15, 0.08], fmt: pct,
+      meaning: (x) => `After running the whole business (not just making the product), ${(x * 100).toFixed(0)}¢ of each sales dollar remains. It shows core operating efficiency.`,
+      compute: (n) => perRevenue(n.operatingIncome, n.revenue),
+    }),
+    build(c, ctx, {
+      key: 'netMargin', label: 'Net margin', inputs: ['netIncome', 'revenue'],
+      higherIsBetter: true, bands: [0.15, 0.05], fmt: pct,
+      meaning: (x) => `The bottom line: ${(x * 100).toFixed(0)}¢ of every sales dollar becomes actual profit after everything — costs, interest, taxes.`,
+      compute: (n) => perRevenue(n.netIncome, n.revenue),
+    }),
+    roe,
+  ];
 
   // ---- ROIC: the return on capital actually employed ----
   //
   // The counterweight to ROE. ROE divides by equity, so a company funded
   // mostly by debt shows a huge one without being any better at its job.
-  // ROIC divides by ALL the capital in the business, so borrowing cannot
-  // flatter it. Where the two diverge sharply, the headline ROE is
-  // leverage rather than performance.
+  // ROIC divides by ALL the capital in the business.
   //
-  // Neither input is collected directly; both derive from figures already
-  // entered, which is why this needs no new field:
-  //   NOPAT            = operating income x (1 - effective tax rate)
-  //   effective tax    = (pre-tax income - net income) / pre-tax income
+  //   NOPAT            = operating income x (1 - t)
+  //   t (tax proxy)    = (pre-tax income - net income) / pre-tax income
   //   pre-tax income   = operating income - interest expense
-  //   invested capital = debt + equity - cash   (cash is not operating)
-  const pretax = has(c.operatingIncome, c.interestExpense)
-    ? (c.operatingIncome as number) - (c.interestExpense as number) : null;
-  const effectiveTax = pretax !== null && pretax > 0 && c.netIncome !== null
-    ? (pretax - (c.netIncome as number)) / pretax : null;
-  const investedCapital = has(c.totalDebt, c.shareholdersEquity, c.cash)
-    ? (c.totalDebt as number) + (c.shareholdersEquity as number) - (c.cash as number) : null;
-  // A derived tax rate outside 0-100% means the inputs do not describe a
-  // taxpaying company, so the metric is skipped rather than shown.
-  const roic = effectiveTax !== null && effectiveTax >= 0 && effectiveTax < 1
-    && investedCapital !== null && investedCapital > 0 && c.operatingIncome !== null
-    ? ((c.operatingIncome as number) * (1 - effectiveTax)) / investedCapital : null;
-  if (roic !== null) out.push({
-    key: 'roic', label: 'Return on invested capital (ROIC)', value: roic, display: pct(roic),
-    meaning: `For every $1 of capital actually working in the business, it earns ${(roic * 100).toFixed(0)}\u00A2 after tax. Debt cannot flatter this the way it flatters ROE${
-      roe !== null && roe > roic * 1.5
-        ? `, and here the gap is wide: ROE of ${pct(roe)} against ROIC of ${pct(roic)} says most of that headline number is borrowed money, not operating skill.`
-        : roe !== null
-          ? `, and here the two are close, so the returns are earned rather than leveraged.`
-          : '.'
-    }`,
-    ...verdictify(rate(roic, [0.15, 0.08], true), 'ROIC'),
+  //   invested capital = debt + equity - cash   (ending balances)
+  //
+  // The tax rate is an APPROXIMATION (CALCULATION_SPEC §3.3): everything
+  // between pre-tax income and net income is treated as tax, so one-off
+  // items, equity-method income and minority interests land in it. It is
+  // disclosed in the meaning text. Outside 0-100% it is not a tax rate.
+  out.push(build(c, ctx, {
+    key: 'roic', label: 'Return on invested capital (ROIC)',
     inputs: ['operatingIncome', 'interestExpense', 'netIncome', 'totalDebt', 'shareholdersEquity', 'cash'],
-    higherIsBetter: true,
-  });
+    higherIsBetter: true, bands: [0.15, 0.08], fmt: pct,
+    whyNeeded: { interestExpense: 'ROIC derives its tax rate from operating income minus interest expense; no rate is assumed.' },
+    meaning: (x) => {
+      const pretax = (c.operatingIncome as number) - (c.interestExpense as number);
+      const t = (pretax - (c.netIncome as number)) / pretax;
+      const cmp = roe.state === 'available' && roe.value !== null
+        ? roe.value > x * 1.5
+          ? ` Here the gap is wide: ROE of ${pct(roe.value)} against ROIC of ${pct(x)} says most of that headline number is borrowed money, not operating skill.`
+          : ' Here the two are close, so the returns are earned rather than leveraged.'
+        : '';
+      return `For every $1 of capital actually working in the business, it earns ${(x * 100).toFixed(0)}¢ after tax. Debt cannot flatter this the way it flatters ROE.${cmp} Tax rate approximated as ${pct(t)} from (operating income − interest − net income) ÷ (operating income − interest), which also absorbs one-off and non-operating items.`;
+    },
+    compute: (n) => {
+      const pretax = n.operatingIncome - n.interestExpense;
+      if (pretax <= 0) return { state: 'nm', reason: 'Pre-tax income (operating income minus interest) is zero or negative, so a tax rate cannot be derived and NOPAT has no normal reading.' };
+      const t = (pretax - n.netIncome) / pretax;
+      if (t < 0 || t >= 1) return { state: 'nm', reason: `The derived tax rate is ${pct(t)}, outside 0–100%. The gap between pre-tax and net income is not mostly tax here (one-off items, equity income or minority interests), so ROIC would mislead.` };
+      const ic = n.totalDebt + n.shareholdersEquity - n.cash;
+      if (ic <= 0) return { state: 'nm', reason: 'Invested capital (debt + equity − cash) is zero or negative, so a return on it has no normal reading.' };
+      return { value: (n.operatingIncome * (1 - t)) / ic };
+    },
+  }));
 
-  const roa = ratio(c.netIncome, c.totalAssets);
-  if (roa !== null) out.push({
-    key: 'roa', label: 'Return on assets (ROA)', value: roa, display: pct(roa),
-    meaning: `For every $1 of assets the company controls, it earned ${(roa * 100).toFixed(0)}\u00A2. Unlike ROE, debt can't flatter this — it measures raw asset efficiency.`,
-    ...verdictify(rate(roa, [0.08, 0.04], true), 'ROA'), inputs: ['netIncome', 'totalAssets'], higherIsBetter: true,
-  });
+  out.push(build(c, ctx, {
+    key: 'roa', label: 'Return on assets (ROA)', inputs: ['netIncome', 'totalAssets'],
+    higherIsBetter: true, bands: [0.08, 0.04], fmt: pct,
+    meaning: (x) => `For every $1 of assets the company controls, it earned ${(x * 100).toFixed(0)}¢. Unlike ROE, debt can't flatter this — it measures raw asset efficiency.`,
+    compute: (n) => perAssets(n.netIncome, n.totalAssets),
+  }));
 
   return out;
 }
@@ -402,108 +549,107 @@ export function profitability(c: CompanyInput): Metric[] {
 // ============================================================
 // LIQUIDITY — can it pay its short-term bills?
 // ============================================================
-export function liquidity(c: CompanyInput): Metric[] {
-  const out: Metric[] = [];
-
-  const currentRatio = ratio(c.currentAssets, c.currentLiabilities);
-  if (currentRatio !== null) out.push({
-    key: 'currentRatio', label: 'Current ratio', value: currentRatio, display: mult(currentRatio),
-    meaning: `The company has $${currentRatio.toFixed(2)} of short-term assets for every $1 of bills due within a year. Above 1 means it can cover them; too high can mean idle cash.`,
-    ...verdictify(rate(currentRatio, [1.5, 1.0], true), 'current ratio'), inputs: ['currentAssets', 'currentLiabilities'], higherIsBetter: true,
-  });
-
-  // Inventory blank means "not found", not "none". Skipping is the
-  // graceful degradation: a software company should enter 0 and get the
-  // ratio, rather than have us assume 0 on their behalf.
-  const quickRatio = has(c.currentAssets, c.inventory)
-    ? ratio((c.currentAssets as number) - (c.inventory as number), c.currentLiabilities)
-    : null;
-  if (quickRatio !== null) out.push({
-    key: 'quickRatio', label: 'Quick ratio', value: quickRatio, display: mult(quickRatio),
-    meaning: `Like the current ratio but excludes inventory (which is hard to sell fast). $${quickRatio.toFixed(2)} of truly liquid assets per $1 of near-term bills — a stricter safety test.`,
-    ...verdictify(rate(quickRatio, [1.0, 0.7], true), 'quick ratio'), inputs: ['currentAssets', 'inventory', 'currentLiabilities'], higherIsBetter: true,
-  });
-
-  const cashRatio = ratio(c.cash, c.currentLiabilities);
-  if (cashRatio !== null) out.push({
-    key: 'cashRatio', label: 'Cash ratio', value: cashRatio, display: mult(cashRatio),
-    meaning: `The most conservative test: $${cashRatio.toFixed(2)} of pure cash per $1 of short-term bills. How much it could pay off today, without selling anything.`,
-    ...verdictify(rate(cashRatio, [0.5, 0.2], true), 'cash ratio'), inputs: ['cash', 'currentLiabilities'], higherIsBetter: true,
-  });
-
-  return out;
+export function assessLiquidity(c: CompanyInput, ctx: AnalysisContext = {}): Metric[] {
+  return [
+    build(c, ctx, {
+      key: 'currentRatio', label: 'Current ratio', inputs: ['currentAssets', 'currentLiabilities'],
+      higherIsBetter: true, bands: [1.5, 1.0], fmt: mult,
+      meaning: (x) => `The company has $${x.toFixed(2)} of short-term assets for every $1 of bills due within a year. Above 1 means it can cover them; too high can mean idle cash.`,
+      compute: (n) => perCurrentLiabilities(n.currentAssets, n.currentLiabilities),
+    }),
+    // Inventory blank means "not found", not "none": a software company
+    // should enter 0 and get the ratio, rather than have us assume 0.
+    build(c, ctx, {
+      key: 'quickRatio', label: 'Quick ratio', inputs: ['currentAssets', 'inventory', 'currentLiabilities'],
+      higherIsBetter: true, bands: [1.0, 0.7], fmt: mult,
+      meaning: (x) => `Like the current ratio but excludes inventory (which is hard to sell fast). $${x.toFixed(2)} of truly liquid assets per $1 of near-term bills — a stricter safety test.`,
+      compute: (n) => perCurrentLiabilities(n.currentAssets - n.inventory, n.currentLiabilities),
+    }),
+    build(c, ctx, {
+      key: 'cashRatio', label: 'Cash ratio', inputs: ['cash', 'currentLiabilities'],
+      higherIsBetter: true, bands: [0.5, 0.2], fmt: mult,
+      meaning: (x) => `The most conservative test: $${x.toFixed(2)} of pure cash per $1 of short-term bills. How much it could pay off today, without selling anything.`,
+      compute: (n) => perCurrentLiabilities(n.cash, n.currentLiabilities),
+    }),
+  ];
 }
 
 // ============================================================
 // LEVERAGE — how much debt, and can it handle it?
 // ============================================================
-export function leverage(c: CompanyInput): Metric[] {
-  const out: Metric[] = [];
+export const NET_INTEREST_INCOME_REASON =
+  'A negative figure means net interest income: the company earns more interest than it pays, so coverage does not apply.';
 
-  const debtToEquity = ratio(c.totalDebt, c.shareholdersEquity);
-  if (debtToEquity !== null) out.push({
-    key: 'debtToEquity', label: 'Debt-to-equity', value: debtToEquity, display: mult(debtToEquity),
-    meaning: `The company owes $${debtToEquity.toFixed(2)} of debt for every $1 of owner equity. Low is safer; high magnifies both gains and losses — and risk.`,
-    ...verdictify(rate(debtToEquity, [1.0, 2.0], false), 'debt-to-equity'), inputs: ['totalDebt', 'shareholdersEquity'], higherIsBetter: false,
-  });
-
-  const debtToAssets = ratio(c.totalDebt, c.totalAssets);
-  if (debtToAssets !== null) out.push({
-    key: 'debtToAssets', label: 'Debt-to-assets', value: debtToAssets, display: pct(debtToAssets),
-    meaning: `${(debtToAssets * 100).toFixed(0)}% of everything the company owns is financed by debt rather than owners. Lower means a sturdier balance sheet.`,
-    ...verdictify(rate(debtToAssets, [0.3, 0.5], false), 'debt-to-assets'), inputs: ['totalDebt', 'totalAssets'], higherIsBetter: false,
-  });
-
-  // A reported 0 is meaningful here ("no debt cost") and is NOT the same
-  // as a blank field, which we skip.
-  if (has(c.operatingIncome, c.interestExpense)) {
-    const interestCoverage = (c.interestExpense as number) > 0
-      ? (c.operatingIncome as number) / (c.interestExpense as number)
-      : Infinity;
-    out.push({
-      key: 'interestCoverage', label: 'Interest coverage', value: interestCoverage,
-      display: isFinite(interestCoverage) ? mult(interestCoverage) : 'no debt cost',
-      meaning: isFinite(interestCoverage)
-        ? `Operating profit covers the interest bill ${interestCoverage.toFixed(1)} times over. Higher means comfortably able to service debt; near 1 is dangerous.`
-        : `The company reports no interest expense — it isn't burdened by debt payments.`,
-      ...verdictify(rate(isFinite(interestCoverage) ? interestCoverage : 99, [6, 2.5], true), 'interest coverage'), inputs: ['operatingIncome', 'interestExpense'], higherIsBetter: true,
-    });
-  }
-
-  return out;
+export function assessLeverage(c: CompanyInput, ctx: AnalysisContext = {}): Metric[] {
+  return [
+    build(c, ctx, {
+      key: 'debtToEquity', label: 'Debt-to-equity', inputs: ['totalDebt', 'shareholdersEquity'],
+      higherIsBetter: false, bands: [1.0, 2.0], fmt: mult,
+      meaning: (x) => `The company owes $${x.toFixed(2)} of debt for every $1 of owner equity. Low is safer; high magnifies both gains and losses — and risk.`,
+      compute: (n) => perEquity(n.totalDebt, n.shareholdersEquity),
+    }),
+    build(c, ctx, {
+      key: 'debtToAssets', label: 'Debt-to-assets', inputs: ['totalDebt', 'totalAssets'],
+      higherIsBetter: false, bands: [0.3, 0.5], fmt: pct,
+      meaning: (x) => `${(x * 100).toFixed(0)}% of everything the company owns is financed by debt rather than owners. Lower means a sturdier balance sheet.`,
+      compute: (n) => perAssets(n.totalDebt, n.totalAssets),
+    }),
+    // CALCULATION_SPEC §3.4. Before Phase 3D a zero or negative entry was
+    // shown as "no debt cost" and rated as if coverage were 99x, which
+    // also described net interest INCOME as a debt-free company.
+    build(c, ctx, {
+      key: 'interestCoverage', label: 'Interest coverage', inputs: ['operatingIncome', 'interestExpense'],
+      higherIsBetter: true, bands: [6, 2.5], fmt: mult,
+      meaning: (x) => x >= 0
+        ? `Operating profit covers the interest bill ${x.toFixed(1)} times over. Higher means comfortably able to service debt; near 1 is dangerous.`
+        : `Operating income is negative, so it does not cover the interest bill at all.`,
+      compute: (n) => {
+        if (n.interestExpense < 0) return { state: 'nm', reason: NET_INTEREST_INCOME_REASON };
+        if (n.interestExpense === 0) {
+          if (c.totalDebt !== null && Number.isFinite(c.totalDebt) && (c.totalDebt as number) > 0) {
+            return { state: 'nm', reason: 'Debt is reported but interest expense is zero; check the figure.' };
+          }
+          return { state: 'nd', display: 'No interest expense',
+            reason: 'The company reports no interest expense, so there is no interest bill to cover. Not rated.' };
+        }
+        return { value: n.operatingIncome / n.interestExpense };
+      },
+    }),
+  ];
 }
 
 // ============================================================
 // EFFICIENCY & CASH QUALITY — is the business well-run, and is
 // its profit backed by real cash?
 // ============================================================
-export function efficiency(c: CompanyInput): Metric[] {
-  const out: Metric[] = [];
-
-  const assetTurnover = ratio(c.revenue, c.totalAssets);
-  if (assetTurnover !== null) out.push({
-    key: 'assetTurnover', label: 'Asset turnover', value: assetTurnover, display: mult(assetTurnover),
-    meaning: `Each $1 of assets generates $${assetTurnover.toFixed(2)} of sales per year. Higher means the company sweats its assets harder (retailers high, utilities low).`,
-    ...verdictify(rate(assetTurnover, [1.0, 0.5], true), 'asset turnover'), inputs: ['revenue', 'totalAssets'], higherIsBetter: true,
-  });
-
-  const fcfMargin = has(c.operatingCashFlow, c.capex)
-    ? ratio((c.operatingCashFlow as number) - (c.capex as number), c.revenue)
-    : null;
-  if (fcfMargin !== null) out.push({
-    key: 'fcfMargin', label: 'Free cash flow margin', value: fcfMargin, display: pct(fcfMargin),
-    meaning: `After paying to maintain and grow its asset base, the company keeps ${(fcfMargin * 100).toFixed(0)}\u00A2 of real, spendable cash per sales dollar. This is the cash that funds dividends, buybacks, and debt paydown.`,
-    ...verdictify(rate(fcfMargin, [0.12, 0.05], true), 'FCF margin'), inputs: ['operatingCashFlow', 'capex', 'revenue'], higherIsBetter: true,
-  });
-
-  const cashConversion = ratio(c.operatingCashFlow, c.netIncome);
-  if (cashConversion !== null) out.push({
-    key: 'cashConversion', label: 'Cash conversion', value: cashConversion, display: mult(cashConversion),
-    meaning: `For every $1 of reported profit, the business produced $${cashConversion.toFixed(2)} of actual operating cash. Near or above 1 means earnings are cash-backed and real; well below 1 is a quality red flag.`,
-    ...verdictify(rate(cashConversion, [0.9, 0.7], true), 'cash conversion'), inputs: ['operatingCashFlow', 'netIncome'], higherIsBetter: true,
-  });
-
-  return out;
+export function assessEfficiency(c: CompanyInput, ctx: AnalysisContext = {}): Metric[] {
+  return [
+    build(c, ctx, {
+      key: 'assetTurnover', label: 'Asset turnover', inputs: ['revenue', 'totalAssets'],
+      higherIsBetter: true, bands: [1.0, 0.5], fmt: mult,
+      meaning: (x) => `Each $1 of assets generates $${x.toFixed(2)} of sales per year. Higher means the company sweats its assets harder (retailers high, utilities low).`,
+      compute: (n) => perAssets(n.revenue, n.totalAssets),
+    }),
+    build(c, ctx, {
+      key: 'fcfMargin', label: 'Free cash flow margin', inputs: ['operatingCashFlow', 'capex', 'revenue'],
+      higherIsBetter: true, bands: [0.12, 0.05], fmt: pct,
+      meaning: (x) => `After paying to maintain and grow its asset base, the company keeps ${(x * 100).toFixed(0)}¢ of real, spendable cash per sales dollar. This is the cash that funds dividends, buybacks, and debt paydown.`,
+      compute: (n) => perRevenue(n.operatingCashFlow - n.capex, n.revenue),
+    }),
+    // CALCULATION_SPEC §3.5. With a loss the ratio's sign and size mean
+    // nothing: NI -5 and OCF -10 gave 2.00x, rated strong. A profit with
+    // negative operating cash flow stays a value, and rates weak.
+    build(c, ctx, {
+      key: 'cashConversion', label: 'Cash conversion', inputs: ['operatingCashFlow', 'netIncome'],
+      higherIsBetter: true, bands: [0.9, 0.7], fmt: mult,
+      meaning: (x) => `For every $1 of reported profit, the business produced $${x.toFixed(2)} of actual operating cash. Near or above 1 means earnings are cash-backed; well below 1 is a quality red flag.`,
+      compute: (n) => {
+        if (n.netIncome === 0) return { state: 'nd', reason: 'Net income is zero, so cash per dollar of profit is not defined.' };
+        if (n.netIncome < 0) return { state: 'nm', reason: "Cash conversion compares cash flow to profit; with a loss, the ratio's sign and size are not interpretable." };
+        return { value: n.operatingCashFlow / n.netIncome };
+      },
+    }),
+  ];
 }
 
 // ============================================================
@@ -511,62 +657,84 @@ export function efficiency(c: CompanyInput): Metric[] {
 //
 // Every ratio above asks "is this a good business". These ask "is it
 // cheap", which is a different question and the one the DCF then answers
-// from scratch. Lower is cheaper for all four.
-//
-// Each one skips rather than guessing. A P/E on negative earnings is not
-// a large number, it is a meaningless one, so it is omitted rather than
-// rendered as a minus sign someone might read as "cheap".
+// from scratch. Lower is cheaper for all four. A multiple on a zero or
+// negative denominator is not a large or small number: a P/E on a loss
+// would sort as "cheap", so it is Not meaningful.
 // ============================================================
-export function multiples(c: CompanyInput): Metric[] {
-  const out: Metric[] = [];
+const MARKET_REASON = 'A share price and a share count above zero are needed for a market value.';
 
-  const marketCap = has(c.sharePrice, c.sharesOutstanding)
-    ? (c.sharePrice as number) * (c.sharesOutstanding as number) : null;
+export function assessMultiples(c: CompanyInput, ctx: AnalysisContext = {}): Metric[] {
+  const mcap = (n: Num): number | null =>
+    n.sharePrice > 0 && n.sharesOutstanding > 0 ? n.sharePrice * n.sharesOutstanding : null;
+  const noMarket: Outcome = { state: 'nm', reason: MARKET_REASON };
 
-  // Enterprise value: what it costs to buy the whole business, debt
-  // included and cash netted off, because you get the cash too.
-  const ev = marketCap !== null && has(c.totalDebt, c.cash)
-    ? marketCap + (c.totalDebt as number) - (c.cash as number) : null;
+  return [
+    build(c, ctx, {
+      key: 'pe', label: 'Price / earnings', inputs: ['sharePrice', 'sharesOutstanding', 'netIncome'],
+      higherIsBetter: false, bands: [15, 25], fmt: mult,
+      meaning: (x) => `The market pays ${currencySymbol()}${x.toFixed(2)} for every ${currencySymbol()}1 of annual profit. Put another way, ${x.toFixed(0)} years of current earnings buys the company outright.`,
+      compute: (n) => {
+        const m = mcap(n);
+        if (m === null) return noMarket;
+        if (n.netIncome === 0) return { state: 'nd', reason: 'Net income is zero, so P/E is not defined.' };
+        if (n.netIncome < 0) return { state: 'nm', reason: 'The company made a loss, so P/E has no normal reading. A negative P/E is not "cheap".' };
+        return { value: m / n.netIncome };
+      },
+    }),
+    // Enterprise value: what it costs to buy the whole business, debt
+    // included and cash netted off, because you get the cash too.
+    build(c, ctx, {
+      key: 'evEbitda', label: 'EV / EBITDA',
+      inputs: ['sharePrice', 'sharesOutstanding', 'totalDebt', 'cash', 'operatingIncome', 'depreciationAmortization'],
+      higherIsBetter: false, bands: [10, 15], fmt: mult,
+      meaning: (x) => `Buying the whole business, debt included, costs ${x.toFixed(1)} times its yearly cash operating profit. The multiple acquirers and lenders quote, because it ignores how the company is financed.`,
+      compute: (n) => {
+        const m = mcap(n);
+        if (m === null) return noMarket;
+        const ebitda = n.operatingIncome + n.depreciationAmortization;
+        if (ebitda === 0) return { state: 'nd', reason: 'EBITDA is zero, so the multiple is not defined.' };
+        if (ebitda < 0) return { state: 'nm', reason: 'EBITDA is negative, so the multiple has no normal reading.' };
+        const ev = m + n.totalDebt - n.cash;
+        if (ev <= 0) return { state: 'nm', reason: 'Enterprise value is zero or negative (cash exceeds market value plus debt), so the multiple has no normal reading.' };
+        return { value: ev / ebitda };
+      },
+    }),
+    build(c, ctx, {
+      key: 'pb', label: 'Price / book', inputs: ['sharePrice', 'sharesOutstanding', 'shareholdersEquity'],
+      higherIsBetter: false, bands: [3, 6], fmt: mult,
+      meaning: (x) => `The market values the company at ${x.toFixed(1)} times the accounting value of its net assets. High is normal for businesses whose worth is people and brand rather than property.`,
+      compute: (n) => {
+        const m = mcap(n);
+        return m === null ? noMarket : perEquity(m, n.shareholdersEquity);
+      },
+    }),
+    build(c, ctx, {
+      key: 'ps', label: 'Price / sales', inputs: ['sharePrice', 'sharesOutstanding', 'revenue'],
+      higherIsBetter: false, bands: [2, 5], fmt: mult,
+      meaning: (x) => `The market pays ${currencySymbol()}${x.toFixed(2)} for every ${currencySymbol()}1 of annual revenue. Useful when profits are thin or negative, since sales are harder to distort than earnings.`,
+      compute: (n) => {
+        const m = mcap(n);
+        return m === null ? noMarket : perRevenue(m, n.revenue);
+      },
+    }),
+  ];
+}
 
-  const pe = marketCap !== null && c.netIncome !== null && (c.netIncome as number) > 0
-    ? marketCap / (c.netIncome as number) : null;
-  if (pe !== null) out.push({
-    key: 'pe', label: 'Price / earnings', value: pe, display: mult(pe),
-    meaning: `The market pays ${currencySymbol()}${pe.toFixed(2)} for every ${currencySymbol()}1 of annual profit. Put another way, ${pe.toFixed(0)} years of current earnings buys the company outright.`,
-    ...verdictify(rate(pe, [15, 25], false), 'P/E'),
-    inputs: ['sharePrice', 'sharesOutstanding', 'netIncome'], higherIsBetter: false,
-  });
+// The metrics that HAVE a value. Kept under the original names for callers
+// that only want figures (the sector comparison, the regression harness).
+export const profitability = (c: CompanyInput, ctx: AnalysisContext = {}) => availableOnly(assessProfitability(c, ctx));
+export const liquidity = (c: CompanyInput, ctx: AnalysisContext = {}) => availableOnly(assessLiquidity(c, ctx));
+export const leverage = (c: CompanyInput, ctx: AnalysisContext = {}) => availableOnly(assessLeverage(c, ctx));
+export const efficiency = (c: CompanyInput, ctx: AnalysisContext = {}) => availableOnly(assessEfficiency(c, ctx));
+export const multiples = (c: CompanyInput, ctx: AnalysisContext = {}) => availableOnly(assessMultiples(c, ctx));
 
-  const evEbitda = ev !== null && has(c.operatingIncome, c.depreciationAmortization)
-    && (c.operatingIncome as number) + (c.depreciationAmortization as number) > 0
-    ? ev / ((c.operatingIncome as number) + (c.depreciationAmortization as number)) : null;
-  if (evEbitda !== null) out.push({
-    key: 'evEbitda', label: 'EV / EBITDA', value: evEbitda, display: mult(evEbitda),
-    meaning: `Buying the whole business, debt included, costs ${evEbitda.toFixed(1)} times its yearly cash operating profit. The multiple acquirers and lenders quote, because it ignores how the company is financed.`,
-    ...verdictify(rate(evEbitda, [10, 15], false), 'EV/EBITDA'),
-    inputs: ['sharePrice', 'sharesOutstanding', 'totalDebt', 'cash', 'operatingIncome', 'depreciationAmortization'],
-    higherIsBetter: false,
-  });
-
-  const pb = marketCap !== null && c.shareholdersEquity !== null && (c.shareholdersEquity as number) > 0
-    ? marketCap / (c.shareholdersEquity as number) : null;
-  if (pb !== null) out.push({
-    key: 'pb', label: 'Price / book', value: pb, display: mult(pb),
-    meaning: `The market values the company at ${pb.toFixed(1)} times the accounting value of its net assets. High is normal for businesses whose worth is people and brand rather than property.`,
-    ...verdictify(rate(pb, [3, 6], false), 'P/B'),
-    inputs: ['sharePrice', 'sharesOutstanding', 'shareholdersEquity'], higherIsBetter: false,
-  });
-
-  const ps = marketCap !== null && c.revenue !== null && (c.revenue as number) > 0
-    ? marketCap / (c.revenue as number) : null;
-  if (ps !== null) out.push({
-    key: 'ps', label: 'Price / sales', value: ps, display: mult(ps),
-    meaning: `The market pays ${currencySymbol()}${ps.toFixed(2)} for every ${currencySymbol()}1 of annual revenue. Useful when profits are thin or negative, since sales are harder to distort than earnings.`,
-    ...verdictify(rate(ps, [2, 5], false), 'P/S'),
-    inputs: ['sharePrice', 'sharesOutstanding', 'revenue'], higherIsBetter: false,
-  });
-
-  return out;
+/** Every quality metric (profitability, liquidity, leverage, efficiency)
+ *  in every state, reconciled. The Health and Summary tabs both use it. */
+export function assessQuality(c: CompanyInput, ctx: AnalysisContext = {}): Metric[] {
+  return applyReconciliation([
+    ...assessProfitability(c, ctx), ...assessLiquidity(c, ctx),
+    ...assessLeverage(c, ctx), ...assessEfficiency(c, ctx),
+  ], reconcile(c));
 }
 
 // ============================================================
@@ -577,33 +745,44 @@ export function multiples(c: CompanyInput): Metric[] {
 export type DuPont = {
   netMargin: number;
   assetTurnover: number;
-  equityMultiplier: number;
-  roe: number;              // the three multiplied back together
-  roeReported: number;      // net income / equity, as a cross-check
-  driver: string;           // which factor dominates, in words
+  /** null when equity <= 0: the multiplier, and ROE, are not meaningful. */
+  equityMultiplier: number | null;
+  roe: number | null;              // the three multiplied back together
+  roeReported: number | null;      // net income / equity, as a cross-check
+  driver: string;                  // which factor dominates, or why it cannot
 };
 
-// Returns null when any of the four inputs is missing. Callers must render
-// nothing rather than a partial decomposition.
+// Returns null when any of the four inputs is missing, or revenue or assets
+// are not positive. Callers must render nothing rather than a partial
+// decomposition. With negative equity, margin and turnover are still shown
+// and the leverage factor is explained instead of computed.
 export function dupont(c: CompanyInput): DuPont | null {
-  const netMargin = ratio(c.netIncome, c.revenue);
-  const assetTurnover = ratio(c.revenue, c.totalAssets);
-  const equityMultiplier = ratio(c.totalAssets, c.shareholdersEquity);
-  const roeReported = ratio(c.netIncome, c.shareholdersEquity);
-  if (netMargin === null || assetTurnover === null || equityMultiplier === null || roeReported === null) {
-    return null;
+  if (!has(c.netIncome, c.revenue, c.totalAssets, c.shareholdersEquity)) return null;
+  const ni = c.netIncome as number, rev = c.revenue as number;
+  const ta = c.totalAssets as number, eq = c.shareholdersEquity as number;
+  if (rev <= 0 || ta <= 0) return null;
+  const netMargin = ni / rev;
+  const assetTurnover = rev / ta;
+
+  if (eq <= 0) {
+    return {
+      netMargin, assetTurnover, equityMultiplier: null, roe: null, roeReported: null,
+      driver: `Shareholders' equity is ${eq === 0 ? 'zero' : 'negative'}, so the equity multiplier and ROE itself are not meaningful. Margins (${(netMargin * 100).toFixed(1)}%) and asset turnover (${assetTurnover.toFixed(2)}×) still describe how the business earns.`,
+    };
   }
 
+  const equityMultiplier = ta / eq;
   const roe = netMargin * assetTurnover * equityMultiplier;
+  const roeReported = ni / eq;
 
   // Identify the standout driver for a plain-English takeaway.
   let driver: string;
   if (equityMultiplier >= 3) {
-    driver = `This ROE is heavily leverage-driven — the company multiplies returns with a lot of debt (equity multiplier ${equityMultiplier.toFixed(1)}\u00D7). Impressive ROE, but riskier than it looks.`;
+    driver = `This ROE is heavily leverage-driven — the company multiplies returns with a lot of debt (equity multiplier ${equityMultiplier.toFixed(1)}×). Impressive ROE, but riskier than it looks.`;
   } else if (netMargin >= 0.15) {
     driver = `This ROE is powered mainly by strong profit margins (${(netMargin * 100).toFixed(0)}%) — a high-quality driver, meaning the company simply keeps a lot of each sale.`;
   } else if (assetTurnover >= 1) {
-    driver = `This ROE is driven mainly by efficiency — the company turns its assets over quickly (${assetTurnover.toFixed(1)}\u00D7), earning through volume rather than fat margins.`;
+    driver = `This ROE is driven mainly by efficiency — the company turns its assets over quickly (${assetTurnover.toFixed(1)}×), earning through volume rather than fat margins.`;
   } else {
     driver = `No single factor dominates — ROE comes from a balance of margins, asset efficiency, and moderate leverage.`;
   }
@@ -611,8 +790,13 @@ export function dupont(c: CompanyInput): DuPont | null {
   return { netMargin, assetTurnover, equityMultiplier, roe, roeReported, driver };
 }
 
+// Every argument must be a real, finite number.
+function has(...vals: (number | null)[]): boolean {
+  return vals.every((v) => v !== null && Number.isFinite(v));
+}
+
 // Attach the verdict label text to a rated metric.
-function verdictify(r: { health: Health }, _name: string): { health: Health; verdict: string } {
+function verdictify(r: { health: Health }): { health: Health; verdict: string } {
   const labels: Record<Health, string> = { good: 'strong', ok: 'average', bad: 'weak' };
   return { health: r.health, verdict: labels[r.health] };
 }

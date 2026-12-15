@@ -167,7 +167,7 @@ say('company: shares scale with money, so market cap keeps its dollar value',
     (Object.keys(SAMPLE_INPUT) as (keyof CompanyInput)[]).every((k) => back[k] === SAMPLE_INPUT[k]));
   const a = dupont(SAMPLE_INPUT), b = dupont(S);
   say('ratios unchanged by a unit change (DuPont ROE, margin, turnover)', !!a && !!b
-    && close(a.roeReported, b.roeReported) && close(a.netMargin, b.netMargin) && close(a.assetTurnover, b.assetTurnover));
+    && close(a.roeReported!, b.roeReported!) && close(a.netMargin, b.netMargin) && close(a.assetTurnover, b.assetTurnover));
   const dcf = (c: CompanyInput) => runDcf({ baseFcf: (c.operatingCashFlow as number) - (c.capex as number), growth: 0.06, years: 10,
     terminalGrowth: 0.025, discountRate: 0.09, netDebt: (c.totalDebt as number) - (c.cash as number),
     sharesOutstanding: c.sharesOutstanding as number, sharePrice: c.sharePrice as number });

@@ -10,7 +10,8 @@
 import { useMemo } from 'react';
 import type { CompanyInput, Metric, Health, CompanyField } from '../lib/analysis';
 import { MissingData } from '../components/MissingData';
-import { profitability, liquidity, leverage, efficiency, missingFields, reconcile, applyReconciliation } from '../lib/analysis';
+import { assessQuality, missingFields, reconcile } from '../lib/analysis';
+import { rateable, groupLabel, type FinancialGroup } from '../lib/financialSector';
 import { ReconNotice } from '../components/ReconNotice';
 import { runDcf } from '../lib/dcf';
 import { fmtPerShare } from '../lib/format';
@@ -31,16 +32,13 @@ const VALUE_REQUIRES: readonly CompanyField[] = [
   'operatingCashFlow', 'capex', 'totalDebt', 'cash', 'sharesOutstanding', 'sharePrice',
 ];
 
-export function SummaryTab({ input }: { input: CompanyInput }) {
+export function SummaryTab({ input, group = null }: { input: CompanyInput; group?: FinancialGroup | null }) {
   const missingValue = missingFields(input, VALUE_REQUIRES);
   const issues = useMemo(() => reconcile(input), [input]);
-  const all = useMemo(
-    () => applyReconciliation(
-      [...profitability(input), ...liquidity(input), ...leverage(input), ...efficiency(input)],
-      issues
-    ),
-    [input, issues]
-  );
+  // Every state; only rated, available metrics count towards quality.
+  // Not available, not meaningful and not defined are never rated, so they
+  // can neither help nor hurt the verdict.
+  const all = useMemo(() => assessQuality(input, { group }), [input, group]);
   const rated = all.filter((m) => m.health !== null);
   const quality = overall(rated);
   const hasError = issues.some((i) => i.severity === 'error');
@@ -70,6 +68,25 @@ export function SummaryTab({ input }: { input: CompanyInput }) {
       <div className="summary">
         {issues.length > 0 && <ReconNotice issues={issues} />}
         <MissingData what="the combined verdict" fields={missingValue} />
+      </div>
+    );
+  }
+
+  // Banks and insurers: the industrial quality half does not apply, so no
+  // combined verdict is invented (CALCULATION_SPEC §3.6).
+  if (!rateable(group) && group) {
+    return (
+      <div className="summary">
+        {issues.length > 0 && <ReconNotice issues={issues} />}
+        <Card delay={0} className="summary-hero">
+          <div className="summary-eyebrow">VERDICT WITHHELD</div>
+          <p className="summary-detail">
+            This company is {groupLabel(group)}. The quality half of the verdict is built from
+            industrial ratios that do not describe a {group === 'bank' ? 'bank' : 'insurer'}'s health, and
+            Spire has no sector-specific measures yet, so no combined verdict is given. The
+            Valuation tab still shows the DCF on your assumptions.
+          </p>
+        </Card>
       </div>
     );
   }

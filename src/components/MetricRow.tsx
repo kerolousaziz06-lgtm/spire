@@ -1,28 +1,30 @@
 // ============================================================
 // MetricRow.tsx — the core "value + meaning + verdict" unit.
 //
-// This is the design philosophy made concrete: NO number ever
-// appears alone. Every metric shows its value, a plain-English
-// explanation of what it means, and a good/average/bad health
-// pill. This is how a viewer (or interviewer) sees that the
-// numbers are understood, not just displayed.
+// NO number ever appears alone: every metric shows its value, what it
+// means and a rating pill. A metric that is not available, not meaningful
+// or not defined (CALCULATION_SPEC §1.1) shows that state in words and the
+// reason in place of a meaning, and is never rated.
 // ============================================================
 import type { Metric } from '../lib/analysis';
 import './MetricRow.css';
 
 export function MetricRow({ metric }: { metric: Metric }) {
+  const absent = metric.state !== 'available';
   return (
-    <div className="mr">
+    <div className={`mr ${absent ? 'mr--absent' : ''}`} data-state={metric.state}>
       <div className="mr-top">
         <span className="mr-label">{metric.label}</span>
         <div className="mr-right">
           <span className="mr-value tabular">{metric.display}</span>
-          {/* health === null means the figures it came from failed a
-              reconciliation check. Show the value, withhold the judgement. */}
+          {/* health === null: not available, not meaningful, not defined,
+              a reconciliation error on an input, or no guideline applies.
+              Show what there is, withhold the judgement. */}
           <span className={`mr-pill mr-pill--${metric.health ?? 'unrated'}`}>{metric.verdict}</span>
         </div>
       </div>
       <p className="mr-meaning">{metric.meaning}</p>
+      {!absent && metric.reason && <p className="mr-meaning mr-note">{metric.reason}</p>}
     </div>
   );
 }

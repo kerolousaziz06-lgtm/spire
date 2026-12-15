@@ -451,7 +451,10 @@ SELECT
   b.debt_as_of, b.cash_as_of, b.debt_equity_as_of, b.ev_balance_as_of, b.price_as_of, b.growth_as_of,
   b.gross_profit, b.gross_profit_basis, b.operating_income, b.d_and_a,
   b.ebitda, b.ocf, b.capex, b.total_assets, b.equity, b.cash, b.total_debt,
-  b.enterprise_value, b.negative_equity, b.input_status, b.source_notes
+  b.enterprise_value, b.negative_equity, b.input_status, b.source_notes,
+  -- SEC SIC code (Phase 3D): the app recognises banks and insurers by it
+  -- and marks their industrial ratios not meaningful (CALCULATION_SPEC §3.6).
+  b.sic
 FROM base b
 LEFT JOIN ranks rk USING (cik);
 

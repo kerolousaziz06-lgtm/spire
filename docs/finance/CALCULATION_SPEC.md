@@ -36,6 +36,8 @@ Every computed figure is in exactly one of four states. The UI must show them di
 
 "Not meaningful" and "Not defined" are never rated (no strong / average / weak), are excluded from scores and verdicts, and are excluded from Screener numeric filters and sorts (sorted last, like nulls today).
 
+**Status: Implemented in Phase 3D for the Vantage ratios and the Screener** (`src/lib/analysis.ts` `ValueState`, `src/components/MetricRow.tsx`; tests: `npm run verify:ratios`). Only an available metric carries a value; the other three carry no number and no rating, and show the state and its reason. A zero denominator is Not defined (no finite answer); a sign that inverts the reading is Not meaningful. The DCF, LBO and Monte Carlo states belong to their own phases.
+
 ### 1.2 Units, currency and periods
 
 - **Money in Vantage and M&A** is in the user's display unit (ones, thousands, millions, billions) and currency symbol from Settings. Every money figure on screen carries its unit suffix and currency symbol from one shared formatter (see §8). No hard-coded `$` or `B`.
@@ -193,29 +195,36 @@ All flows are for the same period (TTM where the ticker data has it, annual othe
 | Gross margin | GP / Revenue | GP or revenue missing; revenue ≤ 0 | Financial-sector company (§3.6) | Correct |
 | Operating margin | OI / Revenue | missing; revenue ≤ 0 | — | Correct |
 | Net margin | NI / Revenue | missing; revenue ≤ 0 | — | Correct |
-| ROE | NI / Equity | missing | **Equity ≤ 0** | Specified (V2) |
+| ROE | NI / Equity | missing | **Equity ≤ 0** | Implemented (3D) |
 | ROA | NI / Total assets | missing | — | Correct |
 | ROIC | OI·(1 − t) / (Debt + Equity − Cash) | interest expense missing (for t) | **Invested capital ≤ 0**; t outside [0, 1) | Specified (§3.3) |
 | Current ratio | CA / CL | missing; CL ≤ 0 | Financial-sector company | Correct |
 | Quick ratio | (CA − Inventory) / CL | missing | Financial-sector company | Correct |
 | Cash ratio | Cash / CL | missing | Financial-sector company | Correct |
-| Debt-to-equity | Debt / Equity | missing | **Equity ≤ 0**; bank (deposits make it uninformative) | Specified (V2) |
+| Debt-to-equity | Debt / Equity | missing | **Equity ≤ 0**; bank (deposits make it uninformative) | Implemented (3D) |
 | Debt-to-assets | Debt / Total assets | missing | — | Correct |
-| Interest coverage | OI / Interest expense | missing | **Interest ≤ 0** (§3.4) | Specified (V5) |
+| Interest coverage | OI / Interest expense | missing | **Interest ≤ 0** (§3.4) | Implemented (3D) |
 | Asset turnover | Revenue / Total assets | missing | — | Correct |
 | FCF margin | (OCF − Capex) / Revenue | missing | Bank | Correct |
-| Cash conversion | OCF / NI | missing | **NI ≤ 0** | Specified (V4) |
-| DuPont | NM × AT × EM, EM = TA / Equity | as components | **Equity ≤ 0** (EM not meaningful) | Specified |
-| P/E | Price × Shares / NI | missing | NI ≤ 0 (current: skipped; becomes "Not meaningful") | Specified |
-| P/B | Price × Shares / Equity | missing | **Equity ≤ 0** | Specified |
+| Cash conversion | OCF / NI | missing | **NI ≤ 0** | Implemented (3D) |
+| DuPont | NM × AT × EM, EM = TA / Equity | as components | **Equity ≤ 0** (EM not meaningful) | Implemented (3D) |
+| P/E | Price × Shares / NI | missing | NI < 0 Not meaningful; NI = 0 Not defined | Implemented (3D) |
+| P/B | Price × Shares / Equity | missing | **Equity ≤ 0** | Implemented (3D) |
 | P/S | Price × Shares / Revenue | missing | — | Correct |
 | EV/EBITDA | (Mcap + Debt − Cash) / (OI + D&A) | D&A missing | EBITDA ≤ 0; bank | Correct |
 
 Shares are the cover-page basic count. Diluted shares are not available in the data; disclose that per-share and market-cap figures use basic shares.
 
+**Phase 3D additions (same principle, recorded here):**
+- A zero denominator (revenue, current liabilities, net income for P/E or cash conversion, EBITDA) is **Not defined**; a negative one is **Not meaningful**. A negative revenue remains a reconciliation error as well.
+- EV/EBITDA is Not meaningful when enterprise value is zero or negative (cash above market value plus debt): a negative multiple would rate "strong".
+- Every multiple is Not meaningful when the share price or share count is zero or negative: a price of 0 gave P/E 0.00x "strong".
+- Legitimate zeros stay values: debt 0 gives D/E 0.00x (rated); inventory 0 gives a quick ratio.
+- Example, MCD-shaped figures (equity −2.5, debt 40): before, D/E −16.00x "strong" and ROE −328% "weak"; now both Not meaningful, and the Health verdict is given from the other ratios.
+
 ### 3.2 Negative equity (V2, V3)
 
-**Status: Specified.**
+**Status: Implemented in Phase 3D** as specified below (`reconcile` severity `info`, id `negative-equity`). The figures are never adjusted; A = L + E within 1% stays an error.
 
 1. When shareholders' equity ≤ 0: ROE, debt-to-equity, the DuPont equity multiplier and P/B are **Not meaningful**, with the reason: "Shareholders' equity is negative (liabilities exceed assets), so ratios that divide by equity have no normal interpretation. This is common after large buybacks or accumulated losses."
 2. ROA, debt-to-assets, margins and interest coverage remain meaningful and **rated** (they no longer depend on a flagged field).
@@ -224,11 +233,11 @@ Shares are the cover-page basic count. Diluted shares are not available in the d
 
 ### 3.3 ROIC tax rate (V6)
 
-**Status: Correct as an approximation; disclose.** `t = (OI − Interest − NI) / (OI − Interest)`. This treats everything between operating income and net income except interest as tax, so it absorbs other income, equity-method income and minority interests. When t is outside [0, 1), ROIC is Not meaningful (currently not guarded). The pipeline does not collect income-tax expense or pretax income; adding them would allow a true effective tax rate (**Needs investigation**: XBRL concept availability, e.g. `IncomeTaxExpenseBenefit`).
+**Status: Correct as an approximation; disclose.** `t = (OI − Interest − NI) / (OI − Interest)`. This treats everything between operating income and net income except interest as tax, so it absorbs other income, equity-method income and minority interests. When t is outside [0, 1), ROIC is Not meaningful. **Phase 3D:** guarded, with the derived rate in the reason; pre-tax income ≤ 0 and invested capital ≤ 0 are also Not meaningful; a missing interest expense is Not available ("no rate is assumed"); the approximation is stated in the metric's meaning ("Tax rate approximated as 21.0% from …"). Invested capital uses ending balances. Banks and insurers: ROIC is shown without a rating (§3.6). The pipeline does not collect income-tax expense or pretax income; adding them would allow a true effective tax rate (**Needs investigation**: XBRL concept availability, e.g. `IncomeTaxExpenseBenefit`).
 
 ### 3.4 Interest coverage (V5)
 
-**Status: Specified.**
+**Status: Implemented in Phase 3D.** Before, any entry ≤ 0 was shown as "no debt cost" and rated as 99x, so net interest income read as a debt-free company. The "= 0, no debt" case is shown as "No interest expense" in the Not defined state (unrated). The pipeline already excludes net-interest tags from `interest_expense` (resolver.py), so published data never carries a negative.
 
 | Interest expense entered | Debt | Result |
 |---|---|---|
@@ -239,11 +248,15 @@ Shares are the cover-page basic count. Diluted shares are not available in the d
 
 ### 3.5 Cash conversion (V4)
 
-**Status: Specified.** Not meaningful when NI ≤ 0: "Cash conversion compares cash flow to profit; with a loss, the ratio's sign and size are not interpretable."
+**Status: Implemented in Phase 3D** (before: NI −5, OCF −10 gave 2.00x "strong"). NI = 0 is Not defined. A profit with negative operating cash flow stays a value and rates weak. Not meaningful when NI ≤ 0: "Cash conversion compares cash flow to profit; with a loss, the ratio's sign and size are not interpretable."
 
 ### 3.6 Financial-sector companies
 
-**Status: Specified (suppression); bank metrics need investigation.**
+**Status: Suppression implemented in Phase 3D (`src/lib/financialSector.ts`); bank and insurer metrics still need investigation.**
+- **SIC ranges confirmed** against the SIC Manual (Division H): 6021–6036 commercial banks and savings institutions (group 60); 6200–6289 brokers, dealers, exchanges and investment advice (group 62; EDGAR also files under 6200); 6300–6411 insurance carriers and agents (groups 63, 64). Universe: 9 banks (6021/6022), 18 in 62xx, and 5 health insurers under **6324 Hospital and Medical Service Plans** (UNH, CI, ELV, HUM, CNC). Treating 6324 as insurers is **approved**. Credit cards and payment networks (AXP 6199, V, MA) keep the standard metrics.
+- **Limitation (backlog):** classification is by the primary SIC code. A diversified company with large non-insurance or non-banking operations (for example a health insurer with a large services business) gets the insurer treatment for the whole company. Segment-level classification needs data the pipeline does not collect.
+- **Rules as built:** the listed ratios are Not meaningful even when the company files no such figure (a bank's gross margin is not a data gap). Brokers' liquidity ratios are Not meaningful only when current assets or liabilities are absent (unclassified balance sheet). For banks and insurers, every remaining ratio is shown **without a guideline rating** (the thresholds are industrial), and the Health and Summary verdicts are withheld with the reason. Every other financial company keeps rated standard metrics.
+- **Where the code comes from:** company files (`sic`), saved with the company in Vantage (`vantage.profile`) so the rules survive navigation and reloads; Screener rows carry `sic` from Phase 3D exports, and for older exports it is read from the company files of Financial Services and insurance/health-plan rows.
 
 Detection uses the company's SIC code (present in every company file as `sic`). Ranges must be confirmed against the SEC's published SIC code list before implementation:
 
@@ -274,7 +287,7 @@ Product decision: show absolute performance alongside industry-relative and hist
 
 **Not available:** sector medians for margins, liquidity, leverage, ROIC; any multi-year history other than revenue.
 
-**Intended display for each rated metric:**
+**Intended display for each rated metric (**Phase 3D:** the Health headline now states that ratings are against general rules of thumb, not the industry or the company's history, and separates business quality and financial health from valuation; no composite score was added and no sector statistic feeds a rating):**
 
 1. Absolute value (as today).
 2. "General guideline" rating from the existing universal thresholds, labelled as a rule of thumb, not a verdict about the industry.
@@ -676,7 +689,7 @@ Historical similarity is not used as evidence. A consolidated figure that does n
 
 ### 9.2 Negative equity in the Screener (S1)
 
-**Status: Pipeline part implemented in Phase 3B.** When equity ≤ 0, `debt_to_equity` and `roe` are NULL, the row carries `negative_equity: true`, reported equity is exported unchanged, and the row has no ROE percentile. Numeric filters exclude NULLs, so a negative D/E can no longer pass a maximum filter. **Not done (UI, Phase 3D):** the "n/m" display and tooltip; the Screener currently shows "—".
+**Status: Implemented (pipeline Phase 3B, UI Phase 3D).** When equity ≤ 0, `debt_to_equity` and `roe` are NULL, the row carries `negative_equity: true`, reported equity is exported unchanged, and the row has no ROE percentile. **Phase 3D:** the table shows "n/m" with the reason on hover. Exports before Phase 3B (the committed data) still carry a negative D/E for 11 companies; the app recognises negative equity from it (only negative equity can make D/E negative), so a "max D/E 1" limit now matches 103 of 189 companies instead of 118 (11 negative-equity companies and 4 banks no longer pass). Bank and insurer columns are marked n/m by SIC the same way (§3.6).
 
 ### 9.3 Periods, alignment and labels (D3)
 
@@ -701,7 +714,7 @@ Historical similarity is not used as evidence. A consolidated figure that does n
 
 ### 9.6 Beta and volatility (D4)
 
-**Status: Correct as computed, needs labelling.** Beta is measured against an equal-weighted average of the 189-company universe over about 2 years of daily returns. Label "Beta vs Spire universe (equal-weighted, 2 years)". Do not describe 1.0 as "the market".
+**Status: Labelled in Phase 3D; calculation unchanged.** Beta is measured against an equal-weighted average of the 189-company universe over about 2 years of daily returns (`company_risk`: COVAR_SAMP / VAR_SAMP of daily simple returns, days with at least 20 companies). Volatility is the sample standard deviation of daily simple returns over the same 2-year price history, annualised by √252, with at least 120 trading days. Screener labels: "Beta vs Spire universe" and "Volatility (2y daily)", each with that method in its description; 1.0 is described as the average company here, not the market.
 
 ### 9.7 Percentage filters
 
@@ -733,7 +746,7 @@ Company files add `meta.referenceDate` and `meta.sourceNotes`; a debt figure wit
 - A small-sample statistic is descriptive. It is not "the industry".
 - It must not feed a strong/weak or good/bad rating.
 
-The Vantage health ratings use no sector statistic today. The sector-comparison card's premium/discount wording and its green/amber tone are a Phase 3D item: the card should show the eligible count for each median and say when it is a small sample.
+The Vantage health ratings use no sector statistic. **Phase 3D:** the sector-comparison card shows the eligible count for each median ("Peers"), and a median from 3 to 9 companies, or from an export that does not give the count (before Phase 3B only EV/EBITDA had one), is labelled "small sample … descriptive only" and loses its premium/discount tone. The Screener's sector median does the same. Rule in `descriptiveOnly()` (`src/lib/screener.ts`).
 
 Candidate: 7 of 10 sector rows flag at least one metric. Consumer Defensive (7 companies), Communication Services (6) and Basic Materials (3) flag nearly all; EV/EBITDA is a small sample in 6 sectors. The final peer-group methodology and rating eligibility are deferred to Phase 3D (PRODUCT_SPEC open question P4).
 
@@ -748,7 +761,7 @@ No methodology was changed for these; each needs a decision with evidence.
 | Cash for EV (§9.5) | Pipeline uses cash and equivalents; short-term investments are excluded | Decide with §9.5; measure `CashCashEquivalentsAndShortTermInvestments` coverage first |
 | Beta benchmark (§9.6) | Equal-weighted 189-company universe, 2 years of daily returns | Keep; label it (UI) |
 | Volatility window | 2 years of daily closes | Keep; label it |
-| Financial-sector metrics | EV/EBITDA, gross margin and D/E are computed for banks | Suppress by SIC in Phase 3D (§3.6, T-D5) |
+| Financial-sector metrics | EV/EBITDA, gross margin and D/E were computed for banks | **Fixed in Phase 3D** (§3.6): Not meaningful by SIC in Vantage and the Screener; bank and insurer metrics remain to be investigated |
 | Large growth figures | MU +256% YoY is a real filed change (cyclical recovery), not a data error | No cap; consider showing the two revenue figures |
 | Annual fallback vs TTM-only | Company files fall back to a current fiscal year; the Screener does not | Keep and disclose (§9.3); revisit if the UI shows both side by side |
 | MA and AVGO net income | **Resolved** (§9.1): EPS-verified `ProfitLoss`, also ITW | — |

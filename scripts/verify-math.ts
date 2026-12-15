@@ -161,8 +161,8 @@ console.log(`  deterministic     ${check('2008 replay deterministic on repeat', 
 
 const dp = dupont(SAMPLE_INPUT);
 if (!dp) throw new Error('dupont returned null for the complete SAMPLE_INPUT');
-const dpProduct = dp.netMargin * dp.assetTurnover * dp.equityMultiplier;
-console.log(`\nDuPont              margin*turnover*leverage = ${f(dpProduct, 8)}  vs reported ROE ${f(dp.roeReported, 8)}  -> ${check('DuPont factors multiply back to reported ROE', Math.abs(dpProduct - dp.roeReported) < 1e-9)}`);
+const dpProduct = dp.netMargin * dp.assetTurnover * dp.equityMultiplier!;   // positive equity: never null
+console.log(`\nDuPont              margin*turnover*leverage = ${f(dpProduct, 8)}  vs reported ROE ${f(dp.roeReported!, 8)}  -> ${check('DuPont factors multiply back to reported ROE', Math.abs(dpProduct - dp.roeReported!) < 1e-9)}`);
 
 const lbo2 = runLbo({ ...SAMPLE_LBO, leverage: 2.0 });
 const lbo5 = runLbo({ ...SAMPLE_LBO, leverage: 5.0 });
@@ -460,7 +460,7 @@ harness.section('H. Valuation multiples, against a hand-computed case');
 {
   const c = SAMPLE_INPUT;
   const m = multiples(c);
-  const get = (k: string) => m.find((x) => x.key === k)!.value;
+  const get = (k: string) => m.find((x) => x.key === k)!.value as number;   // available-only list
 
   //   market cap = 15.2 x 230                 = 3496
   //   P/E        = 3496 / 94                  = 37.191489
@@ -505,8 +505,10 @@ harness.section('I. ROIC, against a hand-computed case');
 {
   const c = SAMPLE_INPUT;
   const m = profitability(c);
-  const roic = m.find((x) => x.key === 'roic');
-  const roe = m.find((x) => x.key === 'roe');
+  // profitability() lists only available metrics, so each value is a number.
+  type Avail = { value: number; display: string; verdict: string };
+  const roic = m.find((x) => x.key === 'roic') as Avail | undefined;
+  const roe = m.find((x) => x.key === 'roe') as Avail | undefined;
 
   //   pre-tax income   = 123 - 4              = 119
   //   taxes            = 119 - 94             = 25
@@ -537,7 +539,7 @@ harness.section('I. ROIC, against a hand-computed case');
 
   // An unlevered company: ROE and ROIC should nearly agree.
   const flat = profitability({ ...c, totalDebt: 0, interestExpense: 0, shareholdersEquity: 335, cash: 30 });
-  const fr = flat.find((x) => x.key === 'roic')!, fe = flat.find((x) => x.key === 'roe')!;
+  const fr = flat.find((x) => x.key === 'roic') as Avail, fe = flat.find((x) => x.key === 'roe') as Avail;
   console.log(`\n  debt-free variant   ROE ${fe.display}  ROIC ${fr.display}  gap ${(fe.value / fr.value).toFixed(2)}x  ${check('debt-free ROE and ROIC within 1.5x', fe.value / fr.value < 1.5, 'PASS (no leverage, so they converge)')}`);
 }
 
@@ -803,6 +805,7 @@ const scrBlank: ScreenerRow = {
   annual_volatility: null, beta_vs_universe: null,
   net_margin_pct_in_sector: null, growth_pct_in_sector: null,
   cheapness_pct_in_sector: null, roe_pct_in_sector: null, sector_size: null,
+  sic: null, negative_equity: false, not_meaningful: {},
 };
 const scrRow = (t: string, sector: string, ev: number | null, margin: number | null): ScreenerRow =>
   ({ ...scrBlank, ticker: t, name: t, sector, ev_ebitda: ev, net_margin: margin, market_cap: 1 });

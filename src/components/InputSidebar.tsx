@@ -24,7 +24,7 @@ type Props = {
   /** Ticker handed over by the Screener; filled once, then cleared. */
   autoFillTicker?: string | null;
   onAutoFilled?: () => void;
-  onTicker?: (ticker: string | null) => void;
+  onTicker?: (ticker: string, sic: string | null) => void;
 };
 
 // Field groups mirror the real financial statements, so filling this
@@ -80,6 +80,8 @@ export function InputSidebar({ input, onChange, onReset, collapsed, onToggle, au
   // than left to work it out from a summary elsewhere.
   const flagged = new Map<CompanyField, { severity: 'error' | 'caution'; message: string }>();
   for (const issue of reconcile(input)) {
+    // Information (negative equity) is a real condition, not a field to fix.
+    if (issue.severity === 'info') continue;
     for (const f of issue.fields) {
       const existing = flagged.get(f);
       // An error outranks a caution on the same field.

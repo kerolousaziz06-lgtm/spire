@@ -15,7 +15,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Card } from '../components/Card';
 import {
-  EMPTY_QUERY, METRICS, METRIC_BY_KEY, coverage, runQuery, sectorsOf,
+  EMPTY_QUERY, METRICS, METRIC_BY_KEY, coverage, descriptiveOnly, runQuery, sectorsOf,
   type Filter, type Metric, type Query, type ScreenerRow, type SectorComp,
 } from '../lib/screener';
 import { loadScreenerData } from '../lib/screenerData';
@@ -58,12 +58,13 @@ export function Screener({ onOpenCompany }: { onOpenCompany?: (t: string) => voi
   const [sectors, setSectors] = useState<SectorComp[]>([]);
   const [generated, setGenerated] = useState('');
   const [latestPrice, setLatestPrice] = useState<string | null>(null);
+  const [sicSource, setSicSource] = useState<'export' | 'company-files' | 'none'>('export');
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState<Query>(EMPTY_QUERY);
 
   useEffect(() => {
     loadScreenerData().then((d) => {
-      if (d) { setRows(d.rows); setSectors(d.sectors); setGenerated(d.generated); setLatestPrice(d.latestPrice); }
+      if (d) { setRows(d.rows); setSectors(d.sectors); setGenerated(d.generated); setLatestPrice(d.latestPrice); setSicSource(d.sicSource); }
       setLoading(false);
     });
   }, []);
@@ -205,6 +206,12 @@ export function Screener({ onOpenCompany }: { onOpenCompany?: (t: string) => voi
                   <strong>{s.ev_ebitda_median !== null ? s.ev_ebitda_median.toFixed(1) + '×' : '—'}</strong>
                   {s.with_ev_ebitda < s.companies &&
                     <span className="scr-median-n"> (from {s.with_ev_ebitda} of {s.companies})</span>}
+                  {/* 3 to 9 eligible: descriptive, not "the industry"
+                      (CALCULATION_SPEC §9.9). Older exports carry no flag;
+                      the eligible count decides. */}
+                  {descriptiveOnly(s, 'ev_ebitda', s.with_ev_ebitda)
+                    && s.ev_ebitda_median !== null &&
+                    <span className="scr-median-n"> · small sample, descriptive only</span>}
                 </span>
               );
             })()}
@@ -235,19 +242,28 @@ export function Screener({ onOpenCompany }: { onOpenCompany?: (t: string) => voi
                         {r.ticker}
                       </button>
                     </td>
-                    {COLUMNS.map((c) => (
-                      <td key={c}>{fmtValue(r[c], METRIC_BY_KEY[c].kind)}</td>
-                    ))}
+                    {COLUMNS.map((c) => r.not_meaningful[c]
+                      ? <td key={c} className="scr-nm" title={r.not_meaningful[c]}>n/m</td>
+                      : <td key={c}>{fmtValue(r[c], METRIC_BY_KEY[c].kind)}</td>)}
                   </tr>
                 ))}
                 {result.length === 0 && (
                   <tr><td className="scr-empty" colSpan={COLUMNS.length + 1}>
-                    Nothing matches. Percentages are fractions here — 0.15 is 15%.
+                    Nothing matches. Percentage limits are typed as percentages — 15 means 15%.
+                    Companies whose figure is missing or not meaningful never pass a limit on it.
                   </td></tr>
                 )}
               </tbody>
             </table>
           </div>
+          <p className="scr-foot">
+            n/m: not meaningful (hover for the reason). Debt/equity and ROE are not meaningful when
+            equity is negative; banks' and insurers' industrial ratios (gross margin, debt/equity,
+            EV/EBITDA, and banks' free cash flow) are not meaningful by SIC code. Such companies are
+            excluded by any limit on that metric and sort last.
+            {sicSource === 'company-files' && ' SIC codes for this dataset are read from the company files.'}
+            {sicSource === 'none' && ' This dataset carries no SIC codes, so bank and insurer ratios are shown unadjusted.'}
+          </p>
         </section>
       </div>
     </div>

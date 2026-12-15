@@ -10,7 +10,8 @@ import { useMemo } from 'react';
 import type { CompanyInput, Metric, Health } from '../lib/analysis';
 import { missingFields } from '../lib/analysis';
 import { MissingData } from '../components/MissingData';
-import { profitability, liquidity, leverage, efficiency, dupont, reconcile, applyReconciliation, unratableFields } from '../lib/analysis';
+import { assessProfitability, assessLiquidity, assessLeverage, assessEfficiency, dupont, reconcile, applyReconciliation } from '../lib/analysis';
+import { rateable, groupLabel, type FinancialGroup } from '../lib/financialSector';
 import { ReconNotice } from '../components/ReconNotice';
 import { Card } from '../components/Card';
 import { MetricRow } from '../components/MetricRow';
@@ -26,12 +27,13 @@ function overall(all: Metric[]): Health {
 
 const HEALTH_WORD: Record<Health, string> = { good: 'Financially healthy', ok: 'Mixed health', bad: 'Financially strained' };
 
-export function HealthTab({ input }: { input: CompanyInput }) {
+export function HealthTab({ input, group = null }: { input: CompanyInput; group?: FinancialGroup | null }) {
+  const ctx = useMemo(() => ({ group }), [group]);
   const issues = useMemo(() => reconcile(input), [input]);
-  const prof = useMemo(() => applyReconciliation(profitability(input), issues), [input, issues]);
-  const liq = useMemo(() => applyReconciliation(liquidity(input), issues), [input, issues]);
-  const lev = useMemo(() => applyReconciliation(leverage(input), issues), [input, issues]);
-  const eff = useMemo(() => applyReconciliation(efficiency(input), issues), [input, issues]);
+  const prof = useMemo(() => applyReconciliation(assessProfitability(input, ctx), issues), [input, issues, ctx]);
+  const liq = useMemo(() => applyReconciliation(assessLiquidity(input, ctx), issues), [input, issues, ctx]);
+  const lev = useMemo(() => applyReconciliation(assessLeverage(input, ctx), issues), [input, issues, ctx]);
+  const eff = useMemo(() => applyReconciliation(assessEfficiency(input, ctx), issues), [input, issues, ctx]);
   const dp = useMemo(() => dupont(input), [input]);
 
   const all = [...prof, ...liq, ...lev, ...eff];
@@ -43,6 +45,10 @@ export function HealthTab({ input }: { input: CompanyInput }) {
   // little data to be meaningful, and it is withheld entirely.
   const hasError = issues.some((i) => i.severity === 'error');
   const tooThin = rated.length < 4;
+  // Banks and insurers: the standard ratios that remain are not rated
+  // (CALCULATION_SPEC §3.6), and no verdict is invented from industrial
+  // thresholds.
+  const financial = !rateable(group);
   const verdict = overall(rated);
 
   return (
@@ -50,11 +56,13 @@ export function HealthTab({ input }: { input: CompanyInput }) {
       {issues.length > 0 && <ReconNotice issues={issues} />}
 
       {/* Headline verdict — withheld when the inputs contradict each other */}
-      {hasError || tooThin ? (
+      {hasError || tooThin || financial ? (
         <Card delay={0} className="health-headline">
           <div className="health-badge health-badge--withheld">Verdict withheld</div>
           <p className="health-headline-sub">
-            {hasError
+            {financial && group
+              ? `This company is ${groupLabel(group)}. Standard industrial ratios do not describe its financial health, and Spire has no bank- or insurer-specific measures yet, so no overall verdict is given. The ratios that still apply are shown below without a rating.`
+              : hasError
               ? 'These figures contradict each other, so an overall judgement would be misleading. Individual ratios still compute where they can; the ones that depend on the contradicted figures are marked unrated.'
               : `Only ${rated.length} ${rated.length === 1 ? 'ratio' : 'ratios'} can be computed so far. Enter more of the statement figures for an overall read.`}
           </p>
@@ -63,7 +71,7 @@ export function HealthTab({ input }: { input: CompanyInput }) {
         <Card glow delay={0} className="health-headline">
           <div className={`health-badge health-badge--${verdict}`}>{HEALTH_WORD[verdict]}</div>
           <p className="health-headline-sub">
-            {goodCount} of {rated.length} key metrics rate as strong. Read down for what each one means and where the business is solid or exposed.
+            {goodCount} of {rated.length} rated metrics are strong against general rules of thumb — not against this company's industry or its own history. Profitability and returns describe business quality; liquidity and leverage describe financial health; neither says whether the shares are cheap (see Valuation).
           </p>
         </Card>
       )}
@@ -95,12 +103,12 @@ export function HealthTab({ input }: { input: CompanyInput }) {
             <span className="dupont-op">{"\u00D7"}</span>
             <DuPontFactor label="Asset turnover" value={dp.assetTurnover.toFixed(2) + '\u00D7'} sub="sales per asset dollar" />
             <span className="dupont-op">{"\u00D7"}</span>
-            <DuPontFactor label="Equity multiplier" value={dp.equityMultiplier.toFixed(2) + '\u00D7'} sub="leverage (assets/equity)" />
+            <DuPontFactor label="Equity multiplier" value={dp.equityMultiplier === null ? 'n/m' : dp.equityMultiplier.toFixed(2) + '\u00D7'} sub="leverage (assets/equity)" />
             <span className="dupont-op">=</span>
-            <DuPontFactor label="ROE" value={(dp.roe * 100).toFixed(1) + '%'} sub="return on equity" highlight />
+            <DuPontFactor label="ROE" value={dp.roe === null ? 'n/m' : (dp.roe * 100).toFixed(1) + '%'} sub="return on equity" highlight />
           </div>
 
-          <div className={`dupont-driver dupont-driver--${dp.equityMultiplier >= 3 ? 'warn' : 'good'}`}>
+          <div className={`dupont-driver dupont-driver--${dp.equityMultiplier === null || dp.equityMultiplier >= 3 ? 'warn' : 'good'}`}>
             {dp.driver}
           </div>
           </>

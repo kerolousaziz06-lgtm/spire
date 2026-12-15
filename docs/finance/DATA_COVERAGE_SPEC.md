@@ -22,7 +22,7 @@ Measurements are from the isolated Phase 3B candidate run (SEC data fetched 2026
 | Stage | What it does | Source |
 |---|---|---|
 | Identify | Registry keyed by permanent CIK (`ingest/universe.csv`), checked against SEC's ticker map each run; lifecycle status; per-company quarantine within a 2% ceiling; shell-CIK guard (§2.4) | `ingest/universe.py`, `ingest/ingest.py` |
-| Fetch | One `companyfacts` JSON per company (us-gaap, dei); one `submissions` call for SIC | SEC, 10 requests/s |
+| Fetch | One `companyfacts` JSON per company (us-gaap, dei); one `submissions` call for SIC (exported in each company file and, from Phase 3D, in each `screener.json` row; it selects the financial-sector rules, CALCULATION_SPEC §3.6) | SEC, 10 requests/s |
 | Resolve | 17 concepts; priority tag lists; compatibility-tested replacements; component sums; EPS-verified net income | `ingest/resolver.py` |
 | Store | Every resolved fact with tag, form, accession, filing date; resolution method and note per concept | `financial_fact`, `concept_resolution` |
 | Normalise periods | Restatements (latest filing wins), Q4 and cash-flow quarters derived from year-to-date ladders | `schema.sql`, `derive_quarters.sql` |

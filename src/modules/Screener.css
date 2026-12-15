@@ -105,3 +105,7 @@
   padding: 24px; text-align: center; color: var(--text-muted);
   font-size: 12px; line-height: 1.5;
 }
+
+/* Not meaningful: a state, not a number. */
+.scr-nm { color: var(--text-muted); cursor: help; }
+.scr-foot { margin: 10px 0 0; font-size: 11px; line-height: 1.45; color: var(--text-muted); max-width: 90ch; }

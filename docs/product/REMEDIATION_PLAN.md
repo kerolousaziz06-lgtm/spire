@@ -1,6 +1,6 @@
 # Spire remediation plan
 
-**Status:** Phase 2 plan. Phase 1a (test foundation, Phase 3A), Phase 1b (pipeline data integrity, Phase 3B) and Phase 1c (input parsing, units and dates, Phase 3C) are implemented on a feature branch, not yet merged; the Phase 3B dataset is verified on an isolated candidate and not yet published. Everything else is not implemented. Coverage and scaling: [DATA_COVERAGE_SPEC.md](../finance/DATA_COVERAGE_SPEC.md). Finding IDs (D1, V1, M1 …) refer to the Phase 1 audit (`SPIRE-PHASE-1-AUDIT.md`). Formulas live in [CALCULATION_SPEC.md](../finance/CALCULATION_SPEC.md); tests in [TESTING_STRATEGY.md](../finance/TESTING_STRATEGY.md); product decisions in [PRODUCT_SPEC.md](PRODUCT_SPEC.md).
+**Status:** Phase 2 plan. Phase 1a (test foundation, Phase 3A), Phase 1b (pipeline data integrity, Phase 3B), Phase 1c (input parsing, units and dates, Phase 3C) and Phase 1d (ratio correctness, Phase 3D) are implemented on a feature branch, not yet merged; the Phase 3B dataset is verified on an isolated candidate and not yet published. Everything else is not implemented. Coverage and scaling: [DATA_COVERAGE_SPEC.md](../finance/DATA_COVERAGE_SPEC.md). Finding IDs (D1, V1, M1 …) refer to the Phase 1 audit (`SPIRE-PHASE-1-AUDIT.md`). Formulas live in [CALCULATION_SPEC.md](../finance/CALCULATION_SPEC.md); tests in [TESTING_STRATEGY.md](../finance/TESTING_STRATEGY.md); product decisions in [PRODUCT_SPEC.md](PRODUCT_SPEC.md).
 
 **Gate rule.** Items marked **Needs approval** in CALCULATION_SPEC are not implemented until the product owner approves the recommended option. Items marked **Needs investigation** are not implemented until the investigation is recorded in the relevant spec.
 
@@ -36,6 +36,7 @@ Each item: **Finding · Issue · Principle · Intended behaviour · Files and de
 - **Intended behaviour:** CALCULATION_SPEC §3.2. ROE, D/E, equity multiplier and P/B are Not meaningful when equity ≤ 0, with a stated reason. Other ratios remain rated. DuPont shows margin and turnover, and explains why the leverage factor is not meaningful.
 - **Files and dependencies:** `src/lib/analysis.ts` (ratio builders, DuPont), `src/components/MetricRow.tsx` (new state display), `src/modules/HealthTab.tsx`, `src/modules/SummaryTab.tsx` (exclude from score). Depends on the new value state (CALCULATION_SPEC §1.1), which also serves A4, A5, A7 and A14.
 - **Tests:** T-V2 (MCD-shaped fixture: D/E, ROE, EM, P/B Not meaningful; ROA, D/A rated); a fixture with equity exactly 0; regression that a positive-equity company is unchanged.
+- **Status (Phase 3D): implemented** (`verify:ratios` sections S, Q).
 
 ### A3. Negative-equity balance-sheet validation
 
@@ -45,6 +46,7 @@ Each item: **Finding · Issue · Principle · Intended behaviour · Files and de
 - **Intended behaviour:** `tl>ta` becomes an `info` issue ("Negative equity") that never withholds ratings or verdicts. The identity check (A = L + E within 1%) remains an error, so a positive equity typed with TL > TA is still caught.
 - **Files and dependencies:** `src/lib/analysis.ts` (`ReconSeverity`, `reconcile`), `src/components/ReconNotice.tsx`. Must land with A2, otherwise removing the error would let the meaningless ratios be rated.
 - **Tests:** T-V3: MCD-shaped fixture produces one info issue, no error, and a Summary verdict; a fixture with equity +10 and TL > TA still produces the `identity` error.
+- **Status (Phase 3D): implemented** (`verify:ratios` section R).
 
 ### A4. DCF cash-flow methodology
 
@@ -117,7 +119,8 @@ Each item: **Finding · Issue · Principle · Intended behaviour · Files and de
 - **Intended behaviour:** CALCULATION_SPEC §9.2. NULL plus a `negative_equity` flag; ROE likewise; sector ranks exclude these rows; UI shows "n/m".
 - **Files and dependencies:** `ingest/analytics.sql`, `ingest/export_analytics.py`, `src/lib/screener.ts`, `src/lib/screenerData.ts`, `src/modules/Screener.tsx`.
 - **Tests:** T-S1: fixture row with negative equity is excluded by any D/E or ROE filter and sorts last; pipeline check that no exported D/E is negative.
-- **Status (Phase 3B):** pipeline part implemented (NULL D/E and ROE, `negative_equity`, ROE ranks exclude these rows, reported equity kept; 11 companies). The "n/m" UI label is not done.
+- **Status (Phase 3B):** pipeline part implemented (NULL D/E and ROE, `negative_equity`, ROE ranks exclude these rows, reported equity kept; 11 companies).
+- **Status (Phase 3D):** UI done: "n/m" with the reason; negative equity also recognised in pre-3B exports from a negative D/E (`verify:ratios` section X).
 
 ### A12. Data staleness and source dates
 
@@ -152,6 +155,7 @@ Each item: **Finding · Issue · Principle · Intended behaviour · Files and de
 - **Intended behaviour:** CALCULATION_SPEC §3.3–3.6. Bank and insurer metrics **Need investigation**.
 - **Files and dependencies:** `src/lib/analysis.ts`, `src/lib/tickerFetch.ts` (expose `sic`), `src/modules/HealthTab.tsx`.
 - **Tests:** T-V4, T-V5, T-V6 fixtures; T-D5: a fixture with a bank SIC code shows the suppressed ratios as Not meaningful with the reason.
+- **Status (Phase 3D): implemented** (CALCULATION_SPEC §3.3–3.6; `verify:ratios` sections C, I, O, F). Bank and insurer metrics still need investigation (backlog §G).
 
 ---
 
@@ -292,6 +296,7 @@ Each phase is small and single-purpose. A phase is done only when its tests pass
 - **Dependencies:** 1a. SIC ranges confirmed against the SEC list.
 - **Done when:** MCD shows a verdict with D/E, ROE, EM and P/B as Not meaningful; JPM shows suppressed ratios with the reason.
 - **Test before proceeding:** T-V2 to T-V6, T-D5; existing sections H and I unchanged.
+- **Status (Phase 3D): done** on the feature branch. MCD shows a verdict with D/E, ROE, EM and P/B Not meaningful; JPM shows the suppressed ratios with the reason and no verdict. `verify:ratios` (150 assertions) in CI; `verify:math` sections H and I unchanged (123).
 
 **1e. Company universe expansion and financial data coverage** (Phase 3I; specification in [DATA_COVERAGE_SPEC.md](../finance/DATA_COVERAGE_SPEC.md) §4–8)
 - **Implements:**
@@ -393,3 +398,14 @@ Issues found while doing a phase, outside that phase's scope. Each item names th
 - **Large figures in millions or thousands:** Valuation and LBO tables show every digit ("$1,293,763M"). These values are correct, so this is a readability item for the visual redesign (Phase 7).
 - **M&A "Earnings rise by":** still shows the target's net income alone (A3, Phase 2). The unit is now shown with it.
 - **Currency symbol:** cosmetic by design. Published Screener money is always "$" because the data is in US dollars. A real currency setting would need conversion, which is not planned.
+
+**Found in Phase 3D (ratio correctness):**
+- **Bank and insurer metrics** (net interest margin, efficiency ratio, capital ratios, combined ratio, medical cost ratio): need XBRL concepts the resolver does not map; until then banks and insurers get no verdict (CALCULATION_SPEC §3.6).
+- **Diversified financial companies:** classification uses the primary SIC code only, so a health insurer with a large services business, or a bank with a large asset-management arm, is treated as an insurer or bank as a whole. Segment-level classification needs segment data.
+- **ROIC and interest coverage for banks and insurers:** shown unrated, not Not meaningful, because the specification does not list them. Interest is a bank's cost of goods, so coverage says little; decide when bank metrics are specified.
+- **True effective tax rate for ROIC:** needs income-tax expense and pre-tax income from the pipeline (`IncomeTaxExpenseBenefit`); the proxy stays disclosed until then.
+- **Sector statistics computed before Phase 3B** (the committed data) include negative-equity rows in ROE ranks and banks in the Financial Services EV/EBITDA statistics. The app removes the affected rows' own values and percentiles but cannot recompute the other rows' ranks; a refresh with the Phase 3B pipeline fixes it.
+- **Vantage hand-entered companies:** bank or insurer rules apply only to a company filled from its ticker; there is no control to mark a hand-entered company as a bank.
+- **Valuation tab for companies without capex or cash** (JPM): the whole tab, multiples included, waits for the DCF inputs. The multiples could be shown on their own.
+- **Peer-group methodology and percentile display** (PRODUCT_SPEC P4): small samples are now descriptive only; showing in-sector percentiles in the UI and a peer-group method remain for the educational and peer phases.
+- **Benchmark for beta:** an index series (or a cap-weighted universe return) would allow a conventional market beta; the current measure is labelled for what it is.
