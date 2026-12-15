@@ -20,6 +20,7 @@ import { Settings } from './modules/Settings';
 import { Mna, DEFAULT_MNA, DEFAULT_MNA_UNITS, type MnaState } from './modules/Mna';
 import { convertCompanyInput, convertMnaState, convertUnits } from './lib/units';
 import { DEFAULT_DCF_ASSUMPTIONS, reviveDcfAssumptions, type DcfAssumptions } from './lib/dcf';
+import { DEFAULT_LBO_ASSUMPTIONS, reviveLboAssumptions, type LboAssumptions } from './lib/lbo';
 import { Ledger } from './modules/Ledger';
 import { Screener } from './modules/Screener';
 import { SAMPLE_BUDGET, reviveBudget, type BudgetData } from './lib/budget';
@@ -93,6 +94,10 @@ export default function App() {
   // is a statement-scale figure and converts with the unit like the rest.
   const [dcf, setDcf] = usePersistedState<DcfAssumptions>(
     STORAGE_KEYS.dcf, DEFAULT_DCF_ASSUMPTIONS, (raw) => reviveDcfAssumptions(raw));
+  // The LBO assumptions, kept the same way so they survive navigation. A
+  // user's entry EBITDA is statement-scale and converts with the unit.
+  const [lbo, setLbo] = usePersistedState<LboAssumptions>(
+    STORAGE_KEYS.lbo, DEFAULT_LBO_ASSUMPTIONS, (raw) => reviveLboAssumptions(raw));
 
   // Saved companies. Each stored input is run through the SAME numeric
   // reviver the live figures use, so a corrupt preset is dropped rather
@@ -148,6 +153,7 @@ export default function App() {
       setPresets(presets.map((p) => ({ ...p, input: convertCompanyInput(p.input, from, to) })));
       setMna(convertMnaState(mna, from, to));
       if (dcf.normalizedFcf !== null) setDcf({ ...dcf, normalizedFcf: convertUnits(dcf.normalizedFcf, from, to) });
+      if (lbo.ebitdaOverride !== null) setLbo({ ...lbo, ebitdaOverride: convertUnits(lbo.ebitdaOverride, from, to) });
     }
     setSettings(next);
   }
@@ -178,6 +184,7 @@ export default function App() {
     setCompany(SAMPLE_INPUT);
     setProfile(null);
     setDcf(DEFAULT_DCF_ASSUMPTIONS);
+    setLbo(DEFAULT_LBO_ASSUMPTIONS);
     setMna(DEFAULT_MNA);
     // Last, so the two writes above do not survive in storage.
     clearAllPersisted();
@@ -195,6 +202,8 @@ export default function App() {
             onProfile={setProfile}
             dcf={dcf}
             onDcf={setDcf}
+            lbo={lbo}
+            onLbo={setLbo}
             presets={presets}
             onSavePreset={(name) => setPresets(savePreset(presets, name, company))}
             onDeletePreset={(id) => setPresets(deletePreset(presets, id))}

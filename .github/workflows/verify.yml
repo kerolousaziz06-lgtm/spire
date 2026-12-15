@@ -50,6 +50,9 @@ jobs:
       - name: DCF methodology (Phase 3E)
         run: npm run verify:dcf
 
+      - name: LBO methodology (Phase 3F)
+        run: npm run verify:lbo
+
       - name: Build
         run: npm run build
 

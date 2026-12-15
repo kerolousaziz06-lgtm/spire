@@ -411,13 +411,15 @@ Add income-tax expense to the pipeline later (§3.3) to replace (a).
 
 Files: `src/lib/lbo.ts`, `src/modules/LboTab.tsx`.
 
-### 5.1 Current model (kept elements)
+**Phase 3F status (implemented on the feature branch):** §5.2–5.6 are implemented as recommended, with the decisions recorded in §5.7. Engine: `src/lib/lbo.ts` (`runLbo`, `lboForCompany`); interface: `src/modules/LboTab.tsx`; tests: `npm run verify:lbo`.
+
+### 5.1 Model before Phase 3F (kept elements)
 
 Entry EV = entry multiple × entry EBITDA; entry debt = leverage × entry EBITDA; fees = fee rate × entry EV; entry equity = EV − debt + fees. EBITDA grows at a constant rate. Each year, interest = rate × opening debt; cash for debt service = conversion × EBITDA − interest. Exit EV = exit multiple × exit EBITDA. Returns from a two-point cash flow (equity in at entry, out at exit).
 
 ### 5.2 Entry EBITDA (V11)
 
-**Status: Needs approval.**
+**Status: Implemented in Phase 3F** with option (c) and (b) as the empty state.
 
 - Current: `max(1, OI × 1.15)`, even when D&A was entered.
 - Intended: `EBITDA = OI + D&A` when both are present.
@@ -426,7 +428,7 @@ Entry EV = entry multiple × entry EBITDA; entry debt = leverage × entry EBITDA
 
 ### 5.3 Cash flow, excess cash and shortfalls (V12)
 
-**Status: Needs approval (shortfall method); rest Specified.**
+**Status: Implemented in Phase 3F** with option (b), and a revolver whose capacity is a stated input (default none); a shortfall beyond it is shown as unfunded and the deal as infeasible (§5.7).
 
 ```
 CFADS_y = conversion × EBITDA_y − interest_y          (cash after interest)
@@ -450,7 +452,7 @@ Excess cash earns nothing (assumption, disclosed). Exit: `exit equity = exit EV 
 
 ### 5.4 Returns for wiped-out deals (V14)
 
-**Status: Specified.**
+**Status: Implemented in Phase 3F.**
 
 - Equity holders have limited liability: `exit proceeds = max(0, exit EV − debt + cash)`.
 - `MOIC = exit proceeds / entry equity` (≥ 0).
@@ -460,7 +462,7 @@ Excess cash earns nothing (assumption, disclosed). Exit: `exit equity = exit EV 
 
 ### 5.5 Value-creation attribution (V13)
 
-**Status: Specified.** The parts must add exactly to the equity gain:
+**Status: Implemented in Phase 3F.** The parts must add exactly to the equity gain:
 
 ```
 gain = exit equity − entry equity
@@ -474,7 +476,38 @@ gain = exit equity − entry equity
 
 ### 5.6 Hidden assumptions and labels (V15)
 
-**Status: Specified.** The header reads "{years}-year IRR" from the hold slider. Cash conversion (0.55) and fees (2.5%) become visible inputs under an "advanced assumptions" control, with their current values as defaults (these are existing values, not new benchmarks). Disclose: no taxes are modelled separately (interest is not tax-deducted; conversion is an after-tax proxy), interest is charged on opening debt, and there is no minimum cash balance.
+**Status: Implemented in Phase 3F** (the header reads "{years}-YEAR ANNUALISED RETURN (IRR)"; a revolver input was added beside conversion and fees). The header reads "{years}-year IRR" from the hold slider. Cash conversion (0.55) and fees (2.5%) become visible inputs under an "advanced assumptions" control, with their current values as defaults (these are existing values, not new benchmarks). Disclose: no taxes are modelled separately (interest is not tax-deducted; conversion is an after-tax proxy), interest is charged on opening debt, and there is no minimum cash balance.
+
+### 5.7 Rules as built (Phase 3F)
+
+| Area | Rule |
+|---|---|
+| Entry EBITDA | Operating income + D&A as reported. D&A missing → Not available, naming the field; the user may type an entry EBITDA under Advanced assumptions, labelled "your figure, not a reported result" with OI + D&A shown beside it when known. A reported D&A of 0 is a value. Missing D&A is never read as 0 and there is no proxy. EBITDA ≤ 0 (reported or typed) → Not meaningful, no figures. A typed figure is in the statement unit, converts with the unit setting and clears when another company is loaded |
+| Financial sector | Banks (SIC 6020–6036) and insurers (6300–6411) → Not meaningful, even with a typed EBITDA. Brokers are computed as other companies |
+| Entry (sources and uses) | Cash-free, debt-free purchase. Uses = entry EV (multiple × EBITDA) + transaction fees (rate × EV, paid once at closing, from sponsor equity, no tax deduction or amortisation). Sources = new debt (leverage × EBITDA) + sponsor equity (the balance). Sources = uses by construction. The company's existing debt and cash are shown only as a split of the price (debt repaid; EV − debt paid to shareholders; acquisition equity value = EV − debt + cash) and are not added again. The company opens with the new debt and no cash. Financing fees are inside the one fee rate (disclosed) |
+| Operations | EBITDA grows at a constant rate. Operating cash = conversion × EBITDA: a stated proxy for cash after taxes, capex and working capital, before interest (default 0.55, the pre-3F value). Revenue, D&A, capex and working capital are not projected separately; the company's own last-year FCFF ÷ EBITDA is shown beside the conversion input as a reference and never applied. Interest gets no separate tax deduction and losses no tax benefit. Revolver draws are financing flows, never operating cash |
+| Interest | Rate × opening debt (term + revolver) for the year: non-circular. Cash earns nothing |
+| Sweep | Cash after interest repays the revolver, then the term debt; repayments never exceed the balance; the remainder accumulates as cash |
+| Shortfall | Opening cash first, then the revolver up to its capacity (multiple of entry EBITDA; default 0 = none), then unfunded. Unfunded cash is shown below zero (not clamped), the row is marked, and the deal is infeasible: returns Not meaningful with the year and the gap, no attribution, no invented sponsor equity. Under this sweep, cash builds only after all debt is repaid, when interest is zero, so the cash-first step is a safeguard that today's constant-growth inputs cannot reach |
+| Exit | Exit EV = exit EBITDA × exit multiple; equity value = EV − debt + cash, each once. Proceeds = max(0, equity value) (limited liability). A negative equity value is shown as arithmetic with "cannot fall below zero" |
+| Returns | One cash flow in, one out. MOIC = proceeds ÷ sponsor equity (≥ 0). Annualised return = MOIC^(1/years) − 1, which is the IRR of those two flows (stated in the hero). Wipe-out: MOIC 0.00×, −100%, "Total loss", with a note that −100% is the annualised total loss and the IRR equation itself has no finite root. Sponsor equity ≤ 10⁻⁹ × total uses (float noise: 8.2 × 100 leaves 10⁻¹³) → Not defined. Holding period must be a whole number ≥ 1; non-finite or out-of-domain assumptions (multiple ≤ 0, negative leverage or rates, conversion outside 0–100%, growth ≤ −100%) → Not defined |
+| Labels | Illustrative bands (≥ 20% strong, ≥ 12% modest) apply only to feasible deals with returns; stated as illustrative |
+| Attribution | EBITDA growth × entry multiple + EBITDA_exit × (exit − entry multiple) + net debt reduction (debt_entry − (debt_exit − cash_exit)) − fees = equity value − sponsor equity, exactly. Withheld (with a reason) when the equity value is negative or the deal is infeasible |
+| Holding period | Drives the schedule length, interest and cash, exit year ("Exit in Year N"), exit value, returns, the hero label and the attribution |
+| State | Assumptions persist in App state (`spire:vantage.lbo`), revived with range checks; reset with "clear data" |
+
+**Before and after (sample deal: EBITDA 100, 8× in and out, 8% growth, 9%, 5 years):**
+
+| Case | Before Phase 3F | After |
+|---|---|---|
+| 4.0× leverage | 18.26%, MOIC 2.313 | unchanged (debt never fully repaid) |
+| 2.0× leverage | 13.65%, MOIC 1.896; 102.0 of cash after repayment discarded | 15.56%, MOIC 2.060; the 102.0 is kept |
+| 5.0× leverage | 20.64% | unchanged |
+| 1.0×, 20% growth, 7 years (T-V12) | 21.82%, 739.6 of cash discarded | 25.88%, exit equity 3606.1 |
+| 7.0× at 14% (year-1 cash after interest −38.6) | 31.70%, shortfall ignored | infeasible, gap 141.5, returns Not meaningful |
+| 4× exit, 6× leverage, no growth | MOIC −0.88×, IRR 0% | MOIC 0.00×, −100%, "Total loss" |
+| Attribution (4.0×) | 375.5 + 196.2 + 0 = 571.6 vs gain 551.6 | + fees −20.0 = 551.6 |
+| Sample company (OI 123, D&A 11) | EBITDA 141.45 (OI × 1.15) | 134 |
 
 ---
 

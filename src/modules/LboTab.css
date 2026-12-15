@@ -56,3 +56,22 @@
 .lbo-table td { font-size: var(--fs-sm); color: var(--text-secondary); text-align: right; padding: var(--s2) var(--s3); border-top: 1px solid var(--border); }
 .lbo-table td:first-child { text-align: left; color: var(--text-primary); font-weight: 600; }
 .lbo-table-entry td { color: var(--text-muted); }
+
+/* Phase 3F: states, sources & uses, exit bridge, advanced assumptions */
+.lbo-irr--none { color: var(--text-secondary); }
+.lbo-state-note { margin-top: var(--s3); font-size: var(--fs-xs); color: var(--text-muted); line-height: 1.5; }
+.lbo-bridge-fill--a4 { background: linear-gradient(90deg, var(--loss), #E0A49A); }
+.lbo-advanced { margin-top: var(--s4); }
+.lbo-advanced summary { cursor: pointer; font-size: var(--fs-sm); color: var(--text-secondary); }
+.lbo-advanced .lbo-sliders { margin-top: var(--s4); }
+.lbo-override { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); margin-top: var(--s4); font-size: var(--fs-sm); color: var(--text-secondary); }
+.lbo-override em { color: var(--text-muted); font-style: normal; font-size: var(--fs-xs); }
+.lbo-override input { width: 9rem; text-align: right; }
+.lbo-su { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: var(--s5); }
+.lbo-su-head { font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); font-weight: 600; margin-bottom: var(--s2); }
+.lbo-su-row { display: flex; justify-content: space-between; gap: var(--s3); padding: var(--s2) 0; border-top: 1px solid var(--border); font-size: var(--fs-sm); color: var(--text-secondary); }
+.lbo-su-row em { color: var(--text-muted); font-style: normal; font-size: var(--fs-xs); }
+.lbo-su-row.is-bold { color: var(--text-primary); font-weight: 600; }
+.lbo-su-row.is-sub { padding-left: var(--s4); font-size: var(--fs-xs); }
+.lbo-row--short td { color: var(--loss); }
+.lbo-flag { margin-top: var(--s3); padding: var(--s3); border-radius: var(--r-md, 8px); background: var(--loss-dim); color: var(--loss); font-size: var(--fs-sm); }

@@ -1,6 +1,6 @@
 # Spire remediation plan
 
-**Status:** Phase 2 plan. Phase 1a (test foundation, Phase 3A), Phase 1b (pipeline data integrity, Phase 3B), Phase 1c (input parsing, units and dates, Phase 3C), Phase 1d (ratio correctness, Phase 3D) and Phase 2a–2b (DCF methodology, Phase 3E) are implemented on a feature branch, not yet merged; the Phase 3B dataset is verified on an isolated candidate and not yet published. Everything else is not implemented. Coverage and scaling: [DATA_COVERAGE_SPEC.md](../finance/DATA_COVERAGE_SPEC.md). Finding IDs (D1, V1, M1 …) refer to the Phase 1 audit (`SPIRE-PHASE-1-AUDIT.md`). Formulas live in [CALCULATION_SPEC.md](../finance/CALCULATION_SPEC.md); tests in [TESTING_STRATEGY.md](../finance/TESTING_STRATEGY.md); product decisions in [PRODUCT_SPEC.md](PRODUCT_SPEC.md).
+**Status:** Phase 2 plan. Phase 1a (test foundation, Phase 3A), Phase 1b (pipeline data integrity, Phase 3B), Phase 1c (input parsing, units and dates, Phase 3C), Phase 1d (ratio correctness, Phase 3D) Phase 2a–2b (DCF methodology, Phase 3E) and Phase 2c (LBO methodology, Phase 3F) are implemented on a feature branch, not yet merged; the Phase 3B dataset is verified on an isolated candidate and not yet published. Everything else is not implemented. Coverage and scaling: [DATA_COVERAGE_SPEC.md](../finance/DATA_COVERAGE_SPEC.md). Finding IDs (D1, V1, M1 …) refer to the Phase 1 audit (`SPIRE-PHASE-1-AUDIT.md`). Formulas live in [CALCULATION_SPEC.md](../finance/CALCULATION_SPEC.md); tests in [TESTING_STRATEGY.md](../finance/TESTING_STRATEGY.md); product decisions in [PRODUCT_SPEC.md](PRODUCT_SPEC.md).
 
 **Gate rule.** Items marked **Needs approval** in CALCULATION_SPEC are not implemented until the product owner approves the recommended option. Items marked **Needs investigation** are not implemented until the investigation is recorded in the relevant spec.
 
@@ -76,6 +76,7 @@ Each item: **Finding · Issue · Principle · Intended behaviour · Files and de
 - **Intended behaviour:** CALCULATION_SPEC §5.2, §5.3, §5.5, §5.6. Cash accumulates; shortfall method (**Needs approval**, recommended: cash first, then revolver); attribution includes a fees bar; EBITDA = OI + D&A (missing-D&A rule **Needs approval**); header "{years}-year IRR"; conversion and fees exposed.
 - **Files and dependencies:** `src/lib/lbo.ts` (`LboResult` gains cash and fees in attribution), `src/modules/LboTab.tsx`.
 - **Tests:** T-V12 (excess cash reaches exit equity), T-V12b (negative cash flow increases debt under the approved method), T-V13 (attribution sums to gain to the cent across a grid of inputs), T-V15 (label reads the hold period), T-V11 (EBITDA uses D&A when present).
+- **Status (Phase 3F): implemented** (CALCULATION_SPEC §5.7; `verify:lbo` sections A–E, H, L).
 
 ### A7. LBO returns for wiped-out investments
 
@@ -85,6 +86,7 @@ Each item: **Finding · Issue · Principle · Intended behaviour · Files and de
 - **Intended behaviour:** CALCULATION_SPEC §5.4.
 - **Files and dependencies:** `src/lib/lbo.ts`, `src/modules/LboTab.tsx`. Lands with A6.
 - **Tests:** T-V14: wipeout gives MOIC 0, IRR −1, a "wiped out" state; entry equity ≤ 0 gives Not defined.
+- **Status (Phase 3F): implemented** (`verify:lbo` sections F–G).
 
 ### A8. Monte Carlo assumptions and disclosures
 
@@ -334,6 +336,7 @@ Each phase is small and single-purpose. A phase is done only when its tests pass
 - **Dependencies:** 1d. Approval: shortfall method, missing-D&A rule.
 - **Done when:** attribution reconciles to the cent across a grid; wipeout shows −100%.
 - **Tests:** T-V11 to T-V15.
+- **Status (Phase 3F): done.** Assumptions are persisted (`vantage.lbo`); a typed entry EBITDA clears when another company is loaded and converts with the unit setting.
 
 **2d. Portfolio engine** (A8)
 - **Implements:** return definition (once approved); seeded generator with common random numbers; rebalancing mode; real loss probability; frontier corners and axis.
@@ -423,3 +426,12 @@ Issues found while doing a phase, outside that phase's scope. Each item names th
 - **Valuation for banks and insurers** (dividend discount or excess-return model) and a DCF for brokers whose debt is operating.
 - **Mid-year discounting, a fade from explicit growth to terminal growth, and a normalised-margin build** were left out to keep the model unchanged beyond the corrections.
 - **Valuation tab when the DCF is not available:** the multiples card is unaffected, but the sensitivity grid and build-up are hidden; an explanatory layout belongs to the educational phase.
+
+**Found in Phase 3F (LBO methodology):**
+- **Returns do not depend on the company.** Price and debt are multiples of EBITDA and conversion is one fixed rate, so every company gives the same return at the same assumptions (the sample company and MSFT both show 18.3%); the company sets only the scale and the sources-and-uses split. The company's own FCFF ÷ EBITDA (median 0.70 over 65 committed companies) is shown beside the conversion input but not applied. Seeding conversion, leverage capacity or the entry multiple from the company or its sector is a product decision.
+- **D&A coverage.** 18 committed companies (13 in the candidate) have operating income but no D&A, so their LBO waits for a typed EBITDA (before Phase 3F they got OI × 1.15); 31 (30) lack operating income. 96 committed companies have D&A above 15% of OI, where the old proxy understated EBITDA (MSFT 202.2 B vs 187.7 B).
+- **Fuller operating model.** Taxes with an interest shield and loss carry-forwards, capex and working capital from the statements, revenue-driven projections, multiple tranches with mandatory amortisation, a minimum cash balance, interest on cash, commitment fees, financing fees amortised over the hold, dividends or recapitalisations (which would need a multi-cash-flow IRR), management rollover, and average-balance interest are not modelled (disclosed in the tab).
+- **Cash-first shortfall step is unreachable today.** Cash accumulates only after all debt is repaid, when interest is zero and operating cash is positive, so with constant growth no later shortfall can draw on it. The step and its invariant are kept and tested for when year-by-year growth or a minimum cash balance arrives.
+- **Purchase price vs market value.** The entry multiple applies to the latest year's EBITDA; the tab does not compare the implied equity value with the market capitalisation (a takeover premium check).
+- **Brokers** are computed as other companies although part of their debt is operating (as for the DCF).
+- **Return bands** (20% / 12%) stay illustrative; no sourced hurdle rate.

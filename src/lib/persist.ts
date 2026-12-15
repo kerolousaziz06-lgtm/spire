@@ -65,6 +65,7 @@ export const STORAGE_KEYS = {
   company: `${PREFIX}:vantage.company`,
   profile: `${PREFIX}:vantage.profile`,
   dcf: `${PREFIX}:vantage.dcf`,
+  lbo: `${PREFIX}:vantage.lbo`,
   settings: `${PREFIX}:settings`,
   presets: `${PREFIX}:vantage.presets`,
   mna: `${PREFIX}:mna.deal`,
