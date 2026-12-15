@@ -20,6 +20,7 @@ import { Settings } from './modules/Settings';
 import { Mna, DEFAULT_MNA, DEFAULT_MNA_UNITS, type MnaState } from './modules/Mna';
 import { convertCompanyInput, convertMnaState, convertUnits } from './lib/units';
 import { DEFAULT_DCF_ASSUMPTIONS, reviveDcfAssumptions, type DcfAssumptions } from './lib/dcf';
+import { DEFAULT_SIM_STATE, reviveSimState, type SimState } from './lib/montecarlo';
 import { DEFAULT_LBO_ASSUMPTIONS, reviveLboAssumptions, type LboAssumptions } from './lib/lbo';
 import { Ledger } from './modules/Ledger';
 import { Screener } from './modules/Screener';
@@ -70,6 +71,11 @@ export default function App() {
     DEFAULT_SETTINGS,
     reviveSettings
   );
+
+  // The Stress Test's sample (seed), horizon and path count, kept here so
+  // leaving the module does not resample or reset them.
+  const [sim, setSim] = usePersistedState<SimState>(
+    STORAGE_KEYS.sim, DEFAULT_SIM_STATE, (raw) => reviveSimState(raw));
 
   // Company figures are stored in the display unit. The sample company and
   // the default deal are written in billions, so they are converted into
@@ -185,6 +191,7 @@ export default function App() {
     setProfile(null);
     setDcf(DEFAULT_DCF_ASSUMPTIONS);
     setLbo(DEFAULT_LBO_ASSUMPTIONS);
+    setSim(DEFAULT_SIM_STATE);
     setMna(DEFAULT_MNA);
     // Last, so the two writes above do not survive in storage.
     clearAllPersisted();
@@ -259,6 +266,9 @@ export default function App() {
             onHoldings={setHoldings}
             onResetHoldings={resetHoldings}
             assumptions={settings.assumptions}
+            onAssumptions={(a) => setSettings({ ...settings, assumptions: a })}
+            sim={sim}
+            onSim={setSim}
           />
         );
     }

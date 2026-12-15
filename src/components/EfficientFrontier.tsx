@@ -2,10 +2,9 @@
 // EfficientFrontier.tsx — the iconic Modern Portfolio Theory visual.
 //
 // Plots a cloud of possible portfolios by RISK (x) vs RETURN (y).
-// The upper-left boundary is the "efficient frontier": the best
-// return for each risk level. The user's current portfolio is a
-// bright marker — you can see if it sits near the frontier (efficient)
-// or below it (leaving return on the table for its risk).
+// The line is the best of the SAMPLED portfolios (risk.ts computes it:
+// the non-dominated set, your portfolio included), an approximation of
+// the efficient frontier, not an optimised one.
 // ============================================================
 import { useState } from 'react';
 import type { FrontierPoint } from '../lib/risk';
@@ -13,7 +12,7 @@ import { fmtPct } from '../lib/format';
 import { useElementSize } from '../lib/hooks';
 import './EfficientFrontier.css';
 
-type Props = { cloud: FrontierPoint[]; current: FrontierPoint | null };
+type Props = { cloud: FrontierPoint[]; current: FrontierPoint | null; envelope: FrontierPoint[] };
 
 // Padding only — the canvas itself is measured at runtime (see below), so
 // there is no fixed viewBox to keep in sync with the layout. xAt/yAt map
@@ -24,7 +23,7 @@ const PAD_L = 44, PAD_R = 16, PAD_T = 12, PAD_B = 34;
 // Fallbacks for the first paint, before the plot box has been measured.
 const W0 = 900, H0 = 200;
 
-export function EfficientFrontier({ cloud, current }: Props) {
+export function EfficientFrontier({ cloud, current, envelope }: Props) {
   const [hoverCurrent, setHoverCurrent] = useState(false);
 
   // Measure the plot box and use its real pixel size as the canvas. This
@@ -39,26 +38,21 @@ export function EfficientFrontier({ cloud, current }: Props) {
     return <div className="ef-empty">Hold at least two assets to map the risk–return frontier.</div>;
   }
 
-  const risks = cloud.map((p) => p.risk);
-  const rets = cloud.map((p) => p.ret);
-  const minRisk = Math.min(...risks) * 0.9;
-  const maxRisk = Math.max(...risks) * 1.05;
-  const minRet = Math.min(...rets) * 0.9;
-  const maxRet = Math.max(...rets) * 1.05;
+  // Axis range over every plotted point, padded by a share of the span, so
+  // it works for negative returns (scaling the minimum by 0.9 moved it
+  // the wrong way below zero) and always includes your portfolio.
+  const all = current ? [...cloud, current] : cloud;
+  const span = (lo: number, hi: number) => {
+    const pad = (hi - lo) * 0.06 || Math.max(Math.abs(hi), 0.01) * 0.1;
+    return [lo - pad, hi + pad] as const;
+  };
+  const [minRisk, maxRisk] = span(Math.min(...all.map((p) => p.risk)), Math.max(...all.map((p) => p.risk)));
+  const [minRet, maxRet] = span(Math.min(...all.map((p) => p.ret)), Math.max(...all.map((p) => p.ret)));
 
   const xAt = (risk: number) => PAD_L + ((risk - minRisk) / (maxRisk - minRisk)) * (W - PAD_L - PAD_R);
   const yAt = (ret: number) => PAD_T + (1 - (ret - minRet) / (maxRet - minRet)) * (H - PAD_T - PAD_B);
 
-  // Approximate the efficient frontier line: bucket by risk, take the
-  // max return in each bucket, connect those points.
-  const buckets = 24;
-  const best: (FrontierPoint | null)[] = new Array(buckets).fill(null);
-  for (const p of cloud) {
-    const b = Math.min(buckets - 1, Math.floor(((p.risk - minRisk) / (maxRisk - minRisk)) * buckets));
-    if (b >= 0 && (!best[b] || p.ret > best[b]!.ret)) best[b] = p;
-  }
-  const frontierPts = best.filter((p): p is FrontierPoint => p !== null);
-  const frontierPath = frontierPts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${xAt(p.risk)} ${yAt(p.ret)}`).join(' ');
+  const frontierPath = envelope.map((p, i) => `${i === 0 ? 'M' : 'L'} ${xAt(p.risk)} ${yAt(p.ret)}`).join(' ');
 
   return (
     <div className="ef">
@@ -66,7 +60,7 @@ export function EfficientFrontier({ cloud, current }: Props) {
           plot's height, so the ref wraps the svg only. */}
       <div className="ef-plot" ref={plotRef}>
       <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="ef-svg" role="img"
-        aria-label="Risk versus return scatter of possible portfolios, with the efficient frontier and your portfolio marked.">
+        aria-label="Risk versus return scatter of sampled portfolios, with the best sampled mixes joined and your portfolio marked.">
         {/* axes */}
         <line x1={PAD_L} y1={H - PAD_B} x2={W - PAD_R} y2={H - PAD_B} stroke="var(--border-strong)" strokeWidth="1" />
         <line x1={PAD_L} y1={PAD_T} x2={PAD_L} y2={H - PAD_B} stroke="var(--border-strong)" strokeWidth="1" />
@@ -118,16 +112,16 @@ export function EfficientFrontier({ cloud, current }: Props) {
         )}
 
         {/* axis titles */}
-        <text x={(W) / 2} y={H - 4} className="ef-axistitle" textAnchor="middle">Risk (volatility) →</text>
+        <text x={(W) / 2} y={H - 4} className="ef-axistitle" textAnchor="middle">Volatility (1 year) →</text>
         <text x={12} y={H / 2} className="ef-axistitle" textAnchor="middle"
-          transform={`rotate(-90 12 ${H / 2})`}>Return →</text>
+          transform={`rotate(-90 12 ${H / 2})`}>Expected return →</text>
       </svg>
       </div>
 
       <div className="ef-footer">
         <span className="ef-key"><span className="ef-dot ef-dot-you" /> your portfolio</span>
-        <span className="ef-key"><span className="ef-line" /> efficient frontier</span>
-        <span className="ef-key"><span className="ef-dot ef-dot-cloud" /> possible mixes</span>
+        <span className="ef-key"><span className="ef-line" /> best sampled mixes</span>
+        <span className="ef-key"><span className="ef-dot ef-dot-cloud" /> sampled mixes</span>
         {current && (
           <span className="ef-current tabular">
             {fmtPct(current.ret, 1)} return · {fmtPct(current.risk, 1)} risk

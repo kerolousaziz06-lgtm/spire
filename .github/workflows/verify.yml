@@ -53,6 +53,9 @@ jobs:
       - name: LBO methodology (Phase 3F)
         run: npm run verify:lbo
 
+      - name: Portfolio simulation engine (Phase 3G)
+        run: npm run verify:portfolio
+
       - name: Build
         run: npm run build
 

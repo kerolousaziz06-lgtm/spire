@@ -23,7 +23,7 @@
 import { createHarness, EXIT_ABORTED } from './verify/harness';
 import { ASSETS, ASSET_BY_ID, correlation, correlationMatrix, type Holding } from '../src/lib/assets';
 import { runSimulation } from '../src/lib/montecarlo';
-import { DEFAULT_ASSUMPTIONS, TAIL_DOF, type Assumptions } from '../src/lib/settings';
+import { DEFAULT_ASSUMPTIONS, TAIL_SEVERITIES, type Assumptions } from '../src/lib/settings';
 import { computeRiskProfile, computeFrontier } from '../src/lib/risk';
 import { CRASH_EVENTS, replayCrash } from '../src/lib/crashes';
 import { dupont, multiples, profitability, SAMPLE_INPUT } from '../src/lib/analysis';
@@ -134,7 +134,7 @@ const spx = runSimulation({ holdings: H([['us_stocks', 100000]]), years: 10, num
 const annualized = Math.pow(spx.median / 100000, 1 / 10) - 1;
 console.log(`100% S&P, 10y, 20k paths`);
 console.log(`  median            $${spx.median.toFixed(0)}`);
-console.log(`  annualized        ${pct(annualized)}   (CLAUDE.md: ~5.9%, below the 7% arithmetic input)`);
+console.log(`  annualized        ${pct(annualized)}   (Phase 3G analytic: 1.07*exp(-0.155^2/2)-1 = ${pct(1.07 * Math.exp(-0.155 * 0.155 / 2) - 1)}; was 6.03% when 7% was the log drift and draws were Student-t; see verify:portfolio A)`);
 console.log(`  medianMaxDrawdown ${pct(spx.medianMaxDrawdown)}`);
 console.log(`  probLoss          ${pct(spx.probLoss)}`);
 
@@ -299,24 +299,20 @@ harness.section('F. Settings: defaults are inert, and every knob actually moves 
   console.log(`  drop               ${actualDrop.toFixed(6)} vs expected 0.03/vol = ${expectedDrop.toFixed(6)}  -> ${check('risk-free 2%->5% lowers Sharpe by exactly 0.03/vol', Math.abs(actualDrop - expectedDrop) < 1e-9)}`);
   console.log(`  volatility moved?  ${base.volatility.toFixed(8)} vs ${hi.volatility.toFixed(8)}  -> ${check('risk-free rate leaves volatility unchanged', base.volatility === hi.volatility, 'PASS (unaffected, correct)')}`);
 
-  // 3. Fat-tail severity: fatter tails => worse 5th percentile.
-  // NOTE the direction. randFatTail rescales so total volatility is held
-  // constant, meaning fatter tails do NOT widen the everyday range - they
-  // concentrate it and push risk out into rare, larger events. The naive
-  // assertion "fatter tails lower p5" is false, and asserting it would
-  // have encoded a misunderstanding as a passing test.
-  console.log('\nfat-tail severity    (20k paths, same seed; volatility held constant by design)');
-  const dd: number[] = [], spread: number[] = [];
-  for (const sev of ['severe', 'realistic', 'mild', 'none'] as const) {
-    seed(31337);
-    const r = runSimulation({ holdings: port, years: 10, numPaths: 20000, assumptions: A({ tailSeverity: sev }) });
-    dd.push(r.medianMaxDrawdown); spread.push(r.p95 - r.p5);
-    console.log(`  ${sev.padEnd(10)} dof=${String(TAIL_DOF[sev]).padEnd(8)} p5=$${r.p5.toFixed(0).padStart(7)} p95=$${r.p95.toFixed(0).padStart(7)} spread=$${(r.p95 - r.p5).toFixed(0).padStart(7)} maxDD=${pct(r.medianMaxDrawdown)}`);
-  }
-  const rising = (xs: number[]) => xs.every((v, i) => i === 0 || v > xs[i - 1]);
-  console.log(`  drawdown rising    severe < realistic < mild < none  -> ${check('median drawdown rises: severe < realistic < mild < none', rising(dd))}`);
-  console.log(`  spread rising      same order                        -> ${check('p5-p95 spread rises in the same order', rising(spread))}`);
-  console.log(`  (fatter tails NARROW the everyday range; the risk they add is in rare events)`);
+  // 3. Return distribution (Phase 3G). The two assertions here used to
+  // check the Student-t severity ordering. That methodology was removed:
+  // an exponentiated Student-t has no finite mean, so it could not honour
+  // the expected-return input (CALCULATION_SPEC §2.4). The replacements
+  // check the setting is now inert and the lognormal calibration holds.
+  console.log('\nretired tail setting (lognormal baseline; the saved value must change nothing)');
+  const bySev = TAIL_SEVERITIES.map((sev) => runSimulation({ holdings: port, years: 10, numPaths: 2000, assumptions: A({ tailSeverity: sev }) }));
+  const same = bySev.every((r) => r.median === bySev[0].median && r.p5 === bySev[0].p5 && r.p95 === bySev[0].p95);
+  console.log(`  all four saved values bit-identical  -> ${check('retired fat-tail setting is inert (bit-identical results)', same)}`);
+  const oneYear = runSimulation({ holdings: port, years: 1, numPaths: 100000 });
+  const target = 0.6 * 0.07 + 0.4 * 0.035;
+  // Standard error of the mean simple return: one-year volatility 10.2% / sqrt(100000) = 0.032%; 4 SE = 0.13%.
+  const meanRet = oneYear.meanFinal / oneYear.startValue - 1;
+  console.log(`  1-year mean simple return ${pct(meanRet)} vs input ${pct(target)}  -> ${check('lognormal calibration: 60/40 mean 1-year return equals the weighted input within 4 SE', Math.abs(meanRet - target) < 4 * 0.1016 / Math.sqrt(100000))}`);
 
   // 4. Asset overrides reach BOTH engines, not just one.
   const over = A({ assetOverrides: { us_stocks: { expReturn: 0.12 } } });

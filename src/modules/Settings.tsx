@@ -9,14 +9,13 @@
 // Changes apply immediately. There is no Save button, because watching a
 // number move as you change the assumption behind it is the whole point.
 // ============================================================
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Card } from '../components/Card';
-import { ASSETS, statsFor, type Holding } from '../lib/assets';
-import { runSimulation } from '../lib/montecarlo';
-import { fmtMoney, fmtPct } from '../lib/format';
+import { ASSETS, statsFor } from '../lib/assets';
+import { fmtPct } from '../lib/format';
 import {
-  BOUNDS, PATH_CHOICES, TAIL_CAVEAT, TAIL_DOF, TAIL_LABEL, TAIL_NOTE,
-  clamp, type Assumptions, type DisplaySettings, type Settings, type TailSeverity,
+  BOUNDS, PATH_CHOICES, DISTRIBUTION_NOTE, REBALANCING_LABEL,
+  clamp, type Assumptions, type DisplaySettings, type Settings, type Rebalancing,
   type Units, type NumberFormat,
 } from '../lib/settings';
 import './Settings.css';
@@ -31,12 +30,6 @@ const SECTIONS: { id: Section; label: string; blurb: string }[] = [
   { id: 'about', label: 'About', blurb: 'Where the numbers come from' },
 ];
 
-// A fixed reference mix for the fat-tail comparison, so the table means
-// the same thing regardless of what the user currently holds.
-const REFERENCE: Holding[] = [
-  { assetId: 'us_stocks', dollars: 60000 },
-  { assetId: 'bonds', dollars: 40000 },
-];
 
 type Props = {
   settings: Settings;
@@ -99,24 +92,6 @@ export function Settings({ settings, onSettings, onResetSettings, onClearAllData
 function AssumptionsSection({ assumptions, setA }:
   { assumptions: Assumptions; setA: (p: Partial<Assumptions>) => void }) {
 
-  // All four severities on one reference portfolio. Computed once and
-  // memoised. This table exists because the setting behaves against
-  // intuition: total volatility is held constant, so fatter tails do not
-  // widen the everyday range, they concentrate it and push the risk into
-  // rare events. Showing the numbers that DO move is more honest than a
-  // note claiming the switch "adds risk".
-  const comparison = useMemo(() => {
-    return (Object.keys(TAIL_DOF) as TailSeverity[]).map((sev) => {
-      const r = runSimulation({
-        holdings: REFERENCE, years: 10, numPaths: 2500,
-        assumptions: { ...assumptions, tailSeverity: sev },
-      });
-      return { sev, maxDD: r.medianMaxDrawdown, spread: r.p95 - r.p5, p5: r.p5 };
-    });
-    // Deliberately keyed off the overrides and risk-free rate too: an asset
-    // edit changes these numbers and the table should follow.
-  }, [assumptions.assetOverrides, assumptions.riskFreeRate]);
-
   return (
     <div className="set-stack">
       <Card>
@@ -139,51 +114,34 @@ function AssumptionsSection({ assumptions, setA }:
 
       <Card>
         <SettingHead
-          title="Fat-tail severity"
-          note="How often extreme years happen. Controls the Student's t degrees of freedom in the simulation."
+          title="Rebalancing"
+          note="How the simulated portfolio is managed. Yearly: back to your starting weights at each year-end, with no trading costs or taxes. Buy and hold: never traded, so the weights drift toward whatever grew."
         />
         <div className="set-choices">
-          {(Object.keys(TAIL_DOF) as TailSeverity[]).map((sev) => (
+          {(Object.keys(REBALANCING_LABEL) as Rebalancing[]).map((r) => (
             <button
-              key={sev}
-              className={`set-choice ${assumptions.tailSeverity === sev ? 'is-active' : ''}`}
-              onClick={() => setA({ tailSeverity: sev })}
-              aria-pressed={assumptions.tailSeverity === sev}
+              key={r}
+              className={`set-choice ${assumptions.rebalancing === r ? 'is-active' : ''}`}
+              onClick={() => setA({ rebalancing: r })}
+              aria-pressed={assumptions.rebalancing === r}
             >
-              {TAIL_LABEL[sev]}
-              <span className="set-choice-sub tabular">
-                {Number.isFinite(TAIL_DOF[sev]) ? `dof ${TAIL_DOF[sev]}` : 'normal'}
-              </span>
+              {REBALANCING_LABEL[r]}
             </button>
           ))}
         </div>
-        <p className="set-note set-note--selected">{TAIL_NOTE[assumptions.tailSeverity]}</p>
+      </Card>
 
-        <div className="set-compare">
-          <div className="set-compare-head">
-            <span>Effect on a 60/40 portfolio over 10 years</span>
-            <span className="set-compare-hint">2,500 paths</span>
-          </div>
-          <table className="set-table">
-            <thead>
-              <tr>
-                <th>Severity</th>
-                <th className="num">Typical worst drop</th>
-                <th className="num">90% range</th>
-              </tr>
-            </thead>
-            <tbody>
-              {comparison.map(({ sev, maxDD, spread }) => (
-                <tr key={sev} className={assumptions.tailSeverity === sev ? 'is-active' : ''}>
-                  <td>{TAIL_LABEL[sev]}</td>
-                  <td className="num tabular">{fmtPct(maxDD)}</td>
-                  <td className="num tabular">{fmtMoney(spread)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <p className="set-note">{TAIL_CAVEAT}</p>
-        </div>
+      <Card>
+        <SettingHead
+          title="Return distribution"
+          note="Lognormal: fixed in this version."
+        />
+        <p className="set-note">{DISTRIBUTION_NOTE}</p>
+        <p className="set-note">
+          The earlier fat-tail severity setting drew Student's t log returns. Exponentiated, those have no finite
+          average return, so the simulation could not honour the expected returns you set. It has been retired; a
+          heavy-tailed model with a finite average is a planned improvement. A saved choice is kept but no longer used.
+        </p>
       </Card>
 
       <Card>
@@ -240,14 +198,14 @@ function AssetsSection({ assumptions, setA }:
       <Card>
         <SettingHead
           title="Asset assumptions"
-          note="Long-run approximations, not facts. Expected return feeds the projection and the frontier; volatility feeds both plus the Sharpe ratio."
+          note="Long-run approximations, not facts. Expected return is the average simple annual return (arithmetic mean); volatility is the standard deviation of annual log returns. Both feed the simulation, the risk panel and the frontier."
         />
         <table className="set-table set-table--assets">
           <thead>
             <tr>
               <th>Asset</th>
-              <th className="num">Expected return</th>
-              <th className="num">Volatility</th>
+              <th className="num" title="Average simple annual return (arithmetic mean)">Expected return</th>
+              <th className="num" title="Standard deviation of annual log returns">Volatility</th>
               <th />
             </tr>
           </thead>
@@ -396,7 +354,7 @@ function DataSection({ onResetSettings, onClearAllData }:
       <Card>
         <SettingHead
           title="Reset assumptions"
-          note="Restores the risk-free rate, fat-tail severity, path count and every asset override to the documented defaults."
+          note="Restores the risk-free rate, rebalancing, path count and every asset override to the documented defaults."
         />
         <button className="set-btn" onClick={onResetSettings}>Reset to defaults</button>
       </Card>
@@ -449,11 +407,11 @@ function AboutSection() {
       <Card>
         <SettingHead title="Verified benchmarks" note="Re-checked by npm run verify:math" />
         <ul className="set-list">
-          <li>100% S&amp;P over 10 years annualizes to 6.03%, correctly below the 7% arithmetic input because of volatility drag</li>
+          <li>100% S&amp;P over 10 years: median annualised return 5.72% (1.07 × e^(−0.155²/2) − 1), below the 7% average annual return because of volatility drag; the simulation matches it within sampling error</li>
           <li>100% cash stays flat</li>
           <li>2008 replay: −55.00% all-stocks, −39.30% for the default mix, identical on every repeat</li>
           <li>DuPont's three factors multiply back to reported ROE exactly</li>
-          <li>LBO IRR of 13.65% reconciles to MOIC^(1/years)−1; raising leverage 2.0× to 5.0× lifts it to 20.64%</li>
+          <li>LBO annualised return at 2.0× leverage of 15.56% reconciles to MOIC^(1/years)−1; raising leverage to 5.0× lifts it to 20.64%</li>
         </ul>
       </Card>
     </div>

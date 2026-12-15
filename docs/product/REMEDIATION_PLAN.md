@@ -1,6 +1,6 @@
 # Spire remediation plan
 
-**Status:** Phase 2 plan. Phase 1a (test foundation, Phase 3A), Phase 1b (pipeline data integrity, Phase 3B), Phase 1c (input parsing, units and dates, Phase 3C), Phase 1d (ratio correctness, Phase 3D) Phase 2a–2b (DCF methodology, Phase 3E) and Phase 2c (LBO methodology, Phase 3F) are implemented on a feature branch, not yet merged; the Phase 3B dataset is verified on an isolated candidate and not yet published. Everything else is not implemented. Coverage and scaling: [DATA_COVERAGE_SPEC.md](../finance/DATA_COVERAGE_SPEC.md). Finding IDs (D1, V1, M1 …) refer to the Phase 1 audit (`SPIRE-PHASE-1-AUDIT.md`). Formulas live in [CALCULATION_SPEC.md](../finance/CALCULATION_SPEC.md); tests in [TESTING_STRATEGY.md](../finance/TESTING_STRATEGY.md); product decisions in [PRODUCT_SPEC.md](PRODUCT_SPEC.md).
+**Status:** Phase 2 plan. Phase 1a (test foundation, Phase 3A), Phase 1b (pipeline data integrity, Phase 3B), Phase 1c (input parsing, units and dates, Phase 3C), Phase 1d (ratio correctness, Phase 3D) Phase 2a–2b (DCF methodology, Phase 3E) Phase 2c (LBO methodology, Phase 3F) and Phase 2d (portfolio engine, Phase 3G) are implemented on a feature branch, not yet merged; the Phase 3B dataset is verified on an isolated candidate and not yet published. Everything else is not implemented. Coverage and scaling: [DATA_COVERAGE_SPEC.md](../finance/DATA_COVERAGE_SPEC.md). Finding IDs (D1, V1, M1 …) refer to the Phase 1 audit (`SPIRE-PHASE-1-AUDIT.md`). Formulas live in [CALCULATION_SPEC.md](../finance/CALCULATION_SPEC.md); tests in [TESTING_STRATEGY.md](../finance/TESTING_STRATEGY.md); product decisions in [PRODUCT_SPEC.md](PRODUCT_SPEC.md).
 
 **Gate rule.** Items marked **Needs approval** in CALCULATION_SPEC are not implemented until the product owner approves the recommended option. Items marked **Needs investigation** are not implemented until the investigation is recorded in the relevant spec.
 
@@ -96,6 +96,7 @@ Each item: **Finding · Issue · Principle · Intended behaviour · Files and de
 - **Intended behaviour:** CALCULATION_SPEC §2.2–2.11. Return definition (**Needs approval**, recommended μ = ln(1 + r)); rebalancing mode (**Needs approval** for default); seeded generator; renamed percentile and drawdown labels; real loss probability when inflation is set; frontier relabelled with corner portfolios included and axis fixed.
 - **Files and dependencies:** `src/lib/montecarlo.ts`, `src/lib/risk.ts`, `src/lib/settings.ts`, `src/modules/StressTest.tsx`, `src/components/EfficientFrontier.tsx`, `src/modules/Settings.tsx` (About text and verified benchmarks). The return-definition change alters verified benchmarks in `verify:math` section A and in Settings → About; both must be updated with derived values, not tuned.
 - **Tests:** T-M1 (seeded large-sample mean of simple returns equals the input within tolerance under normal draws), T-M2 (record fat-tail bias), T-M3 (rebalanced mode's simulated volatility matches the risk panel within tolerance), T-M7 (same seed, same results; changing horizon keeps earlier years identical), T-M9 (no sampled portfolio, including corners, plots above the line; axis handles negative returns).
+- **Status (Phase 3G): implemented except the real loss probability**, which needs the inflation setting (A10, Phase 3H). Student-t draws retired for a lognormal baseline (CALCULATION_SPEC §2.4, §2.14; `verify:portfolio`).
 
 ### A9. Synthetic crash recovery
 
@@ -343,6 +344,7 @@ Each phase is small and single-purpose. A phase is done only when its tests pass
 - **Dependencies:** 1a. Approval: return definition, default rebalancing. Investigation: fat-tail bias measurement (record result; disclosure can follow in Phase 3).
 - **Done when:** T-M1, T-M3, T-M7, T-M9 pass; Settings → About benchmarks updated with derived values.
 - **Tests:** T-M1 to T-M9; sections A–F re-baselined only where the approved definition changes the expected value, with the derivation recorded.
+- **Status (Phase 3G): done** (T-M6 real loss and T-M8 move with A10 and A9). Seed, horizon and path count persist (`montevue.sim`); rebalancing persists in Settings.
 
 **2e. Stress scenarios** (A9)
 - **Implements:** no forced recovery; explicit end levels; cash at 1.00; not-recovered state; illustrative labelling.
@@ -435,3 +437,13 @@ Issues found while doing a phase, outside that phase's scope. Each item names th
 - **Purchase price vs market value.** The entry multiple applies to the latest year's EBITDA; the tab does not compare the implied equity value with the market capitalisation (a takeover premium check).
 - **Brokers** are computed as other companies although part of their debt is operating (as for the DCF).
 - **Return bands** (20% / 12%) stay illustrative; no sourced hurdle rate.
+
+**Found in Phase 3G (portfolio engine):**
+- **Asset assumptions are unsourced.** Whether each `assets.ts` return is an arithmetic mean or a CAGR is still unrecorded (CALCULATION_SPEC §2.2); option B treats all as arithmetic.
+- **Heavy tails.** The lognormal baseline has no fat tails or joint crashes. A finite-mean heavy-tailed model (normal mixture, regime switching, or a multivariate t with a shared scale applied to bounded simple returns) needs a specification and calibration tests.
+- **Monthly steps.** Supported by the engine (`stepsPerYear`) and tested, not exposed: about 2 s for 13 assets × 30 years × 10,000 paths in Node. A Web Worker or a lower path count at monthly resolution would make it interactive.
+- **Exact frontier.** Still a sampled approximation (CALCULATION_SPEC §2.10); near the all-stock corner the best sampled mix at a given risk can trail a brute-force mix by up to 14 bp (the drawn line is within 6 bp).
+- **Retirement volatility.** The Ledger still receives the old √(wᵀΣw) over log volatilities (`legacyLogVolatility`), which is about 1 point below the exact one-year figure for the default mix. Switching it changes retirement outputs and belongs to Phase 3H.
+- **Narrow viewports.** At 800 × 600 the lower Stress Test cards overlap (already so in the Phase 3F build); a layout issue, not touched here.
+- **Settings default path count** applies until the user picks a count on the Stress Test, which is then remembered with the seed; Reset in Settings does not clear the remembered count.
+- **CALCULATION_SPEC header** still says nothing in it is implemented; the per-section statuses are current.

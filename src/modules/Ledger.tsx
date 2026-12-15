@@ -321,6 +321,9 @@ function GoalsTab({ data, onChange, series, holdings, assumptions }: {
   const annual = annualSavings(series);
   const months = runway(data.cashOnHand, series.avgExpenses);
   const risk = computeRiskProfile(holdings, assumptions);
+  // The retirement projection keeps its pre-3G volatility input until its
+  // own methodology phase (3H); the Stress Test panel shows the exact one.
+  const retirementVol = risk.legacyLogVolatility;
 
   // The suite advantage: this module's output is MonteVue's input. The
   // portfolio's OWN return and volatility are used, not a generic 7%, so
@@ -334,9 +337,9 @@ function GoalsTab({ data, onChange, series, holdings, assumptions }: {
       yearsInRetirement: 30,
       annualSpending: series.avgExpenses * 12,
       expReturn: risk.expReturn,
-      volatility: risk.volatility,
+      volatility: retirementVol,
     }, 2000);
-  }, [annual, years, data.cashOnHand, series.avgExpenses, risk.expReturn, risk.volatility]);
+  }, [annual, years, data.cashOnHand, series.avgExpenses, risk.expReturn, retirementVol]);
 
   return (
     <div className="ledger-panel ledger-goals">
@@ -412,7 +415,7 @@ function GoalsTab({ data, onChange, series, holdings, assumptions }: {
               simulated futures still have money after 30 years of retirement, saving{' '}
               {fmtMoney(annual)} a year and spending {fmtMoney(series.avgExpenses * 12)} a year once
               retired. Growth uses your own portfolio's {fmtPct(risk.expReturn, 1)} return and{' '}
-              {fmtPct(risk.volatility, 1)} volatility, so changing the portfolio in MonteVue changes
+              {fmtPct(retirementVol, 1)} volatility, so changing the portfolio in MonteVue changes
               this number.
             </p>
           </>

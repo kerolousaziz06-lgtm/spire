@@ -155,7 +155,7 @@ export function FanChart({ result }: Props) {
           <span className="tabular fan-ro-med">{fmtMoneyShort(readBand.p50)}</span>
         </div>
         <div className="fan-ro-range tabular">
-          <span className="fan-ro-swatch" /> {fmtMoneyShort(readBand.p5)} – {fmtMoneyShort(readBand.p95)}
+          <span className="fan-ro-swatch" /> 5th–95th pct {fmtMoneyShort(readBand.p5)} – {fmtMoneyShort(readBand.p95)}
           <span className="fan-ro-conf"> · 90% range</span>
         </div>
       </div>

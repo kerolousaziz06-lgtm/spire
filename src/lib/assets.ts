@@ -238,5 +238,16 @@ export function correlationMatrix(ids: string[]): number[][] {
   return fixed;
 }
 
+// The same matrix, with what the repair changed, so the interface can
+// disclose it rather than present repaired values as the table's own.
+export function correlationMatrixInfo(ids: string[]): { matrix: number[][]; repaired: boolean; maxChange: number } {
+  const matrix = correlationMatrix(ids);
+  let maxChange = 0;
+  for (let i = 0; i < ids.length; i++)
+    for (let j = i + 1; j < ids.length; j++)
+      maxChange = Math.max(maxChange, Math.abs(matrix[i][j] - correlation(ids[i], ids[j])));
+  return { matrix, repaired: maxChange > 0, maxChange };
+}
+
 // A portfolio holding: an asset id and the dollars held in it.
 export type Holding = { assetId: string; dollars: number };

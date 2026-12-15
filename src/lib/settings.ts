@@ -3,8 +3,7 @@
 //
 // The point of this file is not preferences. It is that the engines were
 // full of numbers presented as facts: a 2% risk-free rate buried in
-// risk.ts, a Student's t degrees-of-freedom of 5 controlling how severe
-// the fat tails are, and an expected return and volatility for all 13
+// risk.ts and an expected return and volatility for all 13
 // assets. Those are ASSUMPTIONS. Exposing them is what lets the app say
 // "these are my documented inputs, and here is what happens if you
 // disagree" instead of asking to be taken on faith.
@@ -17,60 +16,27 @@
 // ============================================================
 import type { AssetOverrides } from './assets';
 
-// ---- Fat-tail severity ----------------------------------------------
-// Exposed as named choices, not a raw number: "degrees of freedom = 5"
-// means nothing to a reader, while "Realistic" does. Lower means fatter
-// tails, so more frequent extreme years.
-//
-// The floor of 3 is not arbitrary. A Student's t has infinite variance at
-// 2 or below, which would make the volatility inputs meaningless.
+// ---- Return distribution and rebalancing (Phase 3G) ----------------
+// Fat-tail severity used to set the degrees of freedom of Student-t log
+// returns. An exponentiated Student-t has no finite expected value, so no
+// drift could make its mean simple return equal the stated expected return
+// (CALCULATION_SPEC §2.4). Phase 3G simulates a lognormal baseline only;
+// a finite-moment heavy-tailed model is recorded as a future improvement.
+// The saved value is still read, so old settings load, but it changes
+// nothing.
 export type TailSeverity = 'severe' | 'realistic' | 'mild' | 'none';
+export const TAIL_SEVERITIES: readonly TailSeverity[] = ['severe', 'realistic', 'mild', 'none'];
 
-export const TAIL_DOF: Record<TailSeverity, number> = {
-  severe: 3,
-  realistic: 5,
-  mild: 10,
-  none: Infinity,   // a plain normal distribution
-};
+export const DISTRIBUTION_NOTE =
+  'Annual log returns are normal (a lognormal model), calibrated so each asset\'s average simple annual return equals its expected return. '
+  + 'Real markets have fatter tails and crashes that hit many assets at once; this model has neither, so it understates the chance of extreme years. '
+  + 'Use the crash replays for those.';
 
-export const TAIL_LABEL: Record<TailSeverity, string> = {
-  severe: 'Severe',
-  realistic: 'Realistic',
-  mild: 'Mild',
-  none: 'None (normal)',
-};
-
-// These notes describe what the setting MEASURABLY does, which is not what
-// intuition expects. randFatTail rescales by sqrt((dof-2)/dof) so the
-// standard deviation stays 1 and only the SHAPE changes. A low-dof t is
-// therefore more peaked near the middle, with its extra mass pushed way
-// out into rare events. Measured over 10 years, 40k paths:
-//
-//   severity   p5        p95       median max drawdown
-//   severe     105,937   286,543   7.23%
-//   realistic  104,033   293,827   9.61%
-//   mild       103,203   295,608   10.49%
-//   none       102,836   297,163   10.97%
-//
-// So "Severe" NARROWS the 90% range and shallows the typical drawdown.
-// The risk it adds is in rare, large events, not in the everyday spread.
-// Saying "crashes more often" would have been a comfortable lie.
-export const TAIL_NOTE: Record<TailSeverity, string> = {
-  severe:
-    'Extreme years are rarer but far bigger. Counter-intuitively this narrows the 90% range and shallows the typical drawdown, because the spread concentrates near the middle.',
-  realistic:
-    'Extreme years happen about as often as they really do. The default, and what the documented benchmarks assume.',
-  mild:
-    'Closer to a bell curve. Widens the everyday range, but understates how bad a genuine crash gets.',
-  none:
-    'A pure bell curve. Widest everyday range, but it says a -30% year is nearly impossible, which is wrong.',
-};
-
-// Total volatility is held constant across all four settings by design, so
-// the asset volatilities you enter keep meaning what they say. Only the
-// shape of the distribution changes.
-export const TAIL_CAVEAT =
-  'All four hold total volatility constant, so your volatility inputs keep their meaning — only the shape of the distribution changes. Fatter tails move risk out of the everyday range and into rare, larger events.';
+// How the simulated portfolio is managed. Annual: back to the starting
+// weights at each year-end (no costs or taxes). Buy-and-hold: never
+// traded, so weights drift toward whatever grew.
+export type Rebalancing = 'annual' | 'buyhold';
+export const REBALANCING_LABEL: Record<Rebalancing, string> = { annual: 'Rebalance yearly', buyhold: 'Buy and hold' };
 
 // ---- Display --------------------------------------------------------
 export type Units = 'billions' | 'millions' | 'thousands';
@@ -101,7 +67,9 @@ export const UNIT_LOCALE: Record<NumberFormat, string> = {
 // ---- The whole settings object --------------------------------------
 export type Assumptions = {
   riskFreeRate: number;
+  /** Retired in Phase 3G: read for compatibility, ignored. */
   tailSeverity: TailSeverity;
+  rebalancing: Rebalancing;
   defaultNumPaths: number;
   assetOverrides: AssetOverrides;
 };
@@ -123,6 +91,7 @@ export const DEFAULT_ASSUMPTIONS: Assumptions = {
   // every risk verdict in MonteVue.
   riskFreeRate: 0.02,
   tailSeverity: 'realistic',
+  rebalancing: 'annual',
   defaultNumPaths: 5000,
   assetOverrides: {},
 };
@@ -193,7 +162,8 @@ export function reviveSettings(raw: unknown, fallback: Settings): Settings | nul
   return {
     assumptions: {
       riskFreeRate: num(a.riskFreeRate, fallback.assumptions.riskFreeRate, BOUNDS.riskFreeRate),
-      tailSeverity: severity in TAIL_DOF ? severity : fallback.assumptions.tailSeverity,
+      tailSeverity: TAIL_SEVERITIES.includes(severity) ? severity : fallback.assumptions.tailSeverity,
+      rebalancing: a.rebalancing === 'annual' || a.rebalancing === 'buyhold' ? a.rebalancing : fallback.assumptions.rebalancing ?? 'annual',
       defaultNumPaths: (PATH_CHOICES as readonly number[]).includes(num(a.defaultNumPaths, -1))
         ? (a.defaultNumPaths as number)
         : fallback.assumptions.defaultNumPaths,

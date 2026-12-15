@@ -24,15 +24,14 @@ import { CrashChart } from '../components/CrashChart';
 import { CorrelationHeatmap } from '../components/CorrelationHeatmap';
 import { RetirementCard } from '../components/RetirementCard';
 import { EfficientFrontier } from '../components/EfficientFrontier';
-import { runSimulation, type Holding } from '../lib/montecarlo';
+import { runSimulation, modelFor, newSeed, type Holding, type SimState } from '../lib/montecarlo';
 import { computeRiskProfile, computeFrontier } from '../lib/risk';
+import { ASSET_BY_ID } from '../lib/assets';
 import { CRASH_EVENTS, replayCrash } from '../lib/crashes';
 import { fmtMoney, fmtPctSigned, fmtPct } from '../lib/format';
-import { DEFAULT_ASSUMPTIONS, type Assumptions } from '../lib/settings';
+import { DEFAULT_ASSUMPTIONS, DISTRIBUTION_NOTE, REBALANCING_LABEL, type Assumptions, type Rebalancing } from '../lib/settings';
 import './StressTest.css';
 
-
-const DEFAULT_YEARS = 10;
 
 // `holdings` lives in App, not here. This component unmounts whenever the
 // user navigates to another module, so state held locally would be lost.
@@ -44,23 +43,43 @@ type Props = {
   // The engine assumptions from Settings. Threaded, never read from a
   // global, so these functions stay pure and testable.
   assumptions?: Assumptions;
+  onAssumptions?: (next: Assumptions) => void;
+  /** Seed, horizon and path count, kept in App state. */
+  sim: SimState;
+  onSim: (next: SimState) => void;
 };
 
-export function StressTest({ holdings, onHoldings, onResetHoldings, assumptions = DEFAULT_ASSUMPTIONS }: Props) {
-  const [numPaths, setNumPaths] = useState(assumptions.defaultNumPaths);
+export function StressTest({ holdings, onHoldings, onResetHoldings, assumptions = DEFAULT_ASSUMPTIONS, onAssumptions, sim, onSim }: Props) {
+  const numPaths = sim.numPaths ?? assumptions.defaultNumPaths;
+  const setNumPaths = (n: number) => onSim({ ...sim, numPaths: n });
+  const years = sim.years;
+  const setYears = (y: number) => onSim({ ...sim, years: y });
+  const seed = sim.seed;
   const [editorOpen, setEditorOpen] = useState(false);
-  const [years, setYears] = useState(DEFAULT_YEARS);
+  const rebalancing: Rebalancing = assumptions.rebalancing ?? 'annual';
+  const setRebalancing = (r: Rebalancing) => onAssumptions?.({ ...assumptions, rebalancing: r });
   // Which chart to show in the center: the forward forecast, or a
   // specific historical crash replay (by event id).
   const [viewMode, setViewMode] = useState<'forecast' | string>('forecast');
 
-  // Re-run the simulation only when holdings or numPaths change.
-  // useMemo caches the result so re-renders (like hovering the chart)
-  // don't needlessly re-simulate thousands of paths.
+  // Re-run only when an input of the simulation changes. Seeded: the same
+  // inputs and seed always give the same numbers, and "New sample" is the
+  // only thing that changes the seed.
   const result = useMemo(
-    () => runSimulation({ holdings, years, numPaths, assumptions }),
-    [holdings, years, numPaths, assumptions]
+    () => runSimulation({ holdings, years, numPaths, assumptions, seed }),
+    [holdings, years, numPaths, assumptions, seed]
   );
+  const corrInfo = useMemo(() => modelFor(holdings, assumptions), [holdings, assumptions]);
+  // Largest drift from target among held assets (buy-and-hold only).
+  const drift = useMemo(() => {
+    if (result.state !== 'available' || rebalancing !== 'buyhold') return null;
+    let best: { id: string; from: number; to: number } | null = null;
+    corrInfo.ids.forEach((id, i) => {
+      const from = result.targetWeights[i], to = result.medianFinalWeights[i];
+      if (!best || Math.abs(to - from) > Math.abs(best.to - best.from)) best = { id, from, to };
+    });
+    return best as { id: string; from: number; to: number } | null;
+  }, [result, rebalancing, corrInfo]);
 
   // Risk stats (volatility, max drawdown, Sharpe) from the same portfolio.
   const risk = useMemo(() => computeRiskProfile(holdings, assumptions), [holdings, assumptions]);
@@ -82,6 +101,7 @@ export function StressTest({ holdings, onHoldings, onResetHoldings, assumptions 
   useEffect(() => { setPulseKey((k) => k + 1); }, [result.median]);
 
   const gained = result.median >= result.startValue;
+  const ok = result.state === 'available';
 
   return (
     <div className="module">
@@ -104,7 +124,7 @@ export function StressTest({ holdings, onHoldings, onResetHoldings, assumptions 
         <section className="area-hero">
           <Card glow delay={1} className="hero">
             <div className="hero-top">
-              <div className="hero-label">MEDIAN PROJECTED VALUE · {years} {years === 1 ? 'YEAR' : 'YEARS'}</div>
+              <div className="hero-label">MEDIAN PROJECTED VALUE · {years} {years === 1 ? 'YEAR' : 'YEARS'} · {REBALANCING_LABEL[rebalancing].toUpperCase()}</div>
               <div className="hero-yearpick">
                 <span className="hero-yearval tabular">{years}y</span>
                 <input
@@ -126,26 +146,37 @@ export function StressTest({ holdings, onHoldings, onResetHoldings, assumptions 
                 <span className={`delta ${gained ? 'delta--up' : 'delta--down'}`}>
                   {gained ? '\u25B2' : '\u25BC'} {fmtPctSigned(result.totalReturnPct)}
                 </span>
+              ) : null}
+              {ok ? (
+                <span className="hero-hint tabular" title="The average is pulled above the median by the best paths.">
+                  median {fmtPctSigned(result.cagrMedian)} a year · average {fmtMoney(result.meanFinal)}
+                </span>
               ) : (
                 <span className="delta delta--neutral">—</span>
               )}
               <span className="hero-hint">
-                {result.startValue > 0
-                  ? `across ${numPaths.toLocaleString()} simulated futures`
-                  : 'add assets to run a simulation'}
+                {ok
+                  ? `across ${numPaths.toLocaleString()} simulated futures · sample #${seed} `
+                  : result.state === 'invalid' ? `not simulated: ${result.reason}` : 'add assets to run a simulation'}
+                {ok && (
+                  <button className="hero-resample" onClick={() => onSim({ ...sim, seed: newSeed() })}
+                    title="Draw a different set of random futures. The same sample number always gives the same results.">
+                    New sample
+                  </button>
+                )}
               </span>
             </div>
           </Card>
 
           <div className="stat-row">
-            <StatCard label="Worst case (5%)" value={fmtMoney(result.p5)}
+            <StatCard label="5th percentile" value={fmtMoney(result.p5)}
               delta={result.startValue > 0 ? Math.round(((result.p5 - result.startValue) / result.startValue) * 100) : undefined}
-              hint="vs. today" delay={2} />
-            <StatCard label="Best case (95%)" value={fmtMoney(result.p95)}
+              hint="1 in 20 paths ended below" delay={2} />
+            <StatCard label="95th percentile" value={fmtMoney(result.p95)}
               delta={result.startValue > 0 ? Math.round(((result.p95 - result.startValue) / result.startValue) * 100) : undefined}
-              hint="vs. today" delay={3} />
-            <StatCard label="Chance of loss" value={fmtPct(result.probLoss)}
-              hint="of ending below start" delay={4} />
+              hint="1 in 20 paths ended above" delay={3} />
+            <StatCard label="Chance of a nominal loss" value={fmtPct(result.probLoss)}
+              hint="paths ending below today's value, before inflation, fees and taxes" delay={4} />
           </div>
         </section>
 
@@ -159,6 +190,10 @@ export function StressTest({ holdings, onHoldings, onResetHoldings, assumptions 
                   <span className="section-note">hover to inspect any year</span>
                 </div>
                 <FanChart result={result} />
+                <p className="fan-method" title={DISTRIBUTION_NOTE}>
+                  Percentiles taken year by year: no single path follows a band; faint lines are real paths.
+                  Model ranges, not guarantees. Normal markets only: use the crash replays for extremes.
+                </p>
               </>
             ) : (
               <>
@@ -203,11 +238,22 @@ export function StressTest({ holdings, onHoldings, onResetHoldings, assumptions 
         <aside className="area-risk">
           <Card delay={4}>
             <h2 className="section-title" style={{ marginBottom: 'var(--stack-gap)' }}>Risk Profile</h2>
-            <div className="risk-list">
-              <RiskRow label="Volatility"   value={fmtPct(risk.volatility)}   level={risk.volatilityLevel} />
-              <RiskRow label="Median max drawdown" value={fmtPct(result.medianMaxDrawdown)} level={Math.min(1, result.medianMaxDrawdown / 0.5)} />
-              <RiskRow label="Sharpe ratio" value={risk.sharpe.toFixed(2)}    level={risk.sharpeLevel} />
+            <div className="risk-mode" role="group" aria-label="Rebalancing">
+              {(Object.keys(REBALANCING_LABEL) as Rebalancing[]).map((r) => (
+                <button key={r} className={`pill ${rebalancing === r ? 'is-active' : ''}`} aria-pressed={rebalancing === r}
+                  onClick={() => setRebalancing(r)} disabled={!onAssumptions}>{REBALANCING_LABEL[r]}</button>
+              ))}
             </div>
+            <div className="risk-list">
+              <RiskRow label="Volatility (1 year)"   value={fmtPct(risk.volatility)}   level={risk.volatilityLevel} />
+              <RiskRow label="Median year-end drawdown" value={fmtPct(result.medianMaxDrawdown)} level={Math.min(1, result.medianMaxDrawdown / 0.5)} />
+              <RiskRow label="Sharpe ratio (expected)" value={risk.volatility > 0 ? risk.sharpe.toFixed(2) : 'n/a'}    level={risk.sharpeLevel} />
+            </div>
+            <p className="risk-note" title={`Drawdown: each path's largest fall from a peak (the start counts) to a later year-end; median across paths, 95th percentile ${fmtPct(result.p95MaxDrawdown)}.`}>
+              One year at your starting weights
+              {drift && ASSET_BY_ID[drift.id] ? ` (median drift: ${ASSET_BY_ID[drift.id].short} ${fmtPct(drift.from, 0)} → ${fmtPct(drift.to, 0)})` : ''}.
+              {' '}Drawdown between year-ends; falls within a year are not simulated and would be deeper.
+            </p>
           </Card>
 
         </aside>
@@ -224,9 +270,12 @@ export function StressTest({ holdings, onHoldings, onResetHoldings, assumptions 
           <Card delay={6}>
             <div className="section-head">
               <h2 className="section-title">Risk vs. Return Frontier</h2>
-              <span className="section-note">Modern Portfolio Theory</span>
+              <span className="section-note">sampled, approximate</span>
             </div>
-            <EfficientFrontier cloud={frontier.cloud} current={frontier.current} />
+            <EfficientFrontier cloud={frontier.cloud} current={frontier.current} envelope={frontier.envelope} />
+            <p className="risk-note" title="Each asset alone, every pair in 10% steps and random long-only mixes. The line joins the sampled mixes no other sampled mix beats on both risk and return; an optimiser could find slightly better ones.">
+              Best of {frontier.sampleCount.toLocaleString()} sampled long-only mixes; approximate, not optimised.
+            </p>
           </Card>
         </section>
 
@@ -240,6 +289,12 @@ export function StressTest({ holdings, onHoldings, onResetHoldings, assumptions 
               <span className="section-note">correlation · hover a cell</span>
             </div>
             <CorrelationHeatmap holdings={holdings} />
+            <p className="risk-note">
+              Correlations of annual log returns.{' '}
+              {corrInfo.repaired
+                ? `The table's values for this mix were not mutually consistent, so they were adjusted to the nearest valid set (largest change ${corrInfo.maxCorrelationChange.toFixed(2)}); the grid shows what is used.`
+                : 'The table\'s values are used as they are.'}
+            </p>
           </Card>
         </section>
       </div>

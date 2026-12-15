@@ -59,7 +59,7 @@ Files: `src/lib/montecarlo.ts`, `src/lib/risk.ts`, `src/lib/assets.ts`, `src/lib
 
 ### 2.1 Monte Carlo engine: what stays
 
-**Status: Correct (keep).** The engine simulates annual log returns for each asset:
+**Status: Replaced in Phase 3G** (see §2.14 for the rules as built). The description below is the engine before Phase 3G. The engine simulated annual log returns for each asset:
 
 ```
 r_log[a,t] = (μ_a − σ_a²/2) + σ_a · z[a,t]
@@ -70,7 +70,7 @@ where `z` is a correlated draw: independent Student-t draws (degrees of freedom 
 
 ### 2.2 What "expected return" means (M1)
 
-**Status: Needs approval.**
+**Status: Implemented in Phase 3G, option B** (approved in the Phase 3G instruction). Drift `ln(1 + m) − σ²/2`; the 100% S&P benchmark moves from 6.03% to the analytic 5.72% (§2.14). The per-asset sourcing question below remains open.
 
 **Current behaviour.** The input `expReturn` (e.g. 0.07) is used as μ in the formula above. Under normal draws, `E[exp(r_log)] = e^μ`, so the arithmetic mean annual return is `e^0.07 − 1 = 7.25%`, not 7%. The median compound annual growth rate is `e^(μ − σ²/2) − 1`; for the S&P 500 assumption (7%, σ 15.5%) that is about 5.9%. Settings → About calls the 7% "the arithmetic input", which is approximately but not exactly true.
 
@@ -88,11 +88,11 @@ where `z` is a correlated draw: independent Student-t draws (degrees of freedom 
 
 ### 2.3 Volatility
 
-**Status: Correct, needs disclosure.** σ is the standard deviation of annual **log** returns. The standard deviation of simple returns is slightly larger. The UI must call it "volatility (annual standard deviation of returns)" and the deeper explanation must state that it is measured on log returns.
+**Status: Implemented in Phase 3G (disclosure).** The Settings table headers say so, and the risk panel now shows the exact one-year volatility of simple returns (§2.14), so a single S&P holding shows 16.69%, not the 15.5% log input. σ is the standard deviation of annual **log** returns. The standard deviation of simple returns is slightly larger. The UI must call it "volatility (annual standard deviation of returns)" and the deeper explanation must state that it is measured on log returns.
 
 ### 2.4 Fat tails (M2)
 
-**Status: Correct as implemented, needs disclosure; one item needs investigation.**
+**Status: Resolved in Phase 3G by retiring the Student-t draws** (option not in the list below: a lognormal baseline). An exponentiated Student-t has no finite mean for any degrees of freedom, so no drift can calibrate it; the investigation item is closed on that analytic ground. The saved `tailSeverity` value is revived and ignored; Settings explains why. A heavy-tailed model with a finite mean (for example a normal mixture or regime switch, or a multivariate t on simple returns with truncation) is a future improvement, **not specified**. The text below describes the retired behaviour.
 
 - The t draws are rescaled to unit variance, so σ keeps its meaning. Correct.
 - The −σ²/2 drift correction makes the mean exact only for normal draws. For Student-t draws, `E[exp(σT)]` is infinite in theory; in a finite simulation the sample mean is finite but unstable. **Needs investigation:** measure the realised mean of simulated simple returns at each tail setting (seeded, large path count) and record the bias. If it is material, options are (a) disclose, (b) truncate draws at a stated bound, (c) calibrate the drift numerically per setting. No option is chosen yet.
@@ -101,7 +101,7 @@ where `z` is a correlated draw: independent Student-t draws (degrees of freedom 
 
 ### 2.5 Rebalancing (M3)
 
-**Status: Needs approval.**
+**Status: Implemented in Phase 3G; default annual** (approved in the Phase 3G instruction). Both modes are in Settings and on the risk card; the risk panel describes the starting weights in both, which yearly rebalancing restores; buy-and-hold shows the median drift of the asset that moved most.
 
 **Current behaviour.** The simulation is buy-and-hold (each asset compounds separately). The risk panel's volatility and Sharpe ratio assume constant weights, which is equivalent to continuous rebalancing. The two panels describe different portfolios.
 
@@ -116,19 +116,19 @@ where `z` is a correlated draw: independent Student-t draws (degrees of freedom 
 
 ### 2.6 Percentiles and outcome labels (M5)
 
-**Status: Specified.**
+**Status: Implemented in Phase 3G.**
 
-- Percentiles are computed by nearest-rank on the sorted array of path values for each year (current method in `montecarlo.ts` `percentile`). Keep the method; document it.
+- **Correction (Phase 3G):** the code never used nearest-rank. It interpolated linearly between order statistics, the type-7 definition of Hyndman and Fan (the default in R and NumPy). Phase 3G keeps type 7 (`quantileSorted`) and documents it here and in the code; tests use hand cases computed with the same definition.
 - Labels: "5th percentile" and "95th percentile", each with the plain-language line "1 in 20 simulated paths ended below this" and "1 in 20 ended above this". The words "worst case" and "best case" must not be used.
 - The 5th percentile is close to a value-at-risk figure; the deeper explanation may say so but must not label it VaR without stating horizon and confidence.
 
 ### 2.7 Probability of loss (M6)
 
-**Status: Specified.** `probLoss = (paths with final value < starting value) / paths`. This is a **nominal** loss probability. When an inflation assumption is set (see §6.2), also show a **real** loss probability: final value < starting value × (1 + i)^years. Label both explicitly.
+**Status: Nominal implemented in Phase 3G; real belongs to Phase 3H (inflation).** Labelled "Chance of a nominal loss: paths ending below today's value, before inflation, fees and taxes". The Stress Test has no contributions or withdrawals, so ending below the starting value is the right test there; with cash flows (Ledger, Phase 3H) the comparison must be against money put in. `probLoss = (paths with final value < starting value) / paths`. This is a **nominal** loss probability. When an inflation assumption is set (see §6.2), also show a **real** loss probability: final value < starting value × (1 + i)^years. Label both explicitly.
 
 ### 2.8 Maximum drawdown (M4)
 
-**Status: Specified (label); monthly simulation needs investigation.**
+**Status: Label implemented in Phase 3G; monthly investigated, not adopted.** The engine accepts `stepsPerYear` (tests only): at 12 steps the median drawdown of a single S&P holding rises by more than 2 points, and 13 assets × 30 years × 10,000 paths takes about 2.0 s against 0.2 s annually in Node, too slow to rerun on every slider move. The UI stays annual and says falls within a year would be deeper.
 
 - Current method: for each path, the largest peak-to-trough fall measured on **year-end values**; the figure shown is the median across paths. This understates intra-year falls.
 - Intended: rename to "Median year-end drawdown" and explain that intra-year falls are larger.
@@ -136,7 +136,7 @@ where `z` is a correlated draw: independent Student-t draws (degrees of freedom 
 
 ### 2.9 Sharpe ratio
 
-**Status: Correct, needs disclosure.**
+**Status: Corrected in Phase 3G.** σ_p is now the exact standard deviation of the one-year simple return (§2.14), not √(wᵀΣw) over log volatilities, so the panel and the simulation share one covariance. Labelled "Sharpe ratio (expected)"; n/a when volatility is 0. The formula below is the pre-3G one.
 
 ```
 Sharpe = (E[R_p] − r_f) / σ_p
@@ -148,7 +148,7 @@ It is an ex-ante figure built from assumptions, not a measured historical ratio.
 
 ### 2.10 Efficient frontier (M9)
 
-**Status: Specified (labelling); exact optimisation needs approval.**
+**Status: Labelling and sampling implemented in Phase 3G; exact optimisation still needs approval.** Corners, every pair in 10% steps and 800 seeded random mixes; the line is the non-dominated set of the sample plus the current portfolio, so nothing plotted sits above it; the axes span every plotted point with padding proportional to the range. Against a brute-force 0.5% grid over three assets, no mix is more than 5.7 bp above the line as drawn.
 
 - Current: about 800 random portfolios (Dirichlet weights) plus a line through the best return in each of 24 risk buckets. The user's portfolio can plot above this line because the sample misses corner portfolios.
 - Intended now: label the line "best of the sampled portfolios", not "efficient frontier"; include the single-asset corner portfolios in the sample so the line cannot sit below them; fix the y-axis scaling so it works with negative returns (`min*0.9` breaks when min < 0).
@@ -156,7 +156,7 @@ It is an ex-ante figure built from assumptions, not a measured historical ratio.
 
 ### 2.11 Randomness (M7)
 
-**Status: Specified.** Use a seeded generator so that the same scenario always gives the same numbers, and changing only the horizon or path count reuses the same random draws (common random numbers). The seed is per scenario and can be re-rolled by the user with an explicit control. `verify:math` already uses a seeded PRNG; the app should use the same generator.
+**Status: Implemented in Phase 3G.** mulberry32, one stream per path seeded by a hash of (seed, path index); the seed, horizon and path count persist (`spire:montevue.sim`); "New sample" draws a new seed; the frontier has its own fixed seed. Use a seeded generator so that the same scenario always gives the same numbers, and changing only the horizon or path count reuses the same random draws (common random numbers). The seed is per scenario and can be re-rolled by the user with an explicit control. `verify:math` already uses a seeded PRNG; the app should use the same generator.
 
 ### 2.12 Crash replay (M8)
 
@@ -179,6 +179,56 @@ It is an ex-ante figure built from assumptions, not a measured historical ratio.
 ### 2.13 Historical risk mode
 
 **Status: Needs investigation.** The pipeline already exports measured volatility, return and beta per company (`public/data/risk.json`, 2 years of daily prices). These are single stocks, not asset classes, and 2 years is a short window. A historical mode for the Portfolio module would need asset-class price series (index or fund prices), which the pipeline does not collect. The mode must show its source, window and limitations, and must stay separate from the baseline assumptions (product decision).
+
+### 2.14 Phase 3G rules as built
+
+Files: `src/lib/montecarlo.ts`, `src/lib/risk.ts`, `src/lib/assets.ts` (`correlationMatrixInfo`), `src/lib/settings.ts`, `src/modules/StressTest.tsx`, `src/components/EfficientFrontier.tsx`, `src/components/FanChart.tsx`. Tests: `npm run verify:portfolio` (147 assertions).
+
+**Inputs.** For each asset, `m` is the expected (arithmetic mean) simple annual return and `σ` the standard deviation of annual log returns; correlations are of annual log returns.
+
+**Returns.** Lognormal. For a step of `1/k` year: `log drift = (ln(1 + m) − σ²/2) / k`, `log volatility = σ / √k`. Then `E[1 + R_year] = 1 + m` exactly for any k. The UI uses k = 1.
+
+| Quantity, one asset over T years | Formula | S&P (7%, 15.5%), 10 years |
+|---|---|---|
+| Arithmetic mean annual return | m | 7.00% |
+| Expected log return per year | ln(1 + m) − σ²/2 | 5.5646% |
+| Median annualised return (CAGR) | (1 + m)·e^(−σ²/2) − 1 | 5.7224% |
+| Expected terminal wealth | V₀(1 + m)^T | 196,715 per 100,000 |
+| Median terminal wealth | V₀·e^(T(ln(1+m) − σ²/2)) | 174,449 |
+| 5th / 95th percentile | V₀·e^(T·μ_log ± 1.6449·σ√T) | 77,898 / 390,669 |
+| Chance of a nominal loss | Φ(−√T·(ln(1+m) − σ²/2)/σ) | 12.81% |
+
+The median CAGR is below the arithmetic mean by about σ²/2 (volatility drag); the expected terminal wealth compounds at the arithmetic mean and sits above the median because a few paths end very high.
+
+**Correlation.** The per-mix submatrix of the table is checked (square, finite, within [−1, 1], symmetric, unit diagonal); when it is not positive semidefinite it is repaired (nearest correlation matrix, unchanged from before), and the Stress Test discloses the largest change (0.16 for all 13 assets; none for the default mix). Factorisation is a semidefinite Cholesky: a zero pivot gives a zero column when consistent, so ρ = ±1 and zero-volatility assets are exact; a pivot below −1e-10 is refused (`state: 'invalid'` with a reason and no figures). Invalid inputs (horizon not an integer from 1 to 100, paths not from 1 to 100,000, m ≤ −100%, σ negative, above 5 or not finite, negative holdings) are refused the same way.
+
+**Rebalancing.** Annual (default): at each year-end, `v_a = w_a · total`, with no costs or taxes. Buy-and-hold: never traded. Expected terminal value: annual `V₀(1 + Σ w_a m_a)^T`; buy-and-hold `Σ v_a (1 + m_a)^T`. Weights reported: target (starting) weights and the median final weights (buy-and-hold: drifted weights; annual: drift within the last year only).
+
+**Risk panel.** One year at the starting weights, exact for lognormal returns: `E[G_a] = 1 + m_a`, `Cov(G_a, G_b) = E[G_a]·E[G_b]·(e^(ρσ_aσ_b) − 1)`, volatility `√(wᵀ Cov w)`, Sharpe `(Σ w_a m_a − r_f) / volatility`. This is the simulation's first-year distribution, the same under both modes. The earlier `√(wᵀΣw)` over log volatilities is kept only as `legacyLogVolatility`, the Ledger retirement input, so retirement results do not change before Phase 3H.
+
+**Percentiles.** Type 7 on each year's sorted path values (pointwise bands: no single path follows a band). Terminal and annualised-return percentiles are the final year's; drawdown percentiles are over each path's own maximum drawdown.
+
+**Drawdown.** Per path, the largest fall from a running peak to a later observation; the starting value is an eligible peak; observations are year-ends (every step when k > 1); no interpolation. Shown as the median across paths, with the 95th percentile in the tooltip.
+
+**Randomness.** See §2.11. Common random numbers: a longer horizon keeps the earlier years of every path, more paths keep the earlier paths, and changing only m scales every path by the same factor.
+
+**Distribution choice.** Normal log returns are the only model whose drift can be calibrated in closed form and whose mean is finite. They describe ordinary years; they do not produce fat tails or joint crashes, and the UI says so ("Normal markets only: use the crash replays for extremes"). See §2.4.
+
+**Before and after (seed 1, 20,000 paths, 10 years).**
+
+| Portfolio | Figure | Before (Student-t, μ = m, buy-and-hold) | After (lognormal, option B, annual) | Analytic after |
+|---|---|---|---|---|
+| 100% S&P | Median CAGR | 6.00% (verify-math: 6.03%) | 5.73% | 5.72% |
+| 100% S&P | Chance of loss | 11.38% | 12.72% | 12.81% |
+| 100% S&P | Median year-end drawdown | 17.88% | 20.38% | — |
+| 100% S&P | Volatility / Sharpe | 15.50% / 0.323 | 16.69% / 0.300 | 16.69% / 0.300 |
+| 60/40 | Median | 164,748 | 163,769 (buy-and-hold 160,863) | — |
+| 60/40 | Volatility / Sharpe | 9.45% / 0.381 | 10.16% / 0.354 | 10.156% / 0.354 |
+| Default four assets | Median / 5th / 95th | 167,361 / 93,552 / 342,721 | 164,645 / 90,907 / 305,471 | — |
+
+The "before" figures were unseeded and vary between runs. The differences come from the drift correction (about −0.25 points a year on the S&P), the thinner normal tails, and annual rebalancing (narrower upper tail).
+
+**Shared engine effects.** Crash replays do not use this engine and are unchanged (Phase 3H). Retirement (`retirement.ts`) is unchanged and receives the same volatility number as before.
 
 ---
 
