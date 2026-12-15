@@ -1,0 +1,218 @@
+# Spire product specification
+
+**Status:** Phase 2. Defines what Spire is, the product decisions in force, and their technical implications. Nothing here is implemented yet unless stated as "current".
+
+**Related documents**
+- [REMEDIATION_PLAN.md](REMEDIATION_PLAN.md): the prioritised changes, module specifications, cross-module plan and roadmap
+- [EDUCATIONAL_CONTENT_SPEC.md](EDUCATIONAL_CONTENT_SPEC.md): how every metric and result is explained
+- [ACCOUNTING_LAB_SPEC.md](ACCOUNTING_LAB_SPEC.md): the proposed new module
+- [../finance/CALCULATION_SPEC.md](../finance/CALCULATION_SPEC.md): formulas and methodology
+- [../finance/TESTING_STRATEGY.md](../finance/TESTING_STRATEGY.md): verification
+
+**Existing documentation reused:** `README.md` (overview, data layer, run instructions) and `ingest/README.md` (pipeline). Both stay authoritative for setup and the pipeline. `README.md` is out of date in places (it calls the app "two modules" and links a missing `EXPLAINER.md`); updating it is part of Phase 3 of the roadmap. The project's local `CLAUDE.md` in the main checkout is git-ignored and is not repository documentation; its verified benchmarks were used as inputs to the audit only.
+
+---
+
+## 1. Product identity
+
+Spire is an **interactive financial playground for students**. It builds intuition for finance, accounting, valuation, investing and personal financial decisions through hands-on experimentation.
+
+Spire is **not** a course. There are no mandatory lessons, quizzes, assignments, grades, progress tracking or prescribed order. Learning comes from changing an assumption and seeing what happens.
+
+### What a student can do
+
+- Change financial assumptions and see results update immediately.
+- Build and compare scenarios.
+- See how one metric moves when another input changes.
+- Understand how concepts relate (margin × turnover × leverage = ROE; enterprise value vs equity value; nominal vs real).
+- Explore real companies and their own finances independently.
+
+### Product principles
+
+1. **Correct before clever.** A rigorous calculation with a plain explanation beats a sophisticated one that is wrong at the edges.
+2. **Never confidently wrong.** When a figure is missing, cannot be interpreted, or has no defined value, say so (see the four value states in CALCULATION_SPEC §1.1). Never substitute zero, and never rate a figure that cannot be interpreted.
+3. **Assumptions are visible.** Every result can show the assumptions behind it, and the important ones are adjustable.
+4. **Explain the change, not just the number.** Where practical, the interface says why a result moved.
+5. **Accessible words, rigorous math.** Short explanations by default; optional deeper context for those who want it.
+6. **Sourced or labelled.** Benchmarks and historical figures are either sourced or clearly labelled as illustrative. Spire does not invent data.
+7. **Exploration over instruction.** Content invites experiments ("try raising leverage") rather than assigning them.
+
+### Audience
+
+Primarily university students and motivated high-school students learning finance, accounting and investing. Assume familiarity with percentages and basic algebra, not with finance terminology. Practitioners may use Spire, but the defaults and explanations are written for learners.
+
+---
+
+## 2. Product decisions
+
+These are the working decisions. Each lists the technical implication and anything that cannot be implemented without further investigation.
+
+### 2.1 Audience level
+
+**Decision:** accessible explanations with financially rigorous calculations; optional deeper explanations for complex concepts.
+
+**Implications**
+- Calculation methods follow standard finance practice (CALCULATION_SPEC), even where the explanation simplifies.
+- Content has two layers: a one-line explanation always visible, and a deeper panel on demand (EDUCATIONAL_CONTENT_SPEC §2).
+- No "simplified mode" with different math. Simplification happens in words, not formulas.
+
+### 2.2 Inflation
+
+**Decision:** make nominal and inflation-adjusted outcomes distinguishable. Retirement projections communicate future purchasing power clearly. Never mix nominal returns with real spending.
+
+**Implications**
+- A single inflation assumption in Settings, shown wherever it is used.
+- Ledger retirement computes in real terms and labels results "in today's dollars", with an optional nominal view (CALCULATION_SPEC §6.2).
+- The Portfolio module shows nominal results by default with a real (today's dollars) toggle, and real probability of loss when inflation is set (§2.7).
+- **Needs approval:** the default inflation value and its cited source. The spec does not choose a number.
+
+### 2.3 Negative equity and financial companies
+
+**Decision:** mark uninterpretable ratios "Not meaningful" and explain why; recognise that financial sectors need different metrics.
+
+**Implications**
+- New value state "Not meaningful", never rated, excluded from scores, filters and sorts (CALCULATION_SPEC §1.1, §3.2).
+- The reconciliation rule that treats negative equity as an error becomes an information notice.
+- Financial companies detected by SIC code; standard industrial ratios suppressed with a reason (§3.6).
+- **Needs investigation:** bank and insurer metrics (net interest margin, efficiency ratio, capital ratios, combined ratio) depend on XBRL concepts the pipeline does not map today, and some (regulatory capital) are generally not in XBRL statements.
+
+### 2.4 Industry context
+
+**Decision:** show absolute performance alongside industry-relative and historical comparisons where data allows; universal thresholds are never the sole basis for a health judgement.
+
+**Implications**
+- Each rated metric shows: value, a "general guideline" rating (existing thresholds, labelled as a rule of thumb), the sector median and percentile when available, and history when available (CALCULATION_SPEC §3.7).
+- Data today supports sector comparison for multiples and for net margin, ROE and growth percentiles only. Revenue is the only multi-year history.
+- **Needs investigation:** exporting sector medians for all rated metrics and multi-year history for all inputs from the existing `fact_current` data.
+- **Needs approval:** how the Summary verdict combines guideline, sector and history.
+
+### 2.5 Crash replay
+
+**Decision:** use actual historical data when properly sourced; until then, label synthetic scenarios as illustrative stress scenarios. Never force or imply guaranteed recovery.
+
+**Implications**
+- Rename the feature in the UI: "Stress scenarios (illustrative)".
+- Remove the forced +2% end level; recovery is reported only if it happens within the window (CALCULATION_SPEC §2.12).
+- **Needs investigation:** a historical data source whose licence permits redistribution on a public static site, and mapping Spire's 13 assets to series.
+- **Needs approval:** the rule for unsourced end levels (recommendation: no assumed recovery).
+
+### 2.6 Company universe
+
+**Decision:** keep the current 189 companies. Prioritise data integrity, reporting consistency and sector coverage before expanding.
+
+**Implications**
+- No change to `ingest/tickers.txt` in the near term.
+- Fix stale TTM figures and add pipeline validation first (CALCULATION_SPEC §9).
+- Sector coverage gaps (Real Estate 1 company, Basic Materials 3, FISV with no sector) are documented and shown to users as small peer counts. Rebalancing the universe is a later decision.
+
+### 2.7 Accounting Lab
+
+**Decision:** propose an interactive accounting environment where transactions flow through the three statements, with the accounting equation and transaction-level explanations.
+
+**Implications:** see [ACCOUNTING_LAB_SPEC.md](ACCOUNTING_LAB_SPEC.md). It is a new module with its own pure engine in `src/lib/`, following the existing architecture. Not implemented in Phase 2.
+
+### 2.8 Module naming
+
+**Decision:** "Portfolio" is the navigation name; "Portfolio Stress Test" is its page title. Naming is consistent everywhere.
+
+**Implications:** every user-facing "MonteVue" is replaced. Occurrences found in the current code:
+
+| File | Use |
+|---|---|
+| `src/components/Sidebar.tsx:14` | Navigation label |
+| `src/modules/Landing.tsx:60` | Landing card title |
+| `src/modules/Ledger.tsx:389`, `:413` | "run through MonteVue" and "changing the portfolio in MonteVue" |
+| `src/modules/Settings.tsx:125`, `:192` | Risk-free rate and default-paths notes |
+| `src/lib/budget.ts:568` | Code comment only (optional) |
+| `README.md` lines 5, 8, 68, 75 | Documentation |
+| `src/styles/theme.css:39`, `:156` | Comments only (optional) |
+
+Internal identifiers (`stress` module id, `StressTest.tsx`) can stay; they are not user-facing. Persisted storage keys must not change name without a migration.
+
+**Full naming table**
+
+| Module | Navigation name | Page title | Tagline (existing, kept) |
+|---|---|---|---|
+| Portfolio | Portfolio | Portfolio Stress Test | Simulate thousands of futures. |
+| Vantage | Vantage | Vantage | Company fundamentals & valuation |
+| M&A | M&A | M&A | Two companies, one deal. |
+| Ledger | Ledger | Ledger | Where the money went, and whether it lasts. |
+| Screener | Screener | Screener | Rank 189 companies at once. |
+| Accounting Lab (future) | Accounting Lab | Accounting Lab | To be written |
+
+**Needs approval:** whether "Vantage" and "Ledger" should follow the same descriptive pattern as Portfolio (a plain navigation name plus descriptive title). The decision as given covers only Portfolio.
+
+### 2.9 Persistence
+
+**Decision:** preserve working assumptions when users switch tabs or move within a module. Allow named scenarios and deliberate resets.
+
+**Implications**
+- **Working state.** Assumptions currently held in component state and lost on navigation move to App-level persisted state: DCF sliders, LBO sliders, retirement inputs, Portfolio horizon and path count, Ledger what-if multipliers, Screener query. Per-company assumptions (DCF, LBO) are keyed to the company or preset they belong to.
+- **Named scenarios.** A scenario is a named snapshot of one module's working state. Users can save, load, rename, duplicate and delete. Vantage presets are an existing, narrower version of this and should become scenarios (with migration of existing presets).
+- **Reset.** Each module has an explicit "reset to defaults" with confirmation when it would discard unsaved changes. Nothing resets silently.
+- **Storage.** `persist.ts` is versioned (`SCHEMA_VERSION = 1`). New keys require a version bump and a migration that preserves existing user data. Local storage has a size limit (typically about 5 MB per origin); scenario storage must handle quota errors.
+- **No accounts.** Persistence stays local to the browser. Sharing scenarios (export/import or URL) is a later option and needs URL routing (see REMEDIATION_PLAN §E).
+
+### 2.10 Risk assumptions
+
+**Decision:** long-term asset-class assumptions remain the Monte Carlo baseline. Historical-data analysis is a separate mode with its source and limitations disclosed.
+
+**Implications**
+- `assets.ts` values stay the baseline; their definitions (arithmetic vs CAGR) are documented (CALCULATION_SPEC §2.2).
+- The pipeline's `risk.json` (2 years of single-stock data) is not substituted for asset-class assumptions. A historical mode needs asset-class series the pipeline does not collect (**Needs investigation**).
+
+---
+
+## 3. Module overview
+
+| Module | Core question | Main concepts |
+|---|---|---|
+| Portfolio | What range of outcomes could my portfolio have, and what drives the risk? | Return, volatility, volatility drag, correlation, diversification, percentiles, drawdown, Sharpe, rebalancing, stress scenarios |
+| Vantage | Is this a good business, and is it a good price? | Margins, returns on capital, liquidity, leverage, efficiency, cash quality, DuPont, multiples, DCF, LBO |
+| M&A | Does this deal raise or lower the buyer's earnings per share, and why? | EPS, P/E, premium, financing mix, cost of debt, opportunity cost of cash, synergies, break-even |
+| Ledger | Where does my money go, and will my savings last? | Income, expenses, savings rate, fixed vs variable costs, runway, inflation, retirement sustainability |
+| Screener | Which companies match what I'm looking for, and how do they compare to their sector? | Ratios across companies, sector percentiles, TTM vs fiscal year, data coverage |
+| Accounting Lab (proposed) | How does one transaction change all three statements? | Accounting equation, double entry, accrual vs cash, the three statements |
+
+Detailed module specifications: REMEDIATION_PLAN §C.
+
+---
+
+## 4. Data policy
+
+- **Sources.** Company financials: SEC EDGAR XBRL company facts. Prices, market cap and sector: Yahoo Finance via `yfinance`. Asset-class assumptions: Spire's own long-run assumptions in `assets.ts` (sources not recorded; see CALCULATION_SPEC §2.2).
+- **Freshness.** Data refreshes weekly. Every company figure shows its period basis (TTM, FY, annual) and date. Price age is computed in the browser.
+- **Reported, calculated, estimated.** The interface distinguishes:
+  - *Reported*: taken from a filing (e.g. revenue).
+  - *Derived*: computed from reported figures by a fixed rule (e.g. gross profit = revenue − cost of revenue, already tracked in `meta.derived`).
+  - *Calculated*: a ratio or model output (e.g. ROE, DCF value).
+  - *Estimated / assumed*: an assumption or proxy (e.g. LBO cash conversion, DCF growth).
+- **Sample data** (the Vantage sample company, the Ledger sample month, the default portfolio) is labelled as sample data on screen.
+- **No invented data.** Benchmarks, thresholds and historical figures are either sourced or labelled as conventions or illustrations.
+
+---
+
+## 5. Out of scope for this stage
+
+- User accounts, cloud sync, sharing between users.
+- Real-time or intraday market data.
+- Expanding the company universe beyond 189.
+- Lessons, quizzes, curricula, grading, streaks or badges.
+- Visual redesign (scheduled last; see REMEDIATION_PLAN roadmap Phase 7).
+- Investment advice. Spire never recommends buying or selling a real security; valuation outputs are framed as the result of the student's assumptions.
+
+---
+
+## 6. Open product questions
+
+| # | Question | Where it matters |
+|---|---|---|
+| P1 | Default inflation value and its source | Ledger, Portfolio |
+| P2 | Naming pattern for Vantage and Ledger | Navigation |
+| P3 | How the Summary verdict combines guideline, sector and history | Vantage |
+| P4 | Whether to show percentiles for sectors with fewer than, say, 5 peers (current pipeline minimum is 3) | Vantage, Screener |
+| P5 | Historical data source and licence for crash scenarios and the historical risk mode | Portfolio |
+| P6 | Whether scenario sharing (URLs) is wanted, which requires routing | All |
+| P7 | Whether the Accounting Lab should connect to Vantage (e.g. load a real company's statements) or stay self-contained at first | Accounting Lab |
+
+The calculation-level open questions are listed in CALCULATION_SPEC §10.

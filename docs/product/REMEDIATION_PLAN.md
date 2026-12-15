@@ -1,0 +1,345 @@
+# Spire remediation plan
+
+**Status:** Phase 2 plan. Nothing here is implemented. Finding IDs (D1, V1, M1 …) refer to the Phase 1 audit (`SPIRE-PHASE-1-AUDIT.md`). Formulas live in [CALCULATION_SPEC.md](../finance/CALCULATION_SPEC.md); tests in [TESTING_STRATEGY.md](../finance/TESTING_STRATEGY.md); product decisions in [PRODUCT_SPEC.md](PRODUCT_SPEC.md).
+
+**Gate rule.** Items marked **Needs approval** in CALCULATION_SPEC are not implemented until the product owner approves the recommended option. Items marked **Needs investigation** are not implemented until the investigation is recorded in the relevant spec.
+
+**Contents**
+- A. Financial accuracy and data integrity (A1–A14)
+- B. Financial clarity and explanatory content (summary; full standard in EDUCATIONAL_CONTENT_SPEC)
+- C. Module specifications
+- D. Accounting Lab (summary; full proposal in ACCOUNTING_LAB_SPEC)
+- E. Cross-module functionality
+- F. Implementation roadmap
+
+---
+
+## A. Financial accuracy and data integrity
+
+Each item: **Finding · Issue · Principle · Intended behaviour · Files and dependencies · Tests.**
+
+### A1. Stale TTM figures in the Screener
+
+- **Finding:** D1 (Confirmed). 47 metric/company cases, about 40 companies.
+- **Issue:** the `ttm` view (`ingest/schema.sql:175`) sums the four latest quarters of whichever XBRL tag won, with no age limit. MA's net income is from 2014, CAT's from 2011, AVGO's from 2019, while prices are current. P/E, margins, ROE and ROA for these rows are wrong. The company files apply a 400-day staleness rule (`api/_lib/mapCompany.ts`, `STALE_DAYS`), so Vantage and the Screener disagree about the same company.
+- **Principle:** a ratio must combine figures from the same period, or from periods whose difference is disclosed. A figure older than the rest of the filing by more than the staleness limit is not "the latest" figure; it is missing.
+- **Intended behaviour:** CALCULATION_SPEC §9.1. The Screener applies the same staleness rule and reference date as `mapCompany.ts`; stale concepts become NULL; rows export `flows_as_of` and balance `as_of`; the pipeline fails the publish step if the Screener and the company files disagree on which figures are present.
+- **Files and dependencies:** `ingest/schema.sql` (`ttm`), `ingest/analytics.sql` (`company_metrics`), `ingest/export_analytics.py`, `api/_lib/mapCompany.ts` (shared definition), `.github/workflows/refresh-data.yml` (validation step). Root-cause work in `ingest/resolver.py` (tag priority) **needs investigation** first, per affected company. Requires a full pipeline run against a Postgres database to verify.
+- **Tests:** pipeline cross-consistency check (TESTING_STRATEGY §4.5, T-D1); a fixture test of the `ttm` view with a concept whose latest quarter is older than 400 days; a regression list of the 47 known cases, each asserting NULL or a fresh value.
+
+### A2. Negative-equity ratios
+
+- **Finding:** V2 (Confirmed live: MCD D/E −116.54× "STRONG", ROE −2,622%, equity multiplier −176.84×).
+- **Issue:** ratios dividing by equity are computed and rated when equity is negative. A negative D/E sorts as "low" and is rated strong.
+- **Principle:** a ratio whose denominator has changed sign no longer measures what its name says. It is not meaningful and must not be rated.
+- **Intended behaviour:** CALCULATION_SPEC §3.2. ROE, D/E, equity multiplier and P/B are Not meaningful when equity ≤ 0, with a stated reason. Other ratios remain rated. DuPont shows margin and turnover, and explains why the leverage factor is not meaningful.
+- **Files and dependencies:** `src/lib/analysis.ts` (ratio builders, DuPont), `src/components/MetricRow.tsx` (new state display), `src/modules/HealthTab.tsx`, `src/modules/SummaryTab.tsx` (exclude from score). Depends on the new value state (CALCULATION_SPEC §1.1), which also serves A4, A5, A7 and A14.
+- **Tests:** T-V2 (MCD-shaped fixture: D/E, ROE, EM, P/B Not meaningful; ROA, D/A rated); a fixture with equity exactly 0; regression that a positive-equity company is unchanged.
+
+### A3. Negative-equity balance-sheet validation
+
+- **Finding:** V3 (Confirmed). The `tl>ta` rule (`analysis.ts:236`) is an error, which un-rates D/A and ROA and withholds the Summary verdict for 11 legitimate companies.
+- **Issue:** liabilities exceeding assets is a real, reportable condition, not an arithmetic impossibility.
+- **Principle:** validation errors are for impossibilities (gross profit above revenue, an unbalanced balance sheet). Unusual but real conditions are information.
+- **Intended behaviour:** `tl>ta` becomes an `info` issue ("Negative equity") that never withholds ratings or verdicts. The identity check (A = L + E within 1%) remains an error, so a positive equity typed with TL > TA is still caught.
+- **Files and dependencies:** `src/lib/analysis.ts` (`ReconSeverity`, `reconcile`), `src/components/ReconNotice.tsx`. Must land with A2, otherwise removing the error would let the meaningless ratios be rated.
+- **Tests:** T-V3: MCD-shaped fixture produces one info issue, no error, and a Summary verdict; a fixture with equity +10 and TL > TA still produces the `identity` error.
+
+### A4. DCF cash-flow methodology
+
+- **Finding:** V7 (Confirmed). `baseFcf = max(0, OCF − capex)` (`ValuationTab.tsx:47`) is discounted at a WACC and then net debt is subtracted.
+- **Issue:** OCF under US GAAP is after interest paid, so the cash flow is already after lenders. Discounting it at WACC and subtracting debt counts debt twice. The zero clamp hides negative cash flow.
+- **Principle:** match cash flow to discount rate. FCFF (before interest) is discounted at WACC and gives enterprise value, from which net debt is subtracted. FCFE (after interest and net borrowing) is discounted at the cost of equity and gives equity value directly, with no further debt subtraction.
+- **Intended behaviour:** CALCULATION_SPEC §4.2–4.5 documents both. **Recommended (Needs approval):** FCFF = OCF + Interest × (1 − t) − Capex, discounted at WACC, minus net debt. Tax rate, missing-interest and negative-base rules also need approval (§4.4, §4.5).
+- **Files and dependencies:** `src/lib/dcf.ts` (input type gains interest and tax rate, or receives a precomputed FCFF), `src/modules/ValuationTab.tsx`, `src/modules/SummaryTab.tsx`. Depends on approval, on the value states (§1.1) and on A13 (units).
+- **Tests:** T-V7: hand-computed FCFF case; reconciliation that FCFF − after-tax interest = OCF − capex; negative base produces Not meaningful; zero-debt company gives identical FCFF and old FCF.
+
+### A5. DCF terminal-value edge cases
+
+- **Finding:** V8, V9 (Confirmed by probe: $4.77 × 10¹⁸ per share at WACC 3%, g 3%; r < g cells silently drop the terminal value).
+- **Issue:** `denom > 0 ? … : 0` (`dcf.ts:64`) turns an undefined value into a misleadingly low one, and a near-zero spread into an absurd one. Verdict and grid use different fair-value bands (±15% vs ±10%).
+- **Principle:** Gordon growth requires r > g. When it fails, the model has no answer; it must say so rather than produce a number.
+- **Intended behaviour:** CALCULATION_SPEC §4.6–4.7. Not defined when WACC ≤ g; grid cells show "n/a"; minimum spread and single fair-value band **need approval**.
+- **Files and dependencies:** `src/lib/dcf.ts` (`runDcf`, `dcfSensitivity`), `src/modules/ValuationTab.tsx`. Independent of A4 and can land first.
+- **Tests:** T-V8: r = g, r < g, and r − g = 1e-12 all return Not defined (or the approved minimum-spread behaviour); grid at slider extremes contains no non-finite or absurd values; one constant drives both verdict and grid colours.
+
+### A6. LBO debt repayment, excess cash and negative cash flow
+
+- **Finding:** V11, V12, V13, V15 (Confirmed: $840 of cash against $100 of debt with the surplus lost; bridge parts $86 + $52 + $0 = $138 vs gain $135; "5-YEAR IRR" at a 7-year hold).
+- **Issue:** cash after debt repayment disappears; negative cash flow never adds debt; attribution omits fees; entry EBITDA is a proxy even when D&A is present; the header is hard-coded.
+- **Principle:** every dollar of cash flow must go somewhere: to debt repayment, to a cash balance, or (when negative) be funded. The value bridge must reconcile to the equity gain exactly.
+- **Intended behaviour:** CALCULATION_SPEC §5.2, §5.3, §5.5, §5.6. Cash accumulates; shortfall method (**Needs approval**, recommended: cash first, then revolver); attribution includes a fees bar; EBITDA = OI + D&A (missing-D&A rule **Needs approval**); header "{years}-year IRR"; conversion and fees exposed.
+- **Files and dependencies:** `src/lib/lbo.ts` (`LboResult` gains cash and fees in attribution), `src/modules/LboTab.tsx`.
+- **Tests:** T-V12 (excess cash reaches exit equity), T-V12b (negative cash flow increases debt under the approved method), T-V13 (attribution sums to gain to the cent across a grid of inputs), T-V15 (label reads the hold period), T-V11 (EBITDA uses D&A when present).
+
+### A7. LBO returns for wiped-out investments
+
+- **Finding:** V14 (Confirmed: MOIC −0.92×, IRR 0%, exit equity −300).
+- **Issue:** a total loss is shown as a 0% return.
+- **Principle:** equity holders have limited liability. Proceeds floor at zero; a total loss is MOIC 0× and IRR −100%.
+- **Intended behaviour:** CALCULATION_SPEC §5.4.
+- **Files and dependencies:** `src/lib/lbo.ts`, `src/modules/LboTab.tsx`. Lands with A6.
+- **Tests:** T-V14: wipeout gives MOIC 0, IRR −1, a "wiped out" state; entry equity ≤ 0 gives Not defined.
+
+### A8. Monte Carlo assumptions and disclosures
+
+- **Finding:** M1–M7, M9.
+- **Issue:** the meaning of "expected return" is not exact (7% input gives 7.25% arithmetic); fat-tail mean bias unmeasured; no tail dependence; buy-and-hold simulation vs rebalanced risk panel; year-end drawdown; "worst/best case" labels; nominal-only loss probability; unseeded randomness; sampled frontier labelled as efficient.
+- **Principle:** a simulation's inputs must mean what their labels say, the panels must describe the same portfolio, and limitations must be visible.
+- **Intended behaviour:** CALCULATION_SPEC §2.2–2.11. Return definition (**Needs approval**, recommended μ = ln(1 + r)); rebalancing mode (**Needs approval** for default); seeded generator; renamed percentile and drawdown labels; real loss probability when inflation is set; frontier relabelled with corner portfolios included and axis fixed.
+- **Files and dependencies:** `src/lib/montecarlo.ts`, `src/lib/risk.ts`, `src/lib/settings.ts`, `src/modules/StressTest.tsx`, `src/components/EfficientFrontier.tsx`, `src/modules/Settings.tsx` (About text and verified benchmarks). The return-definition change alters verified benchmarks in `verify:math` section A and in Settings → About; both must be updated with derived values, not tuned.
+- **Tests:** T-M1 (seeded large-sample mean of simple returns equals the input within tolerance under normal draws), T-M2 (record fat-tail bias), T-M3 (rebalanced mode's simulated volatility matches the risk panel within tolerance), T-M7 (same seed, same results; changing horizon keeps earlier years identical), T-M9 (no sampled portfolio, including corners, plots above the line; axis handles negative returns).
+
+### A9. Synthetic crash recovery
+
+- **Finding:** M8 (Confirmed by probe: cash ends +2% in every event; bonds "recover" after 2022; gold rises then is pulled back to +2%).
+- **Issue:** `endMult = max(1.02, 1 + decline × 0.15)` (`crashes.ts:98`) forces every asset to end above its start, so "recovered" is guaranteed by construction.
+- **Principle:** a stress scenario shows a shock; recovery is an outcome, never an assumption. Synthetic scenarios are labelled illustrative.
+- **Intended behaviour:** CALCULATION_SPEC §2.12. Remove the floor; explicit per-category end levels (unsourced end-level rule **Needs approval**, recommended no recovery); cash stays at 1.00; "not recovered within window" state; relabel as illustrative. Sourcing of decline values **Needs investigation**.
+- **Files and dependencies:** `src/lib/crashes.ts`, `src/components/CrashChart.tsx`, `src/modules/StressTest.tsx`.
+- **Tests:** T-M8: cash-only portfolio ends at exactly 1.00 in every scenario; no asset is forced above its start; recovery months are null when the start is not regained; the 2008 all-stock trough remains −55% (existing benchmark, unchanged by this fix).
+
+### A10. Ledger retirement assumptions and inflation
+
+- **Finding:** L1, M10 (Confirmed: starts from the emergency fund; spending flat in nominal dollars for up to 75 years; 30-year retirement fixed; the Portfolio card hard-codes 6%/12%).
+- **Issue:** nominal returns are mixed with spending that is implicitly in today's dollars, which overstates success; the emergency fund is double-counted; the retirement card ignores the portfolio.
+- **Principle:** returns, contributions and spending must be in the same units (all real or all nominal). Money set aside for emergencies is not retirement capital.
+- **Intended behaviour:** CALCULATION_SPEC §6.2. Real-terms model recommended (**Needs approval**); inflation default and source **Needs approval**; separate starting-savings input (linkable to the Portfolio total); editable retirement length; per-year median chart.
+- **Files and dependencies:** `src/lib/retirement.ts` (or consolidation into `montecarlo.ts`, **Needs approval**), `src/modules/Ledger.tsx` (`GoalsTab`), `src/components/RetirementCard.tsx`, `src/lib/settings.ts` (inflation). Depends on A8's return definition.
+- **Tests:** T-L1: with zero volatility, real model equals a closed-form annuity calculation; with inflation 0, real and nominal views match; cash on hand does not change the retirement result; with volatility, success rate falls when inflation rises.
+
+### A11. Screener negative debt-to-equity filtering
+
+- **Finding:** S1 (Confirmed).
+- **Issue:** `debt_to_equity = total_debt / NULLIF(equity, 0)` (`analytics.sql:127`) is negative for 11 companies, which pass "max D/E" filters as low-leverage.
+- **Principle:** as A2. Not meaningful values are excluded from numeric comparison.
+- **Intended behaviour:** CALCULATION_SPEC §9.2. NULL plus a `negative_equity` flag; ROE likewise; sector ranks exclude these rows; UI shows "n/m".
+- **Files and dependencies:** `ingest/analytics.sql`, `ingest/export_analytics.py`, `src/lib/screener.ts`, `src/lib/screenerData.ts`, `src/modules/Screener.tsx`.
+- **Tests:** T-S1: fixture row with negative equity is excluded by any D/E or ROE filter and sorts last; pipeline check that no exported D/E is negative.
+
+### A12. Data staleness and source dates
+
+- **Finding:** D2, D3, D4.
+- **Issue:** price age is frozen at export (always "0 days"); flow and balance dates are not shown per row; the 3-year CAGR ignores gaps; cash definitions differ between the pipeline and the input hint; beta is described as if against the market.
+- **Principle:** every figure states its period and date; derived growth rates state their actual span.
+- **Intended behaviour:** CALCULATION_SPEC §8.3, §9.3–9.6.
+- **Files and dependencies:** `src/components/TickerFill.tsx`, `src/lib/tickerFetch.ts`, `ingest/analytics.sql`, `ingest/export_analytics.py`, `src/modules/Screener.tsx`. Cash definition **Needs approval and investigation**.
+- **Tests:** T-D2 (age computed from asOf and a fixed "today" in the test), T-D3 (CAGR NULL when a year is missing), pipeline check that every row has `flows_as_of`.
+
+### A13. Display units and number parsing
+
+- **Finding:** V1, V16, A1 (Confirmed: "331,839" → 331.839; "(4,200)" → +4.2; "$…B" hard-coded; M&A "$132" for $132B).
+- **Issue:** the parser guesses the decimal mark; formatters ignore units in Valuation, LBO and M&A.
+- **Principle:** parse according to the user's chosen number format and never store a value different from what the user meant without telling them. Every money figure carries its unit.
+- **Intended behaviour:** CALCULATION_SPEC §8.1–8.2. Cross-format paste confirmation and unit-change rescaling **Need approval**.
+- **Files and dependencies:** `src/components/InputSidebar.tsx` (`setField`), `src/lib/format.ts` (shared parser and formatter), `src/modules/ValuationTab.tsx`, `src/modules/LboTab.tsx`, `src/modules/Mna.tsx`, `src/modules/SummaryTab.tsx`.
+- **Tests:** T-V1 table-driven parser tests (CALCULATION_SPEC §8.1 table plus edge cases); T-V16 every money string in these modules includes the unit suffix (string assertions on formatter output).
+
+### A14. Other uninterpretable ratios and financial companies
+
+- **Finding:** V4, V5, V6, D5.
+- **Issue:** cash conversion is "strong" when both NI and OCF are negative; net interest income is shown as "no debt cost"; ROIC's tax rate can fall outside [0, 1); banks are judged on industrial ratios.
+- **Principle:** as A2; and financial companies need metrics that describe their business model.
+- **Intended behaviour:** CALCULATION_SPEC §3.3–3.6. Bank and insurer metrics **Need investigation**.
+- **Files and dependencies:** `src/lib/analysis.ts`, `src/lib/tickerFetch.ts` (expose `sic`), `src/modules/HealthTab.tsx`.
+- **Tests:** T-V4, T-V5, T-V6 fixtures; T-D5: a fixture with a bank SIC code shows the suppressed ratios as Not meaningful with the reason.
+
+---
+
+## B. Financial clarity and explanatory content
+
+The content standard, two-layer format, value-state messages and the required explanations (volatility and drag, arithmetic vs geometric returns, percentiles, drawdown, diversification and correlation, WACC, FCFF vs FCFE, IRR vs MOIC, EV vs equity value, TTM vs fiscal year, industry-relative performance) are in [EDUCATIONAL_CONTENT_SPEC.md](EDUCATIONAL_CONTENT_SPEC.md).
+
+Content work starts only after the calculation it explains is corrected, so the explanation describes the corrected method. The exception is labels that are wrong today regardless of method (M5 "worst case", V15 "5-YEAR", the naming change), which can be fixed in Phase 1.
+
+---
+
+## C. Module specifications
+
+### C1. Portfolio Stress Test
+
+1. **Current functionality.** Up to 13 assets with long-run return and volatility assumptions; correlated fat-tailed annual Monte Carlo (1k–10k paths, 1–30 years, buy-and-hold); fan chart with 5/25/50/75/95 bands; median, 5th/95th percentile, probability of loss; risk panel (volatility, median year-end drawdown, Sharpe); correlation heatmap (repaired matrix); three synthetic crash replays; sampled risk/return cloud; a separate retirement card with hard-coded 6%/12%.
+2. **Required corrections.** A8 (return definition, rebalancing, seeding, labels, frontier), A9 (crash scenarios), A10 (retirement card uses the portfolio and the real-terms model).
+3. **Missing functionality.** Rebalancing setting; real (today's dollars) view; contributions and withdrawals in the main simulation (needed for E2); scenario save/compare; assumptions panel; historical risk mode (**Needs investigation**).
+4. **Inputs and outputs.** Inputs: holdings, horizon, path count, rebalancing mode, view (nominal/real), seed re-roll, Settings (risk-free rate, tail severity, inflation, per-asset overrides). Outputs: as today, with renamed labels, real probability of loss, and an explicit statement of which portfolio (rebalanced or buy-and-hold) each panel describes.
+5. **Educational explanations.** Volatility and drag, arithmetic vs geometric return, percentiles, drawdown, correlation and diversification, Sharpe, rebalancing, nominal vs real, fat tails, why the stress scenarios are illustrative. "Why did this change" notes when horizon, tails or rebalancing change.
+6. **Financial assumptions.** Long-run nominal asset assumptions (definitions documented); log-normal annual steps with optional Student-t tails; no tail dependence; constant correlation; no fees, taxes or transaction costs; annual steps.
+7. **Required tests.** T-M1 to T-M9, T-L1 (card), existing sections A–F of `verify:math` kept.
+8. **Connections.** Holdings → Ledger retirement (exists for return/volatility; dollars to add); Ledger savings → contributions (new); Settings inflation shared with Ledger.
+
+### C2. Vantage
+
+1. **Current functionality.** 18 company inputs (ticker fill for 189 companies, presets, sample); Health (15 rated metrics with universal thresholds, DuPont, reconciliation); Valuation (four multiples, sector comps for three, two-stage DCF, value bridge, 5×5 sensitivity); LBO (six sliders, two hidden assumptions, IRR, MOIC, bridge, debt schedule); Summary (quality score × DCF verdict, fixed DCF inputs).
+2. **Required corrections.** A2, A3, A4, A5, A6, A7, A13, A14; Summary uses the Valuation tab's assumptions (CALCULATION_SPEC §3.8).
+3. **Missing functionality.** Industry-relative display for all rated metrics (pipeline extension **Needs investigation**); history (revenue available now via `growth.json`); persisted DCF and LBO assumptions per company; named scenarios; WACC builder (**Needs approval**: requires sourced equity risk premium); provenance labels (reported, derived, calculated, assumed).
+4. **Inputs and outputs.** Inputs: as today, plus DCF tax rate (A4), normalised starting cash flow (A4), entry EBITDA override, cash conversion and fees (A6). Outputs: as today, plus value states, sector median and percentile per metric where available, explicit Summary basis.
+5. **Educational explanations.** Every Health metric per the content standard; DuPont; EV vs equity value; FCFF vs FCFE; WACC; terminal value and the r > g condition; IRR vs MOIC; leverage in LBOs; quality vs attractiveness.
+6. **Financial assumptions.** Basic shares; ending balances; TTM or annual flows (labelled); FCFF method (pending approval); constant-growth projection; Gordon terminal value; LBO with no taxes beyond the conversion proxy and interest on opening debt.
+7. **Required tests.** T-V1 to T-V16, T-D2, T-D5; existing sections H and I kept.
+8. **Connections.** Screener → Vantage (exists, `pendingTicker`); Vantage → M&A (exists: current company fills a side); DCF value → M&A offer reference (new); Accounting Lab ↔ Vantage (future, P7).
+
+### C3. M&A
+
+1. **Current functionality.** Acquirer and target (net income, shares, price; fill from ticker, preset or Vantage); offer price; stock/cash/debt mix; debt rate, return on cash, tax rate, synergies; EPS and P/E per side, offer value, premium, funding split, pro-forma EPS, accretion verdict, four-line bridge, break-even offer price and synergies, sanity checks.
+2. **Required corrections.** A13 (units); accurate null-cause messages; "earnings rise by" shows net change (CALCULATION_SPEC §7.2).
+3. **Missing functionality.** Disclosure of what is not modelled; persisted deal scenarios; optional extensions (target debt, fees, intangible amortisation) **Need approval** and a formula section before work.
+4. **Inputs and outputs.** Unchanged, plus visible "not modelled" list and units on all money.
+5. **Educational explanations.** EPS, P/E, premium, why relative P/E predicts all-stock accretion, after-tax cost of debt, opportunity cost of cash, synergy risk, accretion ≠ value creation.
+6. **Financial assumptions.** Year-1 only; full synergies in year 1; new shares at current acquirer price; target debt ignored; no fees or purchase-price allocation.
+7. **Required tests.** Existing section G kept; T-A1 (formatting), T-A2 (each null cause gives its own message), T-A3 (net earnings change equals pro-forma NI − acquirer NI).
+8. **Connections.** Vantage company and presets (exist); DCF value as an offer reference (new, E4).
+
+### C4. Ledger
+
+1. **Current functionality.** Months with 4 income sources and 28 subcategories in 8 categories; Sankey; savings rate with bands; category vs typical bands; month-by-month chart; donut; what-if on variable lines; runway; annual savings; retirement projection.
+2. **Required corrections.** A10 (retirement inputs and inflation); spending bands relabelled or sourced (CALCULATION_SPEC §6.3, **Needs approval**).
+3. **Missing functionality.** Separate retirement-savings input; inflation; editable retirement length; what-if changes flowing into the retirement projection; scenarios.
+4. **Inputs and outputs.** Inputs: as today, plus retirement savings, inflation, retirement length, spending-in-retirement override. Outputs: as today, retirement results in today's dollars with optional nominal view.
+5. **Educational explanations.** Savings rate, fixed vs variable costs, runway, inflation and purchasing power, real vs nominal, compounding, sequence-of-returns risk, what the success rate does and does not mean.
+6. **Financial assumptions.** Take-home income; months with any data count toward averages; spending bands are rules of thumb; retirement excludes Social Security, pensions, taxes and salary growth.
+7. **Required tests.** Existing sections J and K kept; T-L1, T-L2.
+8. **Connections.** Portfolio return, volatility and (new) dollars; savings → Portfolio contributions (new).
+
+### C5. Screener
+
+1. **Current functionality.** 189 companies; search; sector chips; min/max on 15 non-money metrics (typed as fractions); sortable columns; coverage counts; sector median EV/EBITDA when one sector is selected; ticker opens Vantage.
+2. **Required corrections.** A1 (stale TTM), A11 (negative equity), A12 (dates, CAGR gaps, beta label), percentage input (CALCULATION_SPEC §9.7).
+3. **Missing functionality.** Display of sector percentile ranks (exported, unused); volatility and beta columns; money-metric filters; per-row dates; financial-company indicators.
+4. **Inputs and outputs.** Inputs: as today with percentage entry and money filters. Outputs: as today, plus period-labelled headers, sector rank columns, "n/m" markers, dates on hover.
+5. **Educational explanations.** TTM vs fiscal year, why multiples are compared within sectors, what a percentile rank means, why coverage is below 189, why bank multiples are excluded.
+6. **Financial assumptions.** TTM flows (four quarters, no staleness beyond the limit), latest balance sheet, basic shares, equal-weighted beta, 2-year volatility.
+7. **Required tests.** Existing section L kept; T-S1, T-D1, T-D3; pipeline validation (TESTING_STRATEGY §4.5).
+8. **Connections.** Screener → Vantage (exists); sector ranks → Vantage Health (new, uses the same exported data).
+
+---
+
+## D. Accounting Lab
+
+Full proposal: [ACCOUNTING_LAB_SPEC.md](ACCOUNTING_LAB_SPEC.md). Scheduled for roadmap Phase 5, after the existing modules are correct and the content standard exists.
+
+---
+
+## E. Cross-module functionality
+
+| # | Connection | Status today | Practicality | Required changes |
+|---|---|---|---|---|
+| E1 | Portfolio assumptions → Ledger retirement | **Partly exists.** Ledger uses the portfolio's expected return and volatility (`computeRiskProfile(holdings)`), but not its dollar value; the Portfolio's own retirement card ignores the portfolio | Practical | Pass the holdings total as an optional starting balance (A10); retirement card reads the same inputs. State is already in `App.tsx`, so no architectural change. |
+| E2 | Ledger savings → Portfolio projections | Does not exist | Practical with an engine change | `montecarlo.ts` needs annual contributions (and, for retirement, withdrawals). Ledger's `annualSavings()` already exists. A user-visible "use my Ledger savings as contributions" toggle. |
+| E3 | Screener → Vantage | **Exists** (`pendingTicker`) | Done | Extend: carry the sector so Vantage shows sector context without a second lookup. |
+| E4 | Vantage valuation → M&A | **Partly exists.** The current Vantage company can fill an M&A side (net income, shares, price). DCF value is not passed | Practical after DCF state is persisted | Show the target's DCF value per share next to the offer price as a reference. Requires DCF assumptions to be persisted per company (PRODUCT_SPEC §2.9). |
+| E5 | Saved scenarios compared across modules | Does not exist. Only Vantage presets exist | **Architectural change** | A scenario store keyed by module with a common envelope (name, module, created, schema version, state). Comparing within a module is straightforward. Comparing *across* modules needs a defined question (e.g. "plan A vs plan B" spanning Ledger and Portfolio); **Needs approval** on what a cross-module comparison means. Shareable links need URL routing, which the app does not have. |
+| E6 | Settings shared across modules | **Exists** for risk-free rate, tail severity, display | Done | Add inflation (A10) and rebalancing default (A8). |
+| E7 | Accounting Lab ↔ Vantage | Does not exist | Later | Open question P7. |
+
+Architectural notes:
+- All shared state already lives in `App.tsx`, so E1, E2 and E4 are data plumbing, not architecture.
+- E5 and any shareable link need a scenario store and URL routing. Introducing routing affects every module's entry point and the Screener → Vantage handoff; it should be planned as its own phase.
+
+---
+
+## F. Implementation roadmap
+
+Each phase is small and single-purpose. A phase is done only when its tests pass in CI and nothing in earlier phases regresses. Approval-gated items are listed; if approval has not arrived, the phase proceeds with its other items and the gated item moves later.
+
+### Phase 1: Data integrity and financial correctness
+
+**1a. Test foundation**
+- **Implements:** `verify:math` exits non-zero on any FAIL; the expected pre-repair Cholesky diagnostics are relabelled so they are not counted as failures (their assertion, "0 failures after repair", stays); `verify:math` runs in CI on every push and in the weekly data workflow before commit.
+- **Why first:** every later fix needs a test that can fail a build. Today a FAIL prints and the process still exits 0.
+- **Dependencies:** none.
+- **Done when:** a deliberately broken formula on a scratch branch fails CI; the current code passes.
+- **Test before proceeding:** run the harness locally and in CI; confirm the same PASS count as before (no check removed).
+
+**1b. Pipeline data integrity** (A1, A11, A12 pipeline parts)
+- **Implements:** staleness guard in `ttm`; `negative_equity` flag and NULL D/E and ROE; CAGR gap check; `flows_as_of` export; a publish-blocking consistency check between `screener.json` and company files.
+- **Why now:** wrong data undermines every other module and is the most visible error.
+- **Dependencies:** 1a; resolver root-cause investigation for A1 (can follow in a later data release; the guard alone removes the wrong values).
+- **Done when:** the 47 known cases are NULL or fresh; the consistency check passes; no exported D/E is negative.
+- **Test before proceeding:** full pipeline run against a throwaway Postgres; the new validation; manual spot check of five affected tickers against their filings.
+
+**1c. Input parsing, units and dates** (A13, D2)
+- **Implements:** format-aware parser; shared money formatter with units in Valuation, LBO, Summary and M&A; price age computed in the browser.
+- **Dependencies:** 1a. Approval for cross-format paste confirmation and unit-change rescaling (can ship without them; behaviour then remains label-only, as today, but documented).
+- **Done when:** parser table passes; no hard-coded `$` or `B` remains in those modules.
+- **Test before proceeding:** T-V1, T-V16, T-A1, T-D2.
+
+**1d. Ratio correctness** (A2, A3, A14)
+- **Implements:** the four value states; negative-equity rules; `info` reconciliation severity; cash conversion, coverage and ROIC guards; financial-company suppression.
+- **Dependencies:** 1a. SIC ranges confirmed against the SEC list.
+- **Done when:** MCD shows a verdict with D/E, ROE, EM and P/B as Not meaningful; JPM shows suppressed ratios with the reason.
+- **Test before proceeding:** T-V2 to T-V6, T-D5; existing sections H and I unchanged.
+
+### Phase 2: Financial model edge cases
+
+**2a. DCF terminal value and verdict band** (A5)
+- **Implements:** Not defined when WACC ≤ g; grid n/a cells; one fair-value constant.
+- **Dependencies:** 1d (value states). Approval: minimum spread, band width.
+- **Done when:** no grid cell is non-finite or absurd at any slider combination.
+- **Tests:** T-V8, T-V9.
+
+**2b. DCF methodology** (A4) and Summary consistency (V10)
+- **Implements:** FCFF (once approved); tax rate rule; missing-interest and negative-base rules; DCF assumptions lifted to shared state so the Summary uses them.
+- **Dependencies:** 2a; **approval of CALCULATION_SPEC §4.3–4.5**. Do not start without it.
+- **Done when:** hand-computed FCFF case matches; Summary and Valuation show the same value.
+- **Tests:** T-V7, T-V10.
+
+**2c. LBO** (A6, A7)
+- **Implements:** cash accumulation; shortfall method; limited-liability returns; reconciling attribution; EBITDA from D&A; dynamic label; visible assumptions.
+- **Dependencies:** 1d. Approval: shortfall method, missing-D&A rule.
+- **Done when:** attribution reconciles to the cent across a grid; wipeout shows −100%.
+- **Tests:** T-V11 to T-V15.
+
+**2d. Portfolio engine** (A8)
+- **Implements:** return definition (once approved); seeded generator with common random numbers; rebalancing mode; real loss probability; frontier corners and axis.
+- **Dependencies:** 1a. Approval: return definition, default rebalancing. Investigation: fat-tail bias measurement (record result; disclosure can follow in Phase 3).
+- **Done when:** T-M1, T-M3, T-M7, T-M9 pass; Settings → About benchmarks updated with derived values.
+- **Tests:** T-M1 to T-M9; sections A–F re-baselined only where the approved definition changes the expected value, with the derivation recorded.
+
+**2e. Stress scenarios** (A9)
+- **Implements:** no forced recovery; explicit end levels; cash at 1.00; not-recovered state; illustrative labelling.
+- **Dependencies:** approval of the unsourced end-level rule.
+- **Done when:** T-M8 passes.
+
+**2f. Ledger retirement** (A10)
+- **Implements:** real-terms model; inflation setting; separate starting savings; editable retirement length; per-year median; Portfolio retirement card uses the same engine and inputs.
+- **Dependencies:** 2d (return definition, generator); approval of model, inflation default and source, engine consolidation.
+- **Done when:** T-L1 passes; cash on hand no longer affects retirement.
+
+### Phase 3: Content and explanatory accuracy
+
+- **Implements:** the content standard (EDUCATIONAL_CONTENT_SPEC) applied module by module, in this order: Vantage Health, Valuation, LBO, Portfolio, M&A, Ledger, Screener. Naming change to Portfolio / Portfolio Stress Test. "Not modelled" lists. Provenance labels. README updated (remove "two modules", remove or replace the `EXPLAINER.md` link).
+- **Why now:** explanations must describe corrected methods.
+- **Dependencies:** the corresponding Phase 1–2 item for each module.
+- **Done when:** every metric listed in EDUCATIONAL_CONTENT_SPEC §5 has all six content fields; no user-facing "MonteVue"; content review checklist passes.
+- **Tests:** content presence tests (each metric has a definition, formula and limitation string); browser smoke tests that deeper-explanation panels open.
+
+### Phase 4: Missing interactions and module functionality
+
+Split into independent pieces:
+
+- **4a. Persistence and scenarios.** Working state moves to persisted App state; named scenarios with save, load, rename, duplicate, delete; deliberate reset; storage migration from schema 1 (Vantage presets become scenarios). Done when switching tabs and modules never loses an assumption, and existing saved data survives migration.
+- **4b. Screener features.** Sector rank columns; volatility and beta columns; money filters; percentage entry; per-row dates.
+- **4c. Industry-relative Vantage.** Pipeline export of sector medians for all rated metrics (**after investigation**); display per CALCULATION_SPEC §3.7; Summary basis (**after approval**).
+- **4d. Historical context.** Revenue history from `growth.json` first; other metrics after the export extension (**Needs investigation**).
+- **Dependencies:** 4a before E4 and E5; 4c depends on pipeline work.
+- **Tests:** storage migration tests; browser tests for tab switching; Screener filter tests.
+
+### Phase 5: Accounting Lab
+
+- **Implements:** the engine and module described in ACCOUNTING_LAB_SPEC, starting with the core transaction set.
+- **Why here:** it is new functionality; existing modules should be trustworthy first, and it reuses the content standard and scenario store.
+- **Dependencies:** Phase 3 (content standard), 4a (scenario store), approval of the Lab's open questions.
+- **Done when:** every transaction passes the invariant tests (ACCOUNTING_LAB_SPEC §8).
+
+### Phase 6: Cross-module experiences
+
+- **Implements:** E1 (dollars), E2 (contributions), E4 (DCF reference in M&A), E3 extension (sector), then E5 (comparison) after approval.
+- **Dependencies:** 2d, 2f, 4a; routing decision for sharing.
+- **Done when:** integration tests in TESTING_STRATEGY §4.6 pass.
+
+### Phase 7: Visual redesign
+
+- **Implements:** the later redesign phase, informed by usability findings from the audit (deep links, Vantage Health scroll length, slider accessible names, frontier legend).
+- **Why last:** layout should be designed around corrected content and complete functionality.
+- **Dependencies:** Phases 1–6.
+- **Done when:** defined by the redesign brief (not in scope here). Browser tests from earlier phases must keep passing.

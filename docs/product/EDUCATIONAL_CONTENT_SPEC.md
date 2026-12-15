@@ -1,0 +1,281 @@
+# Spire educational content specification
+
+**Status:** Phase 2. Defines how every financial figure in Spire is explained. Nothing here is implemented yet. Explanations must describe the **corrected** methods in [CALCULATION_SPEC.md](../finance/CALCULATION_SPEC.md); content for a calculation ships only after its correction (see REMEDIATION_PLAN §B).
+
+---
+
+## 1. Principles
+
+1. **Learning comes from experimenting.** Content supports the student's own exploration. No lessons, quizzes, required reading, progress tracking or prescribed order.
+2. **Short by default, deeper on request.** A card never carries a textbook. One line is always visible; more is one click away.
+3. **True to the math.** An explanation must describe what the code actually does, including its simplifications. If the two disagree, the content is wrong.
+4. **Explain the number in front of the student.** Prefer "this company keeps 24¢ of each sales dollar" over "net margin is net income divided by revenue". The existing Vantage "meaning" sentences already do this well and are the model.
+5. **Say when not to trust it.** Every important metric states its limitations and when it should not be read normally.
+6. **No invented benchmarks.** Thresholds and "typical" values are either sourced or called rules of thumb. Never present a convention as a fact.
+7. **No investment advice.** Valuation outputs are "what your assumptions imply", never "buy" or "sell".
+
+---
+
+## 2. Content layers
+
+| Layer | Where | Length | Content |
+|---|---|---|---|
+| **0. Label** | Metric name | 1–4 words | Plain name; abbreviations expanded on first use in a card ("Return on equity (ROE)") |
+| **1. Live meaning** | Under the value, always visible | One sentence, ≤ 30 words | What this value means for this company or portfolio, using the actual number |
+| **2. Deeper context** | Expandable panel ("How this works") | 6 fields (§3), each 1–3 sentences | The content standard |
+| **3. Try this** (optional) | Inside the deeper panel | One sentence | A suggested experiment: "Raise leverage to 6× and watch where the IRR comes from." An invitation, never a task |
+
+The deeper panel must work with keyboard and screen readers (a disclosure button with `aria-expanded`, as `TickerFill.tsx` already does for withheld fields).
+
+---
+
+## 3. The content standard
+
+Every important metric carries these six fields in its deeper panel:
+
+| Field | Question it answers | Example (net margin) |
+|---|---|---|
+| **Measures** | What does this tell you? | How much of each sales dollar becomes profit after all costs, interest and taxes. |
+| **Calculation / source** | How is it computed, or where does it come from? | Net income ÷ revenue, for the same period (TTM where available). |
+| **High or low can indicate** | What might a high or low value suggest? | High: pricing power or a lean cost base. Low: a thin-margin model (e.g. grocery) or cost pressure. |
+| **Limitations** | What can mislead? | One-off gains or charges move it; it says nothing about how much capital the business needs. |
+| **Assumptions** | What choices influence the value? | Period basis (TTM vs fiscal year); figures as reported, not adjusted. |
+| **Not normal when** | When should it not be read the usual way? | Revenue near zero; banks and insurers, whose "revenue" is defined differently. |
+
+Rules:
+- Each field is 1–3 sentences.
+- The calculation field shows the formula in words; symbols only where the formula is the point (DuPont, DCF).
+- "High or low can indicate" uses "can" or "may". Never "means" for an interpretation that depends on context.
+- The "Not normal when" field must match the Not meaningful rules in CALCULATION_SPEC exactly.
+
+---
+
+## 4. Value-state messages
+
+The four states from CALCULATION_SPEC §1.1 use consistent wording:
+
+| State | Template | Example |
+|---|---|---|
+| Not available | "Not available: needs {input}." | "Not available: needs interest expense." |
+| Not meaningful | "Not meaningful: {one-line reason}." | "Not meaningful: shareholders' equity is negative, so ratios that divide by equity have no normal reading." |
+| Not defined | "Not defined: {condition}." | "Not defined: the discount rate must be higher than long-term growth." |
+| Information notice | "{Condition}. {What it means}." | "Negative equity. Liabilities exceed assets, often after large share buybacks." |
+
+These states are never coloured as good or bad.
+
+---
+
+## 5. Required concept explanations
+
+Each entry below gives the six fields. Wording is a draft for review; final copy may be shortened but must not lose any field.
+
+### 5.1 Volatility and volatility drag
+
+- **Measures:** how widely yearly returns swing around their average. Spire uses the annual standard deviation of log returns.
+- **Calculation / source:** Portfolio: from each asset's long-run assumption and the correlations between assets. Screener: measured from about 2 years of daily prices.
+- **High or low can indicate:** high volatility means a wider range of outcomes, both good and bad.
+- **Limitations:** it treats up and down swings the same, and a single number hides how often extreme years happen (see fat tails).
+- **Assumptions:** constant over time in the simulation.
+- **Not normal when:** the history used is short or includes a one-off event.
+- **Volatility drag (deeper panel addition):** when returns swing, the typical (median) compound growth is lower than the average yearly return. A +20% year followed by −20% leaves you at 0.96, not 1.00. Roughly, compound growth ≈ average return − volatility² ÷ 2. This is why the median projected value grows more slowly than the expected return.
+- **Try this:** set the same asset's volatility to 5% and then 25% in Settings; compare the median line.
+
+### 5.2 Arithmetic vs geometric return
+
+- **Measures:** arithmetic: the average of yearly returns. Geometric (compound annual growth rate): the steady yearly rate that gives the same ending value.
+- **Calculation:** arithmetic = sum of yearly returns ÷ years. Geometric = (ending ÷ starting)^(1/years) − 1.
+- **High or low can indicate:** a large gap between the two indicates high volatility.
+- **Limitations:** quoting one without saying which is a common source of confusion.
+- **Assumptions:** Spire's "expected return" input is the arithmetic average (per CALCULATION_SPEC §2.2, once approved).
+- **Not normal when:** the period is short; a few years can produce any gap.
+
+### 5.3 Percentiles
+
+- **Measures:** the 5th percentile is the value that 5% of simulated outcomes fall below; the 50th is the median.
+- **Calculation:** sort all simulated ending values; read the value at that position.
+- **High or low can indicate:** a wide gap between the 5th and 95th percentiles means high uncertainty.
+- **Limitations:** the 5th percentile is **not** the worst case. One in twenty simulated paths ends lower, and the model can't capture every real-world risk.
+- **Assumptions:** depends entirely on the return, volatility and tail assumptions.
+- **Not normal when:** the path count is small (1,000 paths gives only 50 below the 5th percentile).
+
+### 5.4 Maximum drawdown
+
+- **Measures:** the largest fall from a peak to a later low before a new peak.
+- **Calculation:** Spire measures it on year-end values for each simulated path and shows the median across paths.
+- **High or low can indicate:** a large drawdown means a long, painful decline is plausible, which matters if you might need to sell.
+- **Limitations:** year-end values miss falls within a year, so real drawdowns are usually larger than shown.
+- **Assumptions:** annual steps; no withdrawals.
+- **Not normal when:** the horizon is very short (one or two year-ends).
+
+### 5.5 Diversification and correlation
+
+- **Measures:** correlation (−1 to +1) is how closely two assets move together. Diversification is the reduction in portfolio volatility from combining assets that don't move perfectly together.
+- **Calculation:** portfolio volatility = √(wᵀΣw), where Σ combines each asset's volatility and the correlations.
+- **High or low can indicate:** low or negative correlation between holdings lowers portfolio volatility without necessarily lowering expected return.
+- **Limitations:** in real crises correlations often rise, so diversification helps less exactly when needed. Spire's simulation keeps correlations constant and does not cluster extreme years across assets.
+- **Assumptions:** Spire's correlation table is an assumption, repaired to the nearest mathematically valid matrix (Settings → About explains the repair).
+- **Not normal when:** the portfolio holds one asset, or assets in the same category.
+- **Try this:** add bonds to an all-stock portfolio and watch volatility fall faster than expected return.
+
+### 5.6 Sharpe ratio
+
+- **Measures:** expected return above the risk-free rate per unit of volatility.
+- **Calculation:** (expected return − risk-free rate) ÷ volatility.
+- **High or low can indicate:** higher means more expected return for each unit of risk taken.
+- **Limitations:** it penalises upside swings as much as downside; it is built from assumptions, not measured history.
+- **Assumptions:** risk-free rate from Settings; constant weights.
+- **Not normal when:** volatility is near zero (the ratio becomes unstable).
+
+### 5.7 Nominal vs real
+
+- **Measures:** nominal amounts are in future dollars; real amounts are in today's purchasing power.
+- **Calculation:** real value = nominal value ÷ (1 + inflation)^years.
+- **High or low can indicate:** a large nominal balance can buy much less than it sounds.
+- **Limitations:** inflation is an assumption and varies over time.
+- **Assumptions:** one constant inflation rate from Settings.
+- **Not normal when:** comparing figures from different years without adjusting.
+
+### 5.8 WACC and discount rates
+
+- **Measures:** the return investors require for the risk of the cash flows being valued. WACC (weighted average cost of capital) blends the required return of shareholders and the after-tax cost of debt.
+- **Calculation:** WACC = E/(D+E) × cost of equity + D/(D+E) × cost of debt × (1 − tax rate). In Spire it is entered directly as an assumption.
+- **High or low can indicate:** a higher discount rate means future cash is worth less today, so value falls.
+- **Limitations:** small changes swing the result a lot (see the sensitivity grid); estimating the cost of equity requires further assumptions.
+- **Assumptions:** constant over the projection.
+- **Not normal when:** the discount rate is at or below long-term growth (the model breaks; see 5.10).
+
+### 5.9 FCFF vs FCFE
+
+- **Measures:** free cash flow to the firm (FCFF) is cash available to everyone who funded the business, lenders and shareholders. Free cash flow to equity (FCFE) is what is left for shareholders after lenders are paid.
+- **Calculation:** FCFF = operating cash flow + after-tax interest − capital spending. FCFE = operating cash flow − capital spending + net new borrowing.
+- **High or low can indicate:** consistently positive FCFF means the business funds itself.
+- **Limitations:** a single year can be distorted by working-capital swings or unusual investment.
+- **Assumptions:** under US accounting, interest paid sits in operating cash flow, which is why FCFF adds it back.
+- **Not normal when:** the starting cash flow is negative; a constant-growth projection would then project growing losses.
+- **Pairing rule (deeper panel):** FCFF is discounted at WACC and gives enterprise value; subtract net debt to reach equity. FCFE is discounted at the cost of equity and gives equity value directly; subtracting debt again would count it twice.
+
+### 5.10 Terminal value
+
+- **Measures:** the value of all cash flows after the projection years.
+- **Calculation:** last year's cash flow × (1 + long-term growth) ÷ (discount rate − long-term growth).
+- **High or low can indicate:** when it is most of the total value, the result depends heavily on long-term assumptions.
+- **Limitations:** extremely sensitive when the discount rate and growth are close.
+- **Assumptions:** the business grows at a constant rate forever.
+- **Not normal when:** the discount rate is at or below long-term growth: the formula has no answer, and Spire shows "Not defined".
+
+### 5.11 Enterprise value vs equity value
+
+- **Measures:** enterprise value is what the whole business is worth to all funders. Equity value is the part belonging to shareholders.
+- **Calculation:** equity value = enterprise value − debt + cash.
+- **High or low can indicate:** a big gap means heavy debt (or large cash).
+- **Limitations:** "debt" choices (leases, pensions) and "cash" choices (short-term investments) change the gap. Spire's definitions are stated in the assumptions panel.
+- **Assumptions:** book value of debt.
+- **Not normal when:** banks, whose deposits and loans are operating items, not financing.
+
+### 5.12 IRR vs MOIC
+
+- **Measures:** MOIC (multiple on invested capital) is how many times the money came back. IRR (internal rate of return) is the yearly rate that turns the investment into that result.
+- **Calculation:** MOIC = money out ÷ money in. With one payment in and one out, IRR = MOIC^(1/years) − 1.
+- **High or low can indicate:** a high MOIC over many years can be a modest IRR; a fast flip can have a high IRR on a small MOIC.
+- **Limitations:** IRR ignores the size of the gain; MOIC ignores time.
+- **Assumptions:** Spire's LBO has one investment at entry and one payout at exit.
+- **Not normal when:** the equity is wiped out (MOIC 0×, IRR −100%).
+
+### 5.13 TTM vs fiscal year
+
+- **Measures:** TTM (trailing twelve months) sums the four most recent quarters. Fiscal year is the company's last full reported year.
+- **Calculation / source:** TTM from quarterly filings; fiscal year from the annual report.
+- **High or low can indicate:** TTM is more current; fiscal year is audited and comparable across years.
+- **Limitations:** mixing them in one ratio compares different periods.
+- **Assumptions:** Spire labels each figure's basis.
+- **Not normal when:** a quarter is missing or older than the rest; Spire then leaves the figure out.
+
+### 5.14 Industry-relative performance
+
+- **Measures:** where a company sits among companies in its sector, as a median comparison or percentile.
+- **Calculation / source:** sector medians and percentile ranks from Spire's 189-company universe.
+- **High or low can indicate:** a low margin can be normal for its industry (grocers) and a high one normal for another (software).
+- **Limitations:** Spire's sectors are broad, and some have few companies (Real Estate has 1). Percentiles from a handful of peers are rough.
+- **Assumptions:** sector classification from Yahoo Finance.
+- **Not normal when:** the sector has fewer peers than the minimum; Spire then shows no comparison.
+
+### 5.15 General guideline ratings
+
+Every rated metric's deeper panel includes: "Strong / average / weak use general rules of thumb that apply across industries. Compare with the sector figure where shown." This replaces any implication that the thresholds are universal truths.
+
+---
+
+## 6. "Why it changed" notes
+
+When a control changes a headline output, a short note explains the main driver. Rules:
+
+- Shown next to the output, for a few seconds or until the next change; never blocks interaction.
+- Generated from the calculation, not from canned text. Example sources: the attribution bars (LBO), the bridge (M&A), DuPont components (ROE), the PV split (DCF).
+- Format: "{Output} {rose/fell} from X to Y mainly because {driver}."
+- Only where the engine can identify the driver. No note is better than a guessed one.
+
+Initial set:
+
+| Module | Control | Note driven by |
+|---|---|---|
+| Portfolio | Horizon | Change in median and spread |
+| Portfolio | Tail severity | Change in 5th percentile |
+| Vantage Valuation | Discount rate, terminal growth | Change in PV of terminal value vs explicit period |
+| Vantage LBO | Any slider | Largest change among attribution parts |
+| M&A | Mix sliders | Change in new shares vs financing cost |
+| Ledger | What-if sliders | Change in savings and savings rate |
+
+---
+
+## 7. Assumptions panel
+
+Each module has a consistent "Assumptions" panel listing every assumption in force, its current value, whether it is adjustable and where, and (for fixed ones) why it is fixed. It includes the "not modelled" list:
+
+| Module | Not modelled (draft) |
+|---|---|
+| Portfolio | Fees, taxes, transaction costs, intra-year moves, changing correlations, contributions (until E2) |
+| Vantage DCF | Mid-year discounting, working-capital forecasts, changing margins, dilution |
+| Vantage LBO | Taxes beyond the conversion proxy, minimum cash, multiple debt tranches, dividends to the sponsor |
+| M&A | Target debt, fees, purchase-price allocation, integration costs, synergy phase-in |
+| Ledger | Taxes on withdrawals, Social Security and pensions, salary growth, spending changes in retirement |
+
+---
+
+## 8. Module content inventory
+
+| Module | Keep (good today) | Missing | Wrong today (fix with the corresponding correction) |
+|---|---|---|---|
+| Portfolio | Fat-tail note in Settings; correlation repair note; heatmap legend | Volatility drag, percentiles, rebalancing, nominal vs real, what the frontier line is, Sharpe | "Worst case (5%)" and "Best case (95%)"; "historical" crash replay wording; "efficient frontier" label; "annualizes … below the 7% arithmetic input" benchmark text (update after §2.2 decision) |
+| Vantage Health | Per-metric "meaning" sentences; DuPont intro and driver text; reconciliation messages | Six-field deeper panels; guideline-rating note; sector comparison text; Not meaningful reasons | "Total liabilities exceed total assets … cannot be right" for negative equity; D/E meaning sentence with a negative value ("owes $-116.54"); cash-conversion meaning with losses |
+| Vantage Valuation | Multiple meanings; sector comps medians note; sensitivity intro; terminal-value share warning | WACC, FCFF vs FCFE, EV vs equity (deeper), terminal value condition | "keep below GDP ~3%"; "operating cash flow − capex" labelled as the DCF cash flow; "$…B" |
+| Vantage LBO | Attribution intro | IRR vs MOIC, leverage, conversion and fees explanations | "5-YEAR IRR"; "Entry EBITDA … ~15% D&A add-back" when D&A exists |
+| Vantage Summary | Headline structure | Which basis the verdict used | "Tune these on the Valuation tab" (until fixed) |
+| M&A | Subtitle; bridge labels; break-even notes | EPS, premium, cost of debt, opportunity cost of cash, accretion ≠ value creation | Missing-data cause; "Earnings rise by" |
+| Ledger | Savings-rate bands note; fixed vs variable | Inflation, real vs nominal, sequence risk, success-rate meaning | "run through MonteVue"; "typical" bands presented as norms |
+| Screener | Metric descriptions in the filter list; coverage counts | TTM vs FY, percentile meaning, why some sectors have no comps | Percent filters described only in the empty state |
+
+---
+
+## 9. Writing rules
+
+- Plain words first; define a term the first time it appears in a card.
+- Second person ("you") for the student's actions; describe companies in the third person.
+- Use the actual number in Layer 1 sentences.
+- Never "always" or "never" about markets.
+- No recommendations to buy, sell or hold any real security.
+- Numbers in explanations (e.g. "+20% then −20% leaves 0.96") must be arithmetic examples, not data claims. Data claims need a source.
+- Keep sentence-level consistency with labels (same term for the same thing everywhere: "discount rate (WACC)", not sometimes "required return").
+
+---
+
+## 10. Review checklist
+
+Before content for a metric ships:
+
+- [ ] All six fields present and 1–3 sentences each.
+- [ ] Formula in the content matches the code.
+- [ ] "Not normal when" matches the Not meaningful rules in CALCULATION_SPEC.
+- [ ] No unsourced benchmark presented as fact.
+- [ ] Layer 1 sentence uses the live value and reads correctly for negative, zero and extreme values.
+- [ ] Works with keyboard and screen reader.
+- [ ] Reviewed by someone with finance training.
