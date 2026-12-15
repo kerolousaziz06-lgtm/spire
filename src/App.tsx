@@ -18,7 +18,8 @@ import { Vantage } from './modules/Vantage';
 import { Landing } from './modules/Landing';
 import { Settings } from './modules/Settings';
 import { Mna, DEFAULT_MNA, DEFAULT_MNA_UNITS, type MnaState } from './modules/Mna';
-import { convertCompanyInput, convertMnaState } from './lib/units';
+import { convertCompanyInput, convertMnaState, convertUnits } from './lib/units';
+import { DEFAULT_DCF_ASSUMPTIONS, reviveDcfAssumptions, type DcfAssumptions } from './lib/dcf';
 import { Ledger } from './modules/Ledger';
 import { Screener } from './modules/Screener';
 import { SAMPLE_BUDGET, reviveBudget, type BudgetData } from './lib/budget';
@@ -87,6 +88,12 @@ export default function App() {
   const [profile, setProfile] = usePersistedState<CompanyProfile | null>(
     STORAGE_KEYS.profile, null, (raw) => reviveProfile(raw));
 
+  // The DCF assumptions: one set, read by both the Valuation and Summary
+  // tabs, so the two can never disagree. A normalised starting cash flow
+  // is a statement-scale figure and converts with the unit like the rest.
+  const [dcf, setDcf] = usePersistedState<DcfAssumptions>(
+    STORAGE_KEYS.dcf, DEFAULT_DCF_ASSUMPTIONS, (raw) => reviveDcfAssumptions(raw));
+
   // Saved companies. Each stored input is run through the SAME numeric
   // reviver the live figures use, so a corrupt preset is dropped rather
   // than loaded into the engines.
@@ -140,6 +147,7 @@ export default function App() {
       setCompany(convertCompanyInput(company, from, to));
       setPresets(presets.map((p) => ({ ...p, input: convertCompanyInput(p.input, from, to) })));
       setMna(convertMnaState(mna, from, to));
+      if (dcf.normalizedFcf !== null) setDcf({ ...dcf, normalizedFcf: convertUnits(dcf.normalizedFcf, from, to) });
     }
     setSettings(next);
   }
@@ -169,6 +177,7 @@ export default function App() {
     // Back to the defaults, which are in billions like the default unit.
     setCompany(SAMPLE_INPUT);
     setProfile(null);
+    setDcf(DEFAULT_DCF_ASSUMPTIONS);
     setMna(DEFAULT_MNA);
     // Last, so the two writes above do not survive in storage.
     clearAllPersisted();
@@ -184,6 +193,8 @@ export default function App() {
             onResetInput={() => setCompany(sampleCompany())}
             profile={profile}
             onProfile={setProfile}
+            dcf={dcf}
+            onDcf={setDcf}
             presets={presets}
             onSavePreset={(name) => setPresets(savePreset(presets, name, company))}
             onDeletePreset={(id) => setPresets(deletePreset(presets, id))}

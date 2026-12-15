@@ -47,6 +47,9 @@ jobs:
       - name: Financial ratio correctness (Phase 3D)
         run: npm run verify:ratios
 
+      - name: DCF methodology (Phase 3E)
+        run: npm run verify:dcf
+
       - name: Build
         run: npm run build
 

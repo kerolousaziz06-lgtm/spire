@@ -117,3 +117,16 @@
   line-height: 1.55;
   max-width: 72ch;
 }
+
+/* Phase 3E: value states, optional overrides, year-by-year flows. */
+.val-state-note { font-size: var(--fs-sm); color: var(--text-secondary); margin-top: var(--s3); line-height: 1.5; }
+.val-sens-cell.is-none { background: transparent; color: var(--text-muted); font-weight: 500; }
+.val-overrides { display: flex; gap: var(--s5); flex-wrap: wrap; margin-top: var(--s5); }
+.val-override { display: flex; flex-direction: column; gap: var(--s2); font-size: var(--fs-sm); color: var(--text-secondary); min-width: 220px; }
+.val-override em { color: var(--text-muted); font-style: normal; font-size: var(--fs-xs); }
+.val-derived-note { flex-basis: 100%; line-height: 1.5; }
+.val-years { margin-top: var(--s4); font-size: var(--fs-sm); color: var(--text-secondary); }
+.val-years summary { cursor: pointer; }
+.val-years-table { margin-top: var(--s2); border-collapse: collapse; font-size: var(--fs-sm); }
+.val-years-table th, .val-years-table td { padding: 4px 16px 4px 0; text-align: right; }
+.val-years-table th:first-child, .val-years-table td:first-child { text-align: left; }

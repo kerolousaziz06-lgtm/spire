@@ -37,3 +37,4 @@
 .summary-val-row .is-up { color: var(--gain); }
 .summary-val-row .is-down { color: var(--loss); }
 .summary-val-note { font-size: var(--fs-xs); color: var(--text-muted); margin-top: var(--s3); line-height: 1.5; }
+.summary-verdict--none { background: var(--bg-panel); color: var(--text-secondary); }

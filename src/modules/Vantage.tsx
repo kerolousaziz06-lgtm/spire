@@ -20,6 +20,7 @@ import { type CompanyInput } from '../lib/analysis';
 import { financialGroupOf, type CompanyProfile } from '../lib/financialSector';
 import { PresetBar } from '../components/PresetBar';
 import type { CompanyPreset } from '../lib/presets';
+import type { DcfAssumptions } from '../lib/dcf';
 import './Vantage.css';
 
 type Tab = 'health' | 'valuation' | 'lbo' | 'summary';
@@ -41,6 +42,9 @@ type Props = {
   /** The company the figures came from, when filled from a ticker. */
   profile: CompanyProfile | null;
   onProfile: (p: CompanyProfile | null) => void;
+  /** The DCF assumptions shared by the Valuation and Summary tabs. */
+  dcf: DcfAssumptions;
+  onDcf: (next: DcfAssumptions) => void;
   // Saved companies live in App with the rest of the user's data, so they
   // survive navigating away from this module.
   presets: CompanyPreset[];
@@ -50,13 +54,19 @@ type Props = {
 };
 
 export function Vantage({
-  input, onInput, onResetInput, profile, onProfile,
+  input, onInput, onResetInput, profile, onProfile, dcf, onDcf,
   presets, onSavePreset, onDeletePreset, onRenamePreset, autoFillTicker, onAutoFilled }: Props) {
   // Which company is on screen, if it came from a ticker: its sector for
   // the comps card, and its SIC code, which decides whether bank or insurer
   // rules apply (CALCULATION_SPEC §3.6). Held in App and saved with the
   // figures, so it survives navigation and reloads.
   const group = financialGroupOf(profile?.sic);
+
+  // A normalised cash flow and a tax-rate override belong to one company:
+  // loading another company clears them. The rates and horizon stay.
+  const changeCompany = () => {
+    if (dcf.normalizedFcf !== null || dcf.taxRate !== null) onDcf({ ...dcf, normalizedFcf: null, taxRate: null });
+  };
 
   const [tab, setTab] = useState<Tab>('health');
   const [collapsed, setCollapsed] = useState(false);
@@ -68,8 +78,8 @@ export function Vantage({
         onChange={onInput}
         autoFillTicker={autoFillTicker}
         onAutoFilled={onAutoFilled}
-        onReset={() => { onProfile(null); onResetInput(); }}
-        onTicker={(ticker, sic) => onProfile({ ticker, sic })}
+        onReset={() => { changeCompany(); onProfile(null); onResetInput(); }}
+        onTicker={(ticker, sic) => { changeCompany(); onProfile({ ticker, sic }); }}
         collapsed={collapsed}
         onToggle={() => setCollapsed((c) => !c)}
       />
@@ -83,7 +93,7 @@ export function Vantage({
           <PresetBar
             presets={presets}
             input={input}
-            onLoad={(p) => { onProfile(null); onInput(p.input); }}
+            onLoad={(p) => { changeCompany(); onProfile(null); onInput(p.input); }}
             onSave={onSavePreset}
             onDelete={onDeletePreset}
             onRename={onRenamePreset}
@@ -108,9 +118,9 @@ export function Vantage({
 
         <div className="vantage-content">
           {tab === 'health' && <HealthTab input={input} group={group} />}
-          {tab === 'valuation' && <ValuationTab input={input} ticker={profile?.ticker ?? null} group={group} />}
+          {tab === 'valuation' && <ValuationTab input={input} ticker={profile?.ticker ?? null} group={group} assumptions={dcf} onAssumptions={onDcf} />}
           {tab === 'lbo' && <LboTab input={input} />}
-          {tab === 'summary' && <SummaryTab input={input} group={group} />}
+          {tab === 'summary' && <SummaryTab input={input} group={group} assumptions={dcf} />}
         </div>
       </div>
     </div>

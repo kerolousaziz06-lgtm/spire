@@ -170,7 +170,7 @@ const impliedIrr = Math.pow(lbo2.moic, 1 / SAMPLE_LBO.years) - 1;
 console.log(`LBO 2.0x            IRR ${pct(lbo2.irr)}  MOIC ${f(lbo2.moic)}  MOIC^(1/${SAMPLE_LBO.years})-1 = ${pct(impliedIrr)}  -> ${check('LBO 2.0x IRR equals MOIC^(1/years)-1', Math.abs(lbo2.irr - impliedIrr) < 1e-6)}`);
 console.log(`LBO leverage        2.0x IRR ${pct(lbo2.irr)} -> 5.0x IRR ${pct(lbo5.irr)}   (CLAUDE.md: 13.6% -> 20.6%)`);
 const dcf = runDcf({ baseFcf: 100, growth: 0.08, years: 10, terminalGrowth: 0.025, discountRate: 0.09, netDebt: 200, sharesOutstanding: 100, sharePrice: 30 });
-console.log(`DCF                 EV ${f(dcf.enterpriseValue)}  equity ${f(dcf.equityValue)}  perShare ${f(dcf.intrinsicPerShare)}  finite=${check('DCF intrinsic value per share is finite', Number.isFinite(dcf.intrinsicPerShare))}`);
+console.log(`DCF                 EV ${f(dcf.enterpriseValue ?? NaN)}  equity ${f(dcf.equityValue ?? NaN)}  perShare ${f(dcf.intrinsicPerShare ?? NaN)}  finite=${check('DCF intrinsic value per share is finite', Number.isFinite(dcf.intrinsicPerShare))}`);
 
 console.log('\n' + '='.repeat(74));
 console.log('B. Is the correlation matrix positive definite?');

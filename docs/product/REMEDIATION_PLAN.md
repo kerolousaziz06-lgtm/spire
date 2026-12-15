@@ -1,6 +1,6 @@
 # Spire remediation plan
 
-**Status:** Phase 2 plan. Phase 1a (test foundation, Phase 3A), Phase 1b (pipeline data integrity, Phase 3B), Phase 1c (input parsing, units and dates, Phase 3C) and Phase 1d (ratio correctness, Phase 3D) are implemented on a feature branch, not yet merged; the Phase 3B dataset is verified on an isolated candidate and not yet published. Everything else is not implemented. Coverage and scaling: [DATA_COVERAGE_SPEC.md](../finance/DATA_COVERAGE_SPEC.md). Finding IDs (D1, V1, M1 …) refer to the Phase 1 audit (`SPIRE-PHASE-1-AUDIT.md`). Formulas live in [CALCULATION_SPEC.md](../finance/CALCULATION_SPEC.md); tests in [TESTING_STRATEGY.md](../finance/TESTING_STRATEGY.md); product decisions in [PRODUCT_SPEC.md](PRODUCT_SPEC.md).
+**Status:** Phase 2 plan. Phase 1a (test foundation, Phase 3A), Phase 1b (pipeline data integrity, Phase 3B), Phase 1c (input parsing, units and dates, Phase 3C), Phase 1d (ratio correctness, Phase 3D) and Phase 2a–2b (DCF methodology, Phase 3E) are implemented on a feature branch, not yet merged; the Phase 3B dataset is verified on an isolated candidate and not yet published. Everything else is not implemented. Coverage and scaling: [DATA_COVERAGE_SPEC.md](../finance/DATA_COVERAGE_SPEC.md). Finding IDs (D1, V1, M1 …) refer to the Phase 1 audit (`SPIRE-PHASE-1-AUDIT.md`). Formulas live in [CALCULATION_SPEC.md](../finance/CALCULATION_SPEC.md); tests in [TESTING_STRATEGY.md](../finance/TESTING_STRATEGY.md); product decisions in [PRODUCT_SPEC.md](PRODUCT_SPEC.md).
 
 **Gate rule.** Items marked **Needs approval** in CALCULATION_SPEC are not implemented until the product owner approves the recommended option. Items marked **Needs investigation** are not implemented until the investigation is recorded in the relevant spec.
 
@@ -56,6 +56,7 @@ Each item: **Finding · Issue · Principle · Intended behaviour · Files and de
 - **Intended behaviour:** CALCULATION_SPEC §4.2–4.5 documents both. **Recommended (Needs approval):** FCFF = OCF + Interest × (1 − t) − Capex, discounted at WACC, minus net debt. Tax rate, missing-interest and negative-base rules also need approval (§4.4, §4.5).
 - **Files and dependencies:** `src/lib/dcf.ts` (input type gains interest and tax rate, or receives a precomputed FCFF), `src/modules/ValuationTab.tsx`, `src/modules/SummaryTab.tsx`. Depends on approval, on the value states (§1.1) and on A13 (units).
 - **Tests:** T-V7: hand-computed FCFF case; reconciliation that FCFF − after-tax interest = OCF − capex; negative base produces Not meaningful; zero-debt company gives identical FCFF and old FCF.
+- **Status (Phase 3E): implemented** (CALCULATION_SPEC §4.9; `verify:dcf` sections A–D).
 
 ### A5. DCF terminal-value edge cases
 
@@ -65,6 +66,7 @@ Each item: **Finding · Issue · Principle · Intended behaviour · Files and de
 - **Intended behaviour:** CALCULATION_SPEC §4.6–4.7. Not defined when WACC ≤ g; grid cells show "n/a"; minimum spread and single fair-value band **need approval**.
 - **Files and dependencies:** `src/lib/dcf.ts` (`runDcf`, `dcfSensitivity`), `src/modules/ValuationTab.tsx`. Independent of A4 and can land first.
 - **Tests:** T-V8: r = g, r < g, and r − g = 1e-12 all return Not defined (or the approved minimum-spread behaviour); grid at slider extremes contains no non-finite or absurd values; one constant drives both verdict and grid colours.
+- **Status (Phase 3E): implemented** (no minimum spread; narrow spreads disclosed; ±15% band; `verify:dcf` sections E–H).
 
 ### A6. LBO debt repayment, excess cash and negative cash flow
 
@@ -318,12 +320,14 @@ Each phase is small and single-purpose. A phase is done only when its tests pass
 - **Dependencies:** 1d (value states). Approval: minimum spread, band width.
 - **Done when:** no grid cell is non-finite or absurd at any slider combination.
 - **Tests:** T-V8, T-V9.
+- **Status (Phase 3E): done.**
 
 **2b. DCF methodology** (A4) and Summary consistency (V10)
 - **Implements:** FCFF (once approved); tax rate rule; missing-interest and negative-base rules; DCF assumptions lifted to shared state so the Summary uses them.
 - **Dependencies:** 2a; **approval of CALCULATION_SPEC §4.3–4.5**. Do not start without it.
 - **Done when:** hand-computed FCFF case matches; Summary and Valuation show the same value.
 - **Tests:** T-V7, T-V10.
+- **Status (Phase 3E): done.** Assumptions are persisted (`vantage.dcf`); company-specific overrides (normalised cash flow, tax rate) clear when another company is loaded.
 
 **2c. LBO** (A6, A7)
 - **Implements:** cash accumulation; shortfall method; limited-liability returns; reconciling attribution; EBITDA from D&A; dynamic label; visible assumptions.
@@ -409,3 +413,13 @@ Issues found while doing a phase, outside that phase's scope. Each item names th
 - **Valuation tab for companies without capex or cash** (JPM): the whole tab, multiples included, waits for the DCF inputs. The multiples could be shown on their own.
 - **Peer-group methodology and percentile display** (PRODUCT_SPEC P4): small samples are now descriptive only; showing in-sector percentiles in the UI and a peer-group method remain for the educational and peer phases.
 - **Benchmark for beta:** an index series (or a cap-weighted universe return) would allow a conventional market beta; the current measure is labelled for what it is.
+
+**Found in Phase 3E (DCF methodology):**
+- **Income-tax expense in the pipeline.** At the default assumptions the DCF asks for a tax rate for 36 committed companies: 30 derive a negative rate from `(OI − I − NI)/(OI − I)` (non-operating gains, e.g. AMZN −34.9%, regulated utilities); the other 6 have a pre-tax loss or lack operating or net income. Collecting `IncomeTaxExpenseBenefit` and pre-tax income would replace the proxy (also ROIC, §3.3).
+- **Interest expense coverage.** 17 committed companies with debt have no interest figure (AAPL among them), so their DCF waits for one. Resolver coverage of interest concepts, or interest paid from the cash flow statement, would close most of it.
+- **Working-capital change and a true EBIT-based FCFF** need two balance sheets; the OCF-based approximation carries one year's working-capital swing and stock-based pay forward.
+- **Cash and capital structure:** short-term investments, leases, minority interests, preferred stock and pensions are not in the bridge (the approved inputs are total debt and cash and equivalents); diluted shares are not available.
+- **Per-company DCF assumptions** (PRODUCT_SPEC: keyed to the company or preset) and named scenarios: one active set is persisted; overrides clear on a company change.
+- **Valuation for banks and insurers** (dividend discount or excess-return model) and a DCF for brokers whose debt is operating.
+- **Mid-year discounting, a fade from explicit growth to terminal growth, and a normalised-margin build** were left out to keep the model unchanged beyond the corrections.
+- **Valuation tab when the DCF is not available:** the multiples card is unaffected, but the sensitivity grid and build-up are hidden; an explanatory layout belongs to the educational phase.

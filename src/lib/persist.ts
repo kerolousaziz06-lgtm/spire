@@ -64,6 +64,7 @@ export const STORAGE_KEYS = {
   portfolio: `${PREFIX}:montevue.portfolio`,
   company: `${PREFIX}:vantage.company`,
   profile: `${PREFIX}:vantage.profile`,
+  dcf: `${PREFIX}:vantage.dcf`,
   settings: `${PREFIX}:settings`,
   presets: `${PREFIX}:vantage.presets`,
   mna: `${PREFIX}:mna.deal`,

@@ -300,7 +300,7 @@ Product decision: show absolute performance alongside industry-relative and hist
 
 ### 3.8 Summary verdict (V10)
 
-**Status: Specified.** The Summary must use the same DCF inputs as the Valuation tab (shared state; see PRODUCT_SPEC persistence) and display the inputs it used. If the DCF result is Not defined or Not meaningful, the Summary reports "valuation not available" rather than inventing a verdict.
+**Status: Implemented in Phase 3E** (shared persisted assumptions; §4.9). The Summary must use the same DCF inputs as the Valuation tab (shared state; see PRODUCT_SPEC persistence) and display the inputs it used. If the DCF result is Not defined or Not meaningful, the Summary reports "valuation not available" rather than inventing a verdict.
 
 ---
 
@@ -308,9 +308,11 @@ Product decision: show absolute performance alongside industry-relative and hist
 
 Files: `src/lib/dcf.ts`, `src/modules/ValuationTab.tsx`, `src/modules/SummaryTab.tsx`.
 
+**Phase 3E status (implemented on the feature branch):** the recommendations in §4.3–4.8 are implemented as approved, in `src/lib/dcf.ts` (`valueCompany`, `fcffFromStatements`, `runDcf`, `dcfSensitivity`, `classify`), tested by `npm run verify:dcf` (120 assertions). §4.9 records the rules as built and the before/after values.
+
 ### 4.1 The methodological problem (V7)
 
-**Current behaviour:** `baseFcf = max(0, OCF − capex)` is discounted at a rate labelled WACC, and net debt is then subtracted to reach equity value.
+**Behaviour before Phase 3E:** `baseFcf = max(0, OCF − capex)` is discounted at a rate labelled WACC, and net debt is then subtracted to reach equity value.
 
 Under US GAAP, interest paid is included in operating cash flow, so `OCF − capex` is a cash flow **after** payments to lenders. It is close to free cash flow to equity (FCFE), missing only net borrowing. Discounting it at a WACC and then subtracting net debt charges for debt twice: once through the interest already deducted, and again through the debt subtracted. The clamp at zero also hides negative cash flows.
 
@@ -329,7 +331,7 @@ Under US GAAP, interest paid is included in operating cash flow, so `OCF − cap
 
 Both are valid if applied consistently. The current implementation mixes them.
 
-### 4.3 Recommendation: FCFF (Needs approval)
+### 4.3 Recommendation: FCFF (approved; implemented in Phase 3E)
 
 **Recommended method:**
 
@@ -346,9 +348,9 @@ Value per share = Equity / Shares
 
 Reasons: it matches the existing UI (WACC slider, EV → equity bridge), it connects to EV/EBITDA and the LBO, and Spire has all its inputs except a tax rate. FCFE would need net borrowing, which the pipeline does not collect.
 
-**Do not implement any DCF change until this recommendation is approved.**
+Approved for Phase 3E. The terminal value uses the first terminal year's FCFF, `FCFF_N × (1 + g_∞)`, over `WACC − g_∞`. The textbook build `EBIT × (1 − t) + D&A − capex − ΔNWC` is not used: Spire holds one year of balances, so the working-capital change is not available. The OCF-based approximation is disclosed as such in the Valuation tab.
 
-### 4.4 Tax rate for the FCFF add-back (Needs approval)
+### 4.4 Tax rate for the FCFF add-back (option c, implemented in Phase 3E)
 
 Spire has no income-tax-expense field. Options:
 
@@ -362,14 +364,14 @@ Add income-tax expense to the pipeline later (§3.3) to replace (a).
 
 ### 4.5 Missing interest expense and negative starting cash flow
 
-**Needs approval.**
+**Implemented in Phase 3E as recommended:** interest is taken as zero only when reported debt is exactly zero (disclosed); otherwise the DCF is Not available until interest is entered. A negative starting FCFF is kept and shown as model arithmetic, with the valuation Not meaningful and the normalised starting cash flow input offered.
 
 - **Interest expense missing** (e.g. AAPL in current data): FCFF cannot be computed exactly. Options: (i) show the DCF as Not available until interest expense is entered; (ii) assume zero interest with a visible warning. Recommendation: (ii) only when total debt is zero or missing; otherwise (i).
 - **Negative starting FCFF:** a constant-growth projection from a negative base projects growing losses, and the clamp to zero hides this. Remove the clamp. Recommendation: mark the DCF Not meaningful with the reason, and offer a "normalised starting cash flow" input so the student can enter their own estimate explicitly.
 
 ### 4.6 Terminal value edge cases (V8)
 
-**Status: Specified (rules); minimum spread needs approval.**
+**Status: Implemented in Phase 3E.** No minimum spread is imposed: rates within 1e-9 of each other are treated as equal (floating-point equality only; WACC 0.05 − 0.02 and g 0.02 + 0.01 differ by 2e-18 and produced 3.4 × 10¹⁸ per share on the sample company). A spread below 2 points is disclosed with the terminal multiple and the effect of a half-point lower discount rate. Grid cells where WACC ≤ g show "n/d" (Not defined, the state vocabulary of §1.1) with the reason on hover.
 
 - The Gordon growth formula is defined only when `WACC > g_∞`. When `WACC ≤ g_∞`, the terminal value is **Not defined**, and so are EV, equity value and value per share. The current behaviour (silently setting TV = 0) must be removed.
 - Sensitivity grid cells where `WACC ≤ g_∞` show "n/a" with a tooltip, not a number.
@@ -378,11 +380,30 @@ Add income-tax expense to the pipeline later (§3.3) to replace (a).
 
 ### 4.7 Verdict bands (V9)
 
-**Status: Needs approval.** The hero verdict uses ±15% around the price; the sensitivity grid colours use ±10%. One shared constant must drive both. Neither value is sourced; both are conventions. Recommendation: use one value and display it ("within ±X% of the price counts as fair").
+**Status: Implemented in Phase 3E with ±15%** (`FAIR_BAND`; boundaries inclusive, so exactly +15% or −15% is "near the price", with a 1e-9 floating-point allowance). One `classify()` drives the Valuation headline, every grid cell and the Summary. The band is displayed and described as illustrative, not a recommendation. No classification without a value per share and a positive price. The hero verdict uses ±15% around the price; the sensitivity grid colours use ±10%. One shared constant must drive both. Neither value is sourced; both are conventions. Recommendation: use one value and display it ("within ±X% of the price counts as fair").
 
 ### 4.8 Display (V16)
 
-**Status: Formatter implemented in Phase 3C (§8.2); the hint wording is not changed.** All DCF money figures use the shared formatter with the display unit and currency. The terminal-growth hint must not say "keep below GDP ~3%" without stating whether it means real or nominal GDP. Recommendation: "Long-run growth above the economy's growth rate cannot last forever", with the deeper explanation discussing real vs nominal.
+**Status: Formatter implemented in Phase 3C (§8.2); hint wording changed in Phase 3E** ("growth forever after the projection; above the economy's long-run growth it cannot last"). All DCF money figures use the shared formatter with the display unit and currency. The terminal-growth hint must not say "keep below GDP ~3%" without stating whether it means real or nominal GDP. Recommendation: "Long-run growth above the economy's growth rate cannot last forever", with the deeper explanation discussing real vs nominal.
+
+### 4.9 Rules as built (Phase 3E)
+
+| Case | Result |
+|---|---|
+| FCFF | `OCF + Interest × (1 − t) − Capex`. Reconciles: FCFF − after-tax interest = OCF − capex (the pre-3E flow). Interest negative (net interest income): its after-tax amount is subtracted, because cash is added in the bridge |
+| Tax rate | User rate if entered (0 ≤ t < 1); else derived `(OI − I − NI)/(OI − I)` if in [0, 1); else Not available, asking for a rate. Not needed when interest is 0 |
+| Interest blank | Debt exactly 0: taken as 0, disclosed. Otherwise Not available |
+| OCF, capex, debt, cash blank | Not available, naming the fields; never read as 0 |
+| Normalised starting cash flow | The user's figure replaces the approximation, labelled as the user's estimate, with the approximation shown beside it; converted with the display unit |
+| Starting FCFF < 0 | Projection and arithmetic shown, no clamp; valuation Not meaningful, no value per share or classification |
+| WACC ≤ g (within 1e-9) | Terminal value, EV, equity value and value per share Not defined |
+| Equity value < 0 | Shown as the model result; value per share Not meaningful, explaining limited liability; no classification |
+| Shares blank / ≤ 0 | EV and equity value shown; value per share Not available / Not meaningful |
+| Price blank / ≤ 0 | Value per share shown; no upside or classification |
+| Banks and insurers (§3.6) | Enterprise DCF Not meaningful, with the reason. Brokers keep the DCF |
+| Summary | `valueCompany` on the same persisted assumptions as the Valuation tab; prints them; "Valuation not available" with the reason otherwise |
+
+**Before and after (sample company, defaults 8% / 10 years / 2.5% / 9%):** starting cash flow 108.0 → 111.16 (after-tax interest 3.16 added back); value per share $164.68 → $169.64 (−28.4% → −26.2% vs $230). Operating cash flow −40: $−5.07 per share, "Overvalued" → Not meaningful (EV −1,119 shown as arithmetic). WACC 3% with g 4%: $88.01 with the terminal value silently dropped → Not defined. Price 0: "Fair" at 0% → no comparison. Committed data at the defaults: MCD $198.61 → $242.01, MSFT $190.83 → $200.08 per share. Grid colours moved from ±10% to the headline's ±15%.
 
 ---
 

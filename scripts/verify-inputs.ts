@@ -173,7 +173,7 @@ say('company: shares scale with money, so market cap keeps its dollar value',
     sharesOutstanding: c.sharesOutstanding as number, sharePrice: c.sharePrice as number });
   const x = dcf(SAMPLE_INPUT), y = dcf(S);
   say('DCF value per share unchanged; enterprise value x1000 (same dollars)',
-    close(x.intrinsicPerShare, y.intrinsicPerShare, 1e-10) && close(y.enterpriseValue, x.enterpriseValue * 1000, 1e-10));
+    close(x.intrinsicPerShare!, y.intrinsicPerShare!, 1e-10) && close(y.enterpriseValue!, x.enterpriseValue! * 1000, 1e-10));
 }
 display({ units: 'billions' });
 {
