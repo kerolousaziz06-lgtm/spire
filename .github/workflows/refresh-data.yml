@@ -134,6 +134,13 @@ jobs:
       - name: Verify the app still builds with the new data
         run: npm run build
 
+      # The financial engines must pass their verification suite before any
+      # refreshed data is published. A failing assertion exits non-zero,
+      # which fails this job here, so the commit step below never runs.
+      # This checks the engines, not the refreshed files themselves.
+      - name: Verify the financial engines
+        run: npm run verify:math
+
       - name: Commit if anything changed
         run: |
           git config user.name  "github-actions[bot]"

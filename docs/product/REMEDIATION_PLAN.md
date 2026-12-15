@@ -1,6 +1,6 @@
 # Spire remediation plan
 
-**Status:** Phase 2 plan. Nothing here is implemented. Finding IDs (D1, V1, M1 …) refer to the Phase 1 audit (`SPIRE-PHASE-1-AUDIT.md`). Formulas live in [CALCULATION_SPEC.md](../finance/CALCULATION_SPEC.md); tests in [TESTING_STRATEGY.md](../finance/TESTING_STRATEGY.md); product decisions in [PRODUCT_SPEC.md](PRODUCT_SPEC.md).
+**Status:** Phase 2 plan. Phase 1a (test foundation) is implemented locally (Phase 3A); everything else is not implemented. Finding IDs (D1, V1, M1 …) refer to the Phase 1 audit (`SPIRE-PHASE-1-AUDIT.md`). Formulas live in [CALCULATION_SPEC.md](../finance/CALCULATION_SPEC.md); tests in [TESTING_STRATEGY.md](../finance/TESTING_STRATEGY.md); product decisions in [PRODUCT_SPEC.md](PRODUCT_SPEC.md).
 
 **Gate rule.** Items marked **Needs approval** in CALCULATION_SPEC are not implemented until the product owner approves the recommended option. Items marked **Needs investigation** are not implemented until the investigation is recorded in the relevant spec.
 
@@ -249,6 +249,7 @@ Each phase is small and single-purpose. A phase is done only when its tests pass
 - **Dependencies:** none.
 - **Done when:** a deliberately broken formula on a scratch branch fails CI; the current code passes.
 - **Test before proceeding:** run the harness locally and in CI; confirm the same PASS count as before (no check removed).
+- **Status (Phase 3A):** implemented and verified locally: 120 baseline checks preserved, 3 post-repair checks added (123), exit codes proven for pass, failure, exception and a removed check. **Open:** the "fails CI" criterion needs the change pushed and a run observed on GitHub; that has not happened yet. Details in [TESTING_STRATEGY.md §3](../finance/TESTING_STRATEGY.md#3-ci-requirements).
 
 **1b. Pipeline data integrity** (A1, A11, A12 pipeline parts)
 - **Implements:** staleness guard in `ttm`; `negative_equity` flag and NULL D/E and ROE; CAGR gap check; `flows_as_of` export; a publish-blocking consistency check between `screener.json` and company files.

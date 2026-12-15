@@ -1,6 +1,6 @@
 # Spire testing strategy
 
-**Status:** Phase 2. Describes how every financial correction in [REMEDIATION_PLAN.md](../product/REMEDIATION_PLAN.md) is verified. Nothing here is implemented yet.
+**Status:** Phase 2 plan, with §3 items 1–3 (REMEDIATION_PLAN Phase 1a) implemented in Phase 3A. Everything else here is not implemented yet.
 
 **Non-negotiable rules**
 1. No existing check is removed or weakened to make a change pass.
@@ -15,12 +15,12 @@
 | Item | Finding |
 |---|---|
 | Math harness | `scripts/verify-math.ts`, run by `npm run verify:math` (esbuild bundle to `node_modules/.cache/verify-math.mjs`, then node). Seeded PRNG. Sections A–L: verified benchmarks (A), correlation matrix validity (B–E), settings (F), M&A (G), multiples (H), ROIC (I), personal finance (J–K), screener (L). |
-| Pass/fail | Each check **prints** "PASS" or "FAIL". The script **never exits with a non-zero code** on a FAIL (no `process.exit`; one `throw` only for a null DuPont result). A CI step running it today would always succeed. |
-| Expected "FAIL" text | Section B prints `strictCholesky=FAIL` for six portfolio sizes (n = 8..13). These are a diagnostic of the matrix **before** repair, not failures; the real assertion is that strict Cholesky failures after repair are zero. |
-| CI | `.github/workflows/refresh-data.yml` runs weekly (cron) and on manual dispatch. It runs `npm run build` only. There is no workflow on push or pull request. |
+| Pass/fail | Since Phase 3A every assertion goes through `check()` (`scripts/verify/harness.ts`), is counted by name, and sets the exit code (see §3). Before Phase 3A each check only printed "PASS" or "FAIL" and the script always exited 0. |
+| Diagnostics | Section B prints the strict Cholesky result for the **raw, pre-repair** matrix at each size. For n = 8..13 it is `not PD`; this is expected and labelled as a diagnostic. The assertions are in section D: zero repaired matrices non-PSD, zero strict Cholesky failures after repair, zero negative equal-weight variances. Before Phase 3A this line printed `strictCholesky=FAIL` and the section D counts were printed but not asserted. |
+| CI | `.github/workflows/verify.yml` (added in Phase 3A) runs on every push and pull request. `.github/workflows/refresh-data.yml` runs weekly and on manual dispatch, and since Phase 3A runs `verify:math` before it commits data. |
 | Test frameworks | None installed. `puppeteer-core` is a dev dependency (needs a separately installed Chrome to run). |
 | Not covered | `retirement.ts`, frontier geometry, number parsing, `tickerFetch.ts`, `mapCompany.ts`, SQL views, Python ingest, all UI interaction, all edge cases listed in the audit. |
-| Last run | Phase 1: every check passed; `tsc -b` clean. |
+| Last run | Phase 3A, locally: 123 assertions, 123 passed, exit 0; harness self-test exit 0; `tsc -b` clean; `npm run build` succeeded. Not yet observed on GitHub Actions. |
 
 ---
 
@@ -28,7 +28,7 @@
 
 | Decision | Recommendation | Status |
 |---|---|---|
-| Keep the harness pattern for financial math | Yes. Add a small `check(name, condition, detail)` helper inside `verify-math.ts` that prints as today, counts failures, and exits non-zero at the end. No new dependency. | Specified |
+| Keep the harness pattern for financial math | Yes. A small `check(name, condition, passText, failText)` helper that prints as today, counts failures, and exits non-zero at the end. No new dependency. | **Done (Phase 3A)**, in `scripts/verify/harness.ts` |
 | Split the harness into files per area | Yes, once it grows (one entry script importing `verify/portfolio.ts`, `verify/vantage.ts`, …). Same runner, same output. | Specified |
 | Add a unit-test framework (e.g. Vitest) | Optional. Would be a new dependency. | **Needs approval** |
 | Browser tests | Use the existing `puppeteer-core` with a Chrome provided by the CI runner, or adopt a framework such as Playwright (new dependency). | **Needs approval and investigation** (Chrome availability on the runner) |
@@ -43,6 +43,62 @@
 2. **Add a workflow on push and pull request** that runs `npm ci`, `npx tsc -b`, `npm run verify:math`, and `npm run build`.
 3. **Add `npm run verify:math` to the weekly data workflow**, after the export and before the commit step, together with the data validation in §4.5. A failure blocks the data commit.
 4. Browser tests (once approved) run on pull requests only, not in the weekly data job.
+
+Items 1–3 are implemented (Phase 3A). The data validation in §4.5 that item 3 pairs with is **not** implemented yet (Phase 3B). Item 4 is not started.
+
+### 3.1 How pass and fail are decided
+
+- An **assertion** is a call to `check(name, condition)` from `scripts/verify/harness.ts`. It records the result under the current section and returns the text printed inline (`PASS`/`FAIL` or a more specific label). Only a literal `true` passes, so a `NaN`, `undefined` or other non-boolean result counts as a failure.
+- A **diagnostic** is any other printed line: values, tables, the pre-repair Cholesky scan in section B, the benchmark comparisons in section A. Diagnostics cannot fail a run, and an assertion cannot be hidden in one.
+- At the end the script prints a per-section summary, the total, the number passed and failed, the name of every failed assertion, and `RESULT: PASS` or `RESULT: FAIL`.
+- **Exit codes** of `npm run verify:math`:
+
+  | Code | Meaning |
+  |---|---|
+  | 0 | Every assertion passed and at least `MIN_ASSERTIONS` ran |
+  | 1 | An assertion failed, or fewer than `MIN_ASSERTIONS` ran (a check was removed or skipped) |
+  | 2 | An unexpected exception stopped verification before it finished |
+
+- `MIN_ASSERTIONS` is set in `scripts/verify-math.ts` (123). Raise it when checks are added. Lowering it is the same as removing a check, and rule 1 applies.
+
+### 3.2 Running it locally
+
+```bash
+npm ci
+npx tsc -b
+npm run verify:harness   # the harness's own exit-code logic
+npm run verify:math      # the financial verification suite
+npm run build
+```
+
+Check the result with `echo $?` after `npm run verify:math`: it should print 0. `tsc -b` does not type-check `scripts/` (tsconfig includes `src` only); esbuild bundles the scripts without type-checking.
+
+### 3.3 In CI
+
+- `.github/workflows/verify.yml` runs on every push and pull request with read-only permissions and no secrets. Its steps are `npm ci`, `npx tsc -b`, `npm run verify:harness`, `npm run verify:math` and `npm run build`, in that order. Any non-zero exit fails the job, and no step uses `continue-on-error`.
+- `.github/workflows/refresh-data.yml` runs `npm run verify:math` after the export, the company-count guard and the build, and immediately before "Commit if anything changed". A failure stops the job, so refreshed data is not committed. The existing ingestion, schedule, database setup, export, count guard and the `continue-on-error` on the two optional price and market fetches are unchanged.
+
+### 3.4 How failure detection was proven (Phase 3A)
+
+Using temporary copies of `verify-math.ts` outside the repository (deleted afterwards, nothing committed):
+
+| Case | Change in the copy | Exit | Output |
+|---|---|---|---|
+| Control | none | 0 | `RESULT: PASS` |
+| Failing assertion | DuPont tolerance comparison inverted | 1 | names `DuPont factors multiply back to reported ROE` |
+| Exception | `throw` inserted at the start of section G | 2 | `VERIFICATION ABORTED`, 21 assertions had run |
+| Removed check | one screener assertion deleted | 1 | `TOO FEW ASSERTIONS: 122 ran, at least 123 expected` |
+
+`npm run verify:harness` (`scripts/verify-harness-selftest.ts`) repeats the pass, fail, minimum-count, non-boolean and diagnostic cases on every CI run, so the suite itself never needs to contain a failing check.
+
+### 3.5 Remaining limitations
+
+- **Remote CI not yet observed.** Everything above was run locally (node 26, and the bundled suite on node 24). The workflows run node 20, and they have not run on GitHub yet. REMEDIATION_PLAN 1a's "fails CI on a scratch branch" criterion stays open until they do.
+- **Section A benchmarks are printed, not asserted.** The 6.03% annualized return, the LBO 13.65% → 20.64% IRRs and the 2008 trough figures are shown next to the CLAUDE.md values but no `check()` compares them. The default-mix trough prints −39.30% against a CLAUDE.md note of −23%. Turning these into assertions needs the expected values confirmed first (§6).
+- **One soft comparison.** In section K, "overall rate differs from the mean of monthly rates" prints `inconclusive` instead of failing when the two coincide. It was a diagnostic before Phase 3A and stays one.
+- **The weekly job checks the engines, not the data.** `verify:math` uses fixtures and does not read `public/data`. Validating the refreshed files is §4.5 (Phase 3B).
+- **`scripts/` is not type-checked** by `tsc -b`.
+- The engine coverage gaps listed in §1 ("Not covered") are unchanged.
 
 ---
 

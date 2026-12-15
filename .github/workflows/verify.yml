@@ -1,0 +1,42 @@
+name: Verify
+
+# Every push and pull request: type-check, run the financial verification
+# suite, and build. Any failing step fails the run; nothing here is allowed
+# to continue on error.
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Type-check
+        run: npx tsc -b
+
+      - name: Harness self-test (a failing assertion must fail the run)
+        run: npm run verify:harness
+
+      - name: Financial verification
+        run: npm run verify:math
+
+      - name: Build
+        run: npm run build
