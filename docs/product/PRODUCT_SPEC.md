@@ -103,7 +103,8 @@ These are the working decisions. Each lists the technical implication and anythi
 **Implications**
 - No change to `ingest/tickers.txt` in the near term.
 - Fix stale TTM figures and add pipeline validation first (CALCULATION_SPEC §9).
-- Sector coverage gaps (Real Estate 1 company, Basic Materials 3, FISV with no sector) are documented and shown to users as small peer counts. Rebalancing the universe is a later decision.
+- Sector coverage gaps (Real Estate 1 company, Basic Materials 3, FISV with no sector) are documented. Every sector statistic exports its eligible count, and those from 3–9 companies are flagged `small_sample`: descriptive only, never called representative, never used for a strong/weak rating. Showing the count in the interface is Phase 3D.
+- Expansion is planned as Phase 3I (REMEDIATION_PLAN 1e; DATA_COVERAGE_SPEC): staged growth towards S&P 500 coverage and beyond, only with evidence-based concept mapping, incremental retrieval and per-company quarantine, and without relaxing any integrity rule.
 
 ### 2.7 Accounting Lab
 
@@ -189,6 +190,9 @@ Detailed module specifications: REMEDIATION_PLAN §C.
   - *Estimated / assumed*: an assumption or proxy (e.g. LBO cash conversion, DCF growth).
 - **Sample data** (the Vantage sample company, the Ledger sample month, the default portfolio) is labelled as sample data on screen.
 - **No invented data.** Benchmarks, thresholds and historical figures are either sourced or labelled as conventions or illustrations.
+- **Missing is not zero.** A figure a company does not report is shown as unavailable with its reason, never as 0. A zero is shown only when reported, or (planned) when the filing's own statement says so and has been reviewed.
+- **Where a figure comes from.** When a figure is not the filer's primary tag (a compatible replacement, a component sum, or consolidated income verified against the filer's own EPS), the data carries the tag, the method and the evidence.
+- **Stale prices are not current.** If market data cannot be fetched for at least 95% of companies, the weekly refresh publishes nothing and the previous dataset stays, with its own dates.
 
 ---
 
@@ -210,7 +214,7 @@ Detailed module specifications: REMEDIATION_PLAN §C.
 | P1 | Default inflation value and its source | Ledger, Portfolio |
 | P2 | Naming pattern for Vantage and Ledger | Navigation |
 | P3 | How the Summary verdict combines guideline, sector and history | Vantage |
-| P4 | Whether to show percentiles for sectors with fewer than, say, 5 peers (current pipeline minimum is 3) | Vantage, Screener |
+| P4 | Whether to show percentiles for sectors with fewer than, say, 5 peers (current pipeline minimum is 3; 3–9 flagged as small samples since Phase 3B) | Vantage, Screener |
 | P5 | Historical data source and licence for crash scenarios and the historical risk mode | Portfolio |
 | P6 | Whether scenario sharing (URLs) is wanted, which requires routing | All |
 | P7 | Whether the Accounting Lab should connect to Vantage (e.g. load a real company's statements) or stay self-contained at first | Accounting Lab |

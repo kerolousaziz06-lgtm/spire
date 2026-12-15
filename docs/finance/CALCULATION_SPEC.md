@@ -580,30 +580,78 @@ Files: `src/components/InputSidebar.tsx`, `src/lib/format.ts`, `src/lib/tickerFe
 
 Files: `ingest/schema.sql`, `ingest/analytics.sql`, `ingest/resolver.py`, `ingest/export_analytics.py`, `api/_lib/mapCompany.ts`, `src/lib/screener.ts`, `src/modules/Screener.tsx`.
 
-### 9.1 Stale TTM figures (D1)
+### 9.1 Staleness, TTM integrity and the resolver (D1)
 
-**Status: Specified (guard); root cause needs investigation.**
+**Status: Implemented in Phase 3B** (pipeline and company files; verified on an isolated candidate dataset, not yet published).
 
-**Current behaviour:** the `ttm` view sums the latest four quarters for each concept with no limit on how old they are. `mapCompany.ts` blanks any figure more than `STALE_DAYS = 400` days behind the rest of the filing; the Screener does not. 47 metric/company cases were found (e.g. MA net income from 2014, AVGO from 2019).
+**Root causes found** (all 47 audit cases and the 64 related stale inputs traced to the filings, SEC data of 2026-12-15):
 
-**Intended behaviour:**
+1. **Non-statement filings kept legacy tags current.** Proxy statements (DEF 14A, pay-versus-performance tables) tag the year's net income as `NetIncomeLoss`. MA, CAT, BKNG and THC stopped using that tag in their 10-Qs in 2011–2014, but the proxy fact made it the newest candidate, so TTM was built from 2011–2014 quarters. 8-K exhibits did the same for STT's D&A.
+2. **A tag current for annual figures only.** ABBV keeps `RevenueFromContractWithCustomer…` in its 10-K but reports quarters under `Revenues`; the resolver judged freshness on any period, so the tag with 2018 quarters won.
+3. **The only mapped tag was discontinued.** `GrossProfit` (30 cases), `OperatingIncomeLoss` (10), `PaymentsToAcquirePropertyPlantAndEquipment` (8). No compatible tag exists in the filings for most of these; they stay unavailable unless derivable (gross profit = revenue − cost of revenue).
+4. **No staleness rule in the SQL.** The `ttm` view and `company_metrics` used any four quarters, however old.
+5. **Component sums mixed periods.** `_sum_components` grouped by period end only. A 10-Q reports the quarter and the year to date with the same end, so a three-month depreciation could be added to a nine-month amortisation (MSFT TTM D&A was 39,000M; the filings give 42,600M).
 
-1. The screener's flows apply the same staleness rule as `mapCompany.ts`: a concept is excluded when its `as_of` is more than 400 days behind the company's reference date. The reference date must be defined identically in both places (the definition in `mapCompany.ts` is authoritative). One shared constant, documented in both files.
-2. Excluded concepts produce NULL, so dependent ratios (P/E, margins, ROE, ROA) become Not available, consistent with Vantage.
-3. Export `flows_as_of` and the balance-sheet `as_of` per row so the UI can show dates.
-4. **Needs investigation:** why the resolver selects a tag whose latest value is years old (e.g. `NetIncomeLoss` for MA ends in 2014 while a newer tag likely carries current figures). The fix may be in tag priority (prefer the tag with the most recent value among equally valid tags). This must be investigated per affected company before changing `resolver.py`.
+**Rules now in force:**
+
+| Rule | Where |
+|---|---|
+| Only 10-K, 10-K/A, 10-Q, 10-Q/A, 10-KT, 10-QT (and amendments) are loaded | `resolver.py` `STATEMENT_FORMS` |
+| A tag more than 400 days behind the freshest candidate is not chosen (unchanged) | `resolver.py` |
+| A flow tag whose **quarterly** series is stale may be replaced only by a candidate whose quarters are current **and** that agrees with it on at least 2 identical periods within 0.5% | `resolver.py` `COMPAT_*` |
+| The component sum is a candidate under the same test; components are summed per (start, end, filing) | `resolver.py` |
+| A newer tag is never taken because it is newer; an incompatible one is never combined | `resolver.py` |
+| Net income is income attributable to the parent's common shareholders. `ProfitLoss` (consolidated) is admitted only when every parent-attributable tag is stale **and** it equals basic EPS × weighted basic shares on every period of the last two years (at least 4, including the newest), within presentation rounding. Where NCI income is reported, `ProfitLoss` − NCI is tried first under the same test (rule 6) | `resolver.py` |
+| How each concept was resolved, and why a concept is missing, is stored per company and exported | `concept_resolution`, `source_notes`, `meta.sourceNotes` |
+| Re-ingesting a company replaces its facts, so two tags never coexist for one concept | `ingest.py` |
+| TTM = four quarter-length periods, one per end date (filed before derived), each starting 1–8 days after the previous ends, first start to last end 350–380 days | `schema.sql` `ttm` |
+| Reference date = latest statement period end, excluding the cover-page share count | `schema.sql` `company_reference`, used by `mapCompany.ts` |
+| A TTM or balance figure more than 400 days behind the reference date is not used; a company whose reference date is more than 400 days old has no current figures | `schema.sql` `ttm_current`, `analytics.sql` |
+
+The 0.5% tolerance was set from measurement: compatible pairs agree within 0.3% (TMO 0.296%, DHR 0.131%, most exactly); incompatible ones differ by 2.4% or more (AVGO net income vs available-to-common 2.37%, LRCX interest 2.44%, most 10–200%).
+
+**Resolution changes** (11 of 3,402 company/concept pairs):
+
+| Company | Concept | Old → new | Evidence |
+|---|---|---|---|
+| ABBV | revenue | `RevenueFromContract…` → `Revenues` | identical on 20 shared periods |
+| BDX, PLD | interest expense | `InterestExpense` → `InterestExpenseNonoperating` | identical on 5 and 9 periods |
+| DHR | D&A | combined tag (annual only) → Depreciation + Amortization | within 0.13% on 16 periods |
+| RTX | D&A | `DepreciationDepletionAndAmortization` → `DepreciationAmortizationAndAccretionNet` | identical on 15 periods |
+| CAT, BKNG, THC | net income | `NetIncomeLoss` (proxy-fresh) → `NetIncomeLossAvailableToCommonStockholdersBasic` | existing fallback; CAT FY2025 8,884 in both |
+| NEE, REGN, ZTS | total debt | stale component sum → unresolved | components never reported together in one filing; all were stale and withheld before |
+
+Each is covered by `ingest/test_pipeline.py` (resolver section). 28 further stale concepts have alternatives that failed the test (for example ACN D&A, where the component sum differs by 62%); they stay unavailable and the resolver records why.
+
+**Net income for MA, AVGO and ITW (Phase 3B finalisation).** Resolved with rule 6, with the evidence exported (DATA_COVERAGE_SPEC §2.2):
+- **MA:** `NetIncomeLoss` was last used in 2014. `ProfitLoss` equals basic EPS × shares on 14 of 14 periods. MA reports NCI income separately (FY2025 21M, 0.14%), but `ProfitLoss` − NCI fails the same identity on 9 of 14 periods, so the filer's own EPS is computed on `ProfitLoss`.
+- **AVGO:** has had no NCI since FY2020. `ProfitLoss` equals `NetIncomeLoss` on every shared period and passes 14 of 14.
+- **ITW:** has never reported `NetIncomeLoss`; its NCI balance is $1M; passes 14 of 14.
+
+Historical similarity is not used as evidence. A consolidated figure that does not reconcile to EPS stays unavailable. Measured over 2024–2026: where `ProfitLoss` differs from `NetIncomeLoss` beyond rounding, it reconciled to EPS in only 55 of 1,837 periods, and in no company on every period.
+
+**Not verified:** face-statement labels. The SEC document archive needs a declared contact User-Agent, which was not used.
 
 ### 9.2 Negative equity in the Screener (S1)
 
-**Status: Specified.** When equity ≤ 0, `debt_to_equity` and `roe` are NULL in the export, and the row carries `negative_equity: true`. Numeric filters exclude these rows (as for any NULL); the UI shows "n/m" with a tooltip. Sector percentile ranks for ROE exclude negative-equity rows.
+**Status: Pipeline part implemented in Phase 3B.** When equity ≤ 0, `debt_to_equity` and `roe` are NULL, the row carries `negative_equity: true`, reported equity is exported unchanged, and the row has no ROE percentile. Numeric filters exclude NULLs, so a negative D/E can no longer pass a maximum filter. **Not done (UI, Phase 3D):** the "n/m" display and tooltip; the Screener currently shows "—".
 
-### 9.3 Periods and labels (D3)
+### 9.3 Periods, alignment and labels (D3)
 
-**Status: Specified.** Column headers state the basis: "Revenue (TTM)", "Revenue growth (latest FY)", "Net margin (TTM)", "P/E (TTM)". Balance-sheet-based metrics show the balance date on hover.
+**Status: Alignment implemented in Phase 3B; header labels not done.**
 
-### 9.4 Three-year CAGR gap (D3)
+- A ratio of two flows uses both over the same four quarters (equal `as_of`), else NULL.
+- A ratio of two balances uses both on the same date. Debt is often reported only at fiscal year end (47 companies): D/E and EV now use debt, equity and cash on the latest date on which all were reported (within 400 days), exported as `debt_equity_as_of` and `ev_balance_as_of`.
+- ROE and ROA need the balance date within 100 days of the net-income window end.
+- Market cap is the latest price × shares, divided by trailing figures: the normal valuation convention. `price_as_of` and the flow dates are both exported.
+- The Screener is TTM only. The company files fall back to the latest fiscal year when the TTM is stale or unavailable and the fiscal year is current; those fields are listed in `meta.annualBasis` (42 fields in the candidate). This is a disclosed basis difference, not an inconsistency.
+- Gross profit: the filed figure if current, otherwise revenue − cost of revenue over the same four quarters (`gross_profit_basis: derived`). The company files now apply the same rule; before, they could subtract a cost from another period (OXY: Sep 2025 cost from Sep 2026 revenue; WAT: annual cost from TTM revenue).
 
-**Status: Specified.** `cagr_3y` is computed only when the earlier period end is within a tolerance of exactly three fiscal years before the latest (e.g. 3 × 365 ± 45 days; the tolerance needs approval). Otherwise NULL.
+**Not done:** column headers stating the basis ("Revenue (TTM)") are a UI change.
+
+### 9.4 Growth and CAGR span (D3)
+
+**Status: Implemented in Phase 3B.** Growth is computed by date, not by row. YoY needs the fiscal year ending 365 ± 30 days earlier; the 3-year CAGR needs the fiscal year ending 1095 ± 45 days earlier (the ±45-day tolerance was marked "needs approval" in Phase 2 and is in use; it absorbs 53-week years and changed year-ends). Otherwise NULL. One annual figure per fiscal year end (six duplicates existed). The years between the endpoints are not required: FY2025 against FY2022 is a three-year CAGR whether or not FY2023 was filed. A missing endpoint gives NULL. `growth.json` exports `prev_period_end` and `revenue_3y_ago_end`; growth is used only if its fiscal year ends within 400 days of the reference date.
 
 ### 9.5 Cash definition for EV (D3)
 
@@ -618,6 +666,69 @@ Files: `ingest/schema.sql`, `ingest/analytics.sql`, `ingest/resolver.py`, `inges
 **Status: Specified.** Filter inputs for percentage metrics accept percentages as typed ("15" or "15%" = 0.15) and display a `%` suffix. Internally values stay decimals.
 
 ---
+
+### 9.8 Provenance exported (Phase 3B)
+
+**Status: Implemented.** Each `screener.json` row adds: `reference_date`; `flows_from` and `flows_as_of` (the revenue window shared by margins); `net_income_as_of`, `cash_flow_as_of`, `ebitda_as_of`; `balance_as_of`, `debt_as_of`, `cash_as_of`, `debt_equity_as_of`, `ev_balance_as_of`; `price_as_of`; `growth_as_of`; the inputs behind each ratio (`gross_profit`, `operating_income`, `d_and_a`, `ebitda`, `ocf`, `capex`, `total_assets`, `equity`, `cash`, `total_debt`, `enterprise_value`); `gross_profit_basis`; `negative_equity`; and `input_status`, a map of unavailable inputs to a code:
+
+| Code | Meaning |
+|---|---|
+| `stale:<date>` | the latest valid figure ends on that date, more than 400 days before the reference date |
+| `no_ttm` | reported, but the latest quarters do not form a valid four-quarter window |
+| `not_filing` | the company's own latest statements are more than 400 days old |
+| `incomplete` | components are reported but never together for one period in one filing (debt for NEE, REGN, ZTS), so no total can be formed |
+| `not_reported` | no tag the resolver accepts |
+
+Rows also carry `source_notes`: for each figure not taken from the filer's first-priority tag, the tag, the method (`replacement`, `component_sum`, `eps_verified`, `derived_parent`) and the evidence (for example "NetIncomeLoss stale; equals basic EPS x weighted basic shares on 14 of 14 periods since 2024-09-30"). Company files carry the same as `meta.sourceNotes`, for the figures they show.
+
+Company files add `meta.referenceDate` and `meta.sourceNotes`; a debt figure withheld because its components are never reported together says `incomplete: …` in `meta.blanked`. Their existing `asOf`, `annualBasis`, `derived` and `blanked` (with reasons) are unchanged in shape. `sectors.json` adds an eligible count per metric (`with_pe`, `with_ps`, `with_ev_revenue`, `with_net_margin`, `with_roe`, `with_yoy_growth`), `small_sample` per sector (§9.9) and, at the top level, `min_peers: 3` and `small_sample_below: 10`. Size: `screener.json` 150 KB → 292 KB raw, 40 KB → 56 KB gzipped (increase approved in Phase 3B finalisation; provenance is not to be trimmed for size); company files 1.4 KB each.
+
+### 9.9 Sector benchmarks (Phase 3B)
+
+**Status: Implemented.** Medians and quartiles use only companies that have the metric, and only where at least 3 do; percentile ranks are computed over companies that have the metric, and only where at least 3 do (before, NULL rows were ranked too, and a sector of one ranked itself). Because they are built from the Screener rows, stale, negative-equity and period-mismatched figures are excluded automatically. Example: Basic Materials had EV/EBITDA quartiles from 2 companies; they are now NULL. The 189-company universe and the sector classification are unchanged.
+
+**Small samples (Phase 3B finalisation).** Three remains the minimum for a descriptive statistic. Every sector row now lists in `small_sample` the metrics whose median or in-sector rank rests on 3 to 9 eligible companies, and keeps the exact eligible count (`with_*`). Rules for any consumer:
+- A small-sample statistic is descriptive. It is not "the industry".
+- It must not feed a strong/weak or good/bad rating.
+
+The Vantage health ratings use no sector statistic today. The sector-comparison card's premium/discount wording and its green/amber tone are a Phase 3D item: the card should show the eligible count for each median and say when it is a small sample.
+
+Candidate: 7 of 10 sector rows flag at least one metric. Consumer Defensive (7 companies), Communication Services (6) and Basic Materials (3) flag nearly all; EV/EBITDA is a small sample in 6 sectors. The final peer-group methodology and rating eligibility are deferred to Phase 3D (PRODUCT_SPEC open question P4).
+
+**Sector-specific limits, for Phase 3D:** Real Estate has 1 company (no benchmarks possible); FISV has no sector; Financial Services has 7 of 33 companies with a usable EV/EBITDA, which is not a meaningful bank metric anyway (§3.6); EV/EBITDA coverage fell from 127 to 89 companies because stale debt, cash, operating income or D&A no longer produce one.
+
+### 9.10 Investigated and deferred (Phase 3B)
+
+No methodology was changed for these; each needs a decision with evidence.
+
+| Item | Finding | Recommendation |
+|---|---|---|
+| Cash for EV (§9.5) | Pipeline uses cash and equivalents; short-term investments are excluded | Decide with §9.5; measure `CashCashEquivalentsAndShortTermInvestments` coverage first |
+| Beta benchmark (§9.6) | Equal-weighted 189-company universe, 2 years of daily returns | Keep; label it (UI) |
+| Volatility window | 2 years of daily closes | Keep; label it |
+| Financial-sector metrics | EV/EBITDA, gross margin and D/E are computed for banks | Suppress by SIC in Phase 3D (§3.6, T-D5) |
+| Large growth figures | MU +256% YoY is a real filed change (cyclical recovery), not a data error | No cap; consider showing the two revenue figures |
+| Annual fallback vs TTM-only | Company files fall back to a current fiscal year; the Screener does not | Keep and disclose (§9.3); revisit if the UI shows both side by side |
+| MA and AVGO net income | **Resolved** (§9.1): EPS-verified `ProfitLoss`, also ITW | — |
+| Capex tags | `PaymentsToAcquireProductiveAssets` replaces the discontinued PP&E tag for some filers but includes intangibles | Not mapped; would need its own compatibility evidence |
+| Zero debt | `mapCompany` derived debt = 0 from absent debt tags plus immaterial interest expense. **Removed in Phase 3B finalisation:** zero is never inferred. ALGN, ISRG, TROW and TW (whose 0 came from this rule) show debt as unavailable; XBRL and full-text evidence for each in DATA_COVERAGE_SPEC §2.3 (TROW reported $404M of long-term debt proceeds in 2026) | A reviewed disclosed-zero registry (DATA_COVERAGE_SPEC §6.4) |
+| Market data failure | The refresh continued past a failed price or market fetch (`continue-on-error`), and `market.py` exited 0 even when every ticker failed; the export would have overwritten the published files with no prices, market caps or sectors. **Fixed:** see §9.11 | — |
+| Price age (D2) | Still frozen at export | UI phase (§8.3) |
+
+### 9.11 Market data safeguards (Phase 3B finalisation)
+
+**Status: Implemented.**
+- **Fetch steps.** The price and market fetches no longer continue on error. `market.py` exits non-zero when every ticker fails. Partial results are loaded with SQL errors fatal (`ON_ERROR_STOP`, `pipefail`).
+- **Database gate.** Before export, `validate_pipeline.py` requires that at least 95% of companies have each of the following. Below that, the run stops before export, so the previous dataset stays published, each figure with its own dates.
+  - a price observed within 7 days of the run date;
+  - a price history reaching that window;
+  - a sector.
+- **Partial coverage.** A gap above the threshold is listed and passes. In the candidate: AES has no recent price history, and FISV has no sector.
+- **Export gate.** `validate:data` repeats the coverage checks on the files. It also requires:
+  - no price dated after the export;
+  - each company file's price date and age to agree with the Screener and the export date.
+- **No retained prices.** Last week's prices are deliberately not carried into a new dataset: that would mix observation dates within one export.
+- **Market caps.** Withheld where price × shares does not reproduce the vendor figure (9 dual-class or similar companies). That is a pre-existing deliberate exclusion, not a failed fetch, so coverage is measured on the price observation.
 
 ## 10. Open questions (summary)
 

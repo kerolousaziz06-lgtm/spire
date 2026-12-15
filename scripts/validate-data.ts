@@ -1,0 +1,72 @@
+// ============================================================
+// validate-data.ts -- refuse to publish a dataset that fails integrity.
+//
+//   npm run validate:data -- <data dir> [--baseline <dir>] [--cases <json>]
+//                                       [--tickers <file>]
+//
+// <data dir> defaults to public/data. Run after the export and before the
+// commit step (.github/workflows/refresh-data.yml): a non-zero exit stops
+// the workflow, so the invalid files are never committed or deployed.
+//
+//   --baseline  the previous dataset; a company present there and missing
+//               here fails, and per-metric coverage changes are printed
+//   --cases     regression cases (default scripts/fixtures/phase1-stale-cases.json)
+//   --tickers   the universe (default ingest/tickers.txt)
+//
+// Exit codes follow scripts/verify/harness.ts: 0 pass, 1 any check failed
+// or too few ran, 2 the dataset could not be read at all.
+// ============================================================
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { EXIT_ABORTED } from './verify/harness';
+import { expectedChecks, validate, type Company, type Dataset } from './verify/data-checks';
+
+const args = process.argv.slice(2);
+const flag = (name: string) => {
+  const i = args.indexOf(name);
+  if (i < 0) return undefined;
+  const v = args[i + 1];
+  args.splice(i, 2);
+  return v;
+};
+
+function load(dir: string): Dataset {
+  const json = (f: string) => JSON.parse(readFileSync(join(dir, f), 'utf8'));
+  const companies = new Map<string, Company>();
+  const cdir = join(dir, 'companies');
+  for (const f of readdirSync(cdir)) {
+    if (!f.endsWith('.json') || f === 'index.json') continue;
+    const c = JSON.parse(readFileSync(join(cdir, f), 'utf8'));
+    companies.set(c.ticker, c);
+  }
+  return {
+    screener: json('screener.json'),
+    sectors: json('sectors.json'),
+    growth: json('growth.json'),
+    companies,
+  };
+}
+
+try {
+  const baselineDir = flag('--baseline');
+  const casesFile = flag('--cases') ?? 'scripts/fixtures/phase1-stale-cases.json';
+  const tickersFile = flag('--tickers') ?? 'ingest/tickers.txt';
+  const dir = args[0] ?? 'public/data';
+
+  const universe = readFileSync(tickersFile, 'utf8').split('\n')
+    .map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+  const cases = existsSync(casesFile) ? JSON.parse(readFileSync(casesFile, 'utf8')).cases : [];
+  const data = load(dir);
+  const baseline = baselineDir ? load(baselineDir) : null;
+
+  console.log(`validating ${dir}${baseline ? ` against ${baselineDir}` : ''}`);
+  console.log(`  ${data.screener.rows.length} screener rows, ${data.companies.size} company files, generated ${data.screener.generated}`);
+  const opt = { universe, baseline, cases, log: (l: string) => console.log(l) };
+  const h = validate(data, opt);
+  const s = h.finish(expectedChecks(opt));
+  for (const l of s.lines) console.log(l);
+  process.exit(s.exitCode);
+} catch (e) {
+  console.error('data validation could not run:', e);
+  process.exit(EXIT_ABORTED);
+}

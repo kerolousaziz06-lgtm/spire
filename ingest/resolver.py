@@ -21,6 +21,42 @@ Two things learned from reading Apple's payload, both encoded below:
      sorts earlier would pre-fill Vantage with a stale 2018 figure and
      rate it confidently. So a candidate is rejected as STALE when its
      newest period ends more than STALE_DAYS behind the best candidate.
+
+Three more, found in Phase 3B by tracing the Screener's stale figures back
+to the facts (docs/finance/CALCULATION_SPEC.md section 9.1):
+
+  3. Only financial-statement filings count (STATEMENT_FORMS). Since 2023
+     the proxy statement's pay-versus-performance table tags the year's
+     net income as us-gaap:NetIncomeLoss. Mastercard, Caterpillar,
+     Booking and Tenet stopped using that tag in their 10-Qs years ago
+     (2011-2014), but the DEF 14A kept it looking current, so it won the
+     priority order and TTM was built from 2011-2014 quarters. Facts from
+     DEF 14A, 8-K and similar forms are not loaded at all.
+
+  4. A flow concept is judged on its QUARTERLY series, because TTM is built
+     from quarters. A filer can keep a tag for the annual figure in its
+     10-K and report the quarters under another tag (AbbVie revenue,
+     Accenture D&A). If the chosen tag's quarters are stale while another
+     candidate's are current, that candidate replaces it ONLY when the two
+     agree on every period both report (COMPAT_* below). Agreement on the
+     overlap is the evidence that they are the same economic quantity; a
+     newer tag is never taken merely because it is newer.
+
+  5. The component sum (e.g. Depreciation + AmortizationOfIntangibleAssets)
+     is a replacement candidate under the same compatibility test, not
+     only a last resort when no tag has data at all.
+
+  6. Net income is the income attributable to the parent's common
+     shareholders: P/E, ROE, net margin and ROA all use it. us-gaap:ProfitLoss
+     is consolidated income INCLUDING non-controlling interests, a different
+     quantity, so it is never a plain candidate. It is admitted only as a
+     verified fallback when every parent-attributable tag is stale: the
+     figure must equal basic EPS x weighted-average basic shares (the
+     filer's own definition of earnings attributable to common holders) on
+     every period of the last two years, within presentation rounding. Where
+     the filer reports income attributable to non-controlling interests in
+     the same filing, ProfitLoss minus that figure is tried first. Historical
+     similarity to NetIncomeLoss is not evidence and is not used.
 """
 from __future__ import annotations
 
@@ -32,12 +68,46 @@ from typing import Iterable
 # to be a legacy tag the filer has stopped using.
 STALE_DAYS = 400
 
+# Forms whose XBRL is the filer's periodic financial statements. Everything
+# else (DEF 14A pay-versus-performance tables, 8-K exhibits, registration
+# statements) is excluded before any freshness judgement. Measured on the
+# 189-company universe, 2026-12-15: 6,944 of 436,000 resolved facts came
+# from other forms, and they were what kept four stale net-income tags
+# looking current.
+STATEMENT_FORMS = frozenset({
+    "10-K", "10-K/A", "10-Q", "10-Q/A",
+    "10-KT", "10-KT/A", "10-QT", "10-QT/A",
+})
+
+# Point-in-time concepts. Everything else is a flow over a period.
+INSTANT_CONCEPTS = frozenset({
+    "current_assets", "current_liabilities", "inventory", "total_assets",
+    "total_liabilities", "shareholders_equity", "cash", "total_debt",
+    "shares_outstanding",
+})
+
+# Compatibility test for replacing a stale tag with another candidate:
+# on every period (same start and end) that BOTH report, the values must
+# agree within COMPAT_REL_TOL of the larger magnitude, and there must be at
+# least COMPAT_MIN_OVERLAP such periods. 0.5% admits presentation rounding
+# (filers round to millions in one statement and to thousands in another)
+# and rejects a genuinely different quantity: net income including
+# non-controlling interests, or a D&A sum that omits an amortisation line,
+# differ by more than that in the cases measured.
+COMPAT_REL_TOL = 0.005
+COMPAT_MIN_OVERLAP = 2
+
+# Period lengths in days, matching schema.sql period_kind. Quarter, half and
+# nine-month figures are all usable for TTM (the YTD ones by differencing).
+_QUARTERLY_CAPABLE = ((80, 125), (160, 195), (245, 290))
+
 
 @dataclass(frozen=True)
 class ConceptSpec:
     unit: str                       # "USD" or "shares"
     tags: tuple[str, ...]           # priority order, "<namespace>:<Tag>"
     components: tuple[str, ...] = ()  # summed only if no tag resolves
+    eps_verified: bool = False      # rule 6: EPS-verified ProfitLoss fallback
 
 
 # Qualified as "<namespace>:<Tag>" because shares_outstanding legitimately
@@ -73,7 +143,7 @@ CONCEPT_SPECS: dict[str, ConceptSpec] = {
     "net_income":       ConceptSpec("USD", (
         "us-gaap:NetIncomeLoss",
         "us-gaap:NetIncomeLossAvailableToCommonStockholdersBasic",
-    )),
+    ), eps_verified=True),
 
     # --- five concepts the original spec omitted -------------------------
     # Each one gates analysis Vantage already ships: without them ROIC,
@@ -199,6 +269,13 @@ class Resolution:
     tag: str | None
     entries: list[dict] = field(default_factory=list)
     note: str = ""
+    # How the tag was chosen: "priority" (first current candidate),
+    # "replacement" (rule 4), "component_sum" (rule 5), "eps_verified" or
+    # "derived_parent" (rule 6). Exported with the figures, so anything
+    # other than "priority" is visible to the reader. Unresolved concepts:
+    # "incomplete" (components reported, never together for one period in
+    # one filing) or "unresolved" (no usable tag).
+    method: str = "priority"
 
     @property
     def ok(self) -> bool:
@@ -211,8 +288,10 @@ def _d(s: str) -> date:
 
 
 def _entries(facts: dict, qualified: str, unit: str) -> list[dict]:
+    """Statement-form entries only. See STATEMENT_FORMS."""
     ns, _, tag = qualified.partition(":")
-    return list(facts.get(ns, {}).get(tag, {}).get("units", {}).get(unit, []))
+    raw = facts.get(ns, {}).get(tag, {}).get("units", {}).get(unit, [])
+    return [e for e in raw if e.get("form") in STATEMENT_FORMS]
 
 
 def _newest(entries: Iterable[dict]) -> date | None:
@@ -220,9 +299,62 @@ def _newest(entries: Iterable[dict]) -> date | None:
     return max(ends) if ends else None
 
 
+def _days(e: dict) -> int | None:
+    if not e.get("start"):
+        return None
+    return (_d(e["end"]) - _d(e["start"])).days
+
+
+def _newest_quarterly(entries: Iterable[dict]) -> date | None:
+    """Newest end among entries TTM can use: discrete quarters and the
+    half/nine-month year-to-date figures that quarters are derived from."""
+    return _newest(e for e in entries
+                   if (n := _days(e)) is not None
+                   and any(lo <= n <= hi for lo, hi in _QUARTERLY_CAPABLE))
+
+
+def compatibility(a: list[dict], b: list[dict]) -> tuple[int, float | None]:
+    """(overlapping periods, worst relative difference) between two series.
+    A period is the same when start AND end match; several observations of
+    one period (restatements) are compared by their latest filing."""
+    def latest(entries):
+        out: dict[tuple, dict] = {}
+        for e in entries:
+            k = (e.get("start"), e["end"])
+            if k not in out or (e.get("filed") or "") > (out[k].get("filed") or ""):
+                out[k] = e
+        return out
+    la, lb = latest(a), latest(b)
+    worst, n = 0.0, 0
+    for k in la.keys() & lb.keys():
+        x, y = float(la[k]["val"]), float(lb[k]["val"])
+        scale = max(abs(x), abs(y))
+        rel = 0.0 if scale == 0 else abs(x - y) / scale
+        worst, n = max(worst, rel), n + 1
+    return n, (worst if n else None)
+
+
+def _compatible(a: list[dict], b: list[dict]) -> tuple[bool, str]:
+    n, worst = compatibility(a, b)
+    if n < COMPAT_MIN_OVERLAP:
+        return False, f"{n} overlapping period(s), need {COMPAT_MIN_OVERLAP}"
+    if worst > COMPAT_REL_TOL:
+        return False, f"differs by up to {worst:.2%} on {n} shared periods"
+    return True, f"agrees within {worst:.3%} on {n} shared periods"
+
+
 def resolve(facts: dict, concept: str) -> Resolution:
     """First usable tag in priority order, or a Resolution explaining why not."""
+    r = _resolve_tags(facts, concept)
     spec = CONCEPT_SPECS[concept]
+    if spec.eps_verified:
+        return _eps_fallback(facts, r)
+    return r
+
+
+def _resolve_tags(facts: dict, concept: str) -> Resolution:
+    spec = CONCEPT_SPECS[concept]
+    flow = concept not in INSTANT_CONCEPTS
 
     candidates = []
     for qualified in spec.tags:
@@ -230,40 +362,192 @@ def resolve(facts: dict, concept: str) -> Resolution:
         if entries:
             candidates.append((qualified, entries, _newest(entries)))
 
+    component_sum = None
+    unsummable = None
+    if spec.components:
+        found = {c: _entries(facts, c, spec.unit) for c in spec.components}
+        present = {c: v for c, v in found.items() if v}
+        if present:
+            summed = _sum_components(present)
+            if summed:
+                component_sum = ("SUM(" + "+".join(
+                    c.split(":")[1] for c in present) + ")", summed,
+                    f"summed {len(present)}/{len(spec.components)} components")
+            else:
+                unsummable = (f"{len(present)} component(s) reported, never all "
+                              f"for the same period in one filing")
+
+    primary = None
     if candidates:
         freshest = max(n for _, _, n in candidates if n)
         for qualified, entries, newest in candidates:
             if newest and (freshest - newest).days > STALE_DAYS:
                 continue  # legacy tag the filer stopped using
-            return Resolution(concept, qualified, entries,
-                              f"{len(entries)} entries, newest {newest}")
-        stalest = candidates[0]
-        return Resolution(concept, None, [],
-                          f"all {len(candidates)} candidate(s) stale; "
-                          f"newest {stalest[2]} vs {freshest}")
+            primary = Resolution(concept, qualified, entries,
+                                 f"{len(entries)} entries, newest {newest}")
+            break
+        if primary is None:
+            stalest = candidates[0]
+            return Resolution(concept, None, [],
+                              f"all {len(candidates)} candidate(s) stale; "
+                              f"newest {stalest[2]} vs {freshest}", "unresolved")
+    elif component_sum:
+        tag, entries, note = component_sum
+        return Resolution(concept, tag, entries, note, "component_sum")
+    else:
+        return Resolution(concept, None, [], unsummable or "no candidate tag has data",
+                          "incomplete" if unsummable else "unresolved")
 
-    if spec.components:
-        found = {c: _entries(facts, c, spec.unit) for c in spec.components}
-        present = {c: v for c, v in found.items() if v}
-        if present:
-            return Resolution(concept, "SUM(" + "+".join(
-                c.split(":")[1] for c in present) + ")",
-                _sum_components(present),
-                f"summed {len(present)}/{len(spec.components)} components")
+    # Rules 4 and 5: is the chosen series stale where it matters, while a
+    # compatible candidate is current?
+    # "Current" is measured against the newest figure of ANY kind among the
+    # candidates, so a replacement whose quarters are themselves years old
+    # never displaces a tag that is current on an annual basis (Edwards
+    # Lifesciences interest expense: annual-only tag current to 2025, the
+    # alternative's quarters end in 2018).
+    series = _newest_quarterly if flow else _newest
+    pool = [(q, e) for q, e, _ in candidates]
+    if component_sum:
+        pool.append((component_sum[0], component_sum[1]))
+    newest_by = {q: series(e) for q, e in pool}
+    freshest_any = max((n for _, e in pool if (n := _newest(e))), default=None)
+    mine = newest_by.get(primary.tag)
+    if freshest_any is None or (mine is not None and (freshest_any - mine).days <= STALE_DAYS):
+        return primary
+    rejected = []
+    for q, e in pool:
+        if q == primary.tag:
+            continue
+        n = newest_by[q]
+        if n is None or (freshest_any - n).days > STALE_DAYS:
+            continue
+        ok, why = _compatible(primary.entries, e)
+        if ok:
+            short = primary.tag.split(":")[-1]
+            return Resolution(concept, q, e,
+                              f"replaced {short} (stale {'quarters' if flow else 'values'} "
+                              f"to {mine}); {why}",
+                              "component_sum" if q.startswith("SUM(") else "replacement")
+        rejected.append(f"{q.split(':')[-1]}: {why}")
+    if rejected:
+        primary.note += "; stale, no compatible replacement (" + "; ".join(rejected) + ")"
+    return primary
 
-    return Resolution(concept, None, [], "no candidate tag has data")
+
+# Rule 6 parameters. Two years of quarters and fiscal years; at least four
+# periods; every one must reconcile. Rounding: EPS is presented to the cent,
+# shares and amounts to the precision their trailing zeros show (millions,
+# thousands, units). Measured on the 189 companies (periods ending 2024-2026):
+# where ProfitLoss differs from NetIncomeLoss by more than this tolerance it
+# reconciled to EPS in 55 of 1,837 periods, and in no company on every period.
+EPS_WINDOW_DAYS = 730
+EPS_MIN_PERIODS = 4
+_EPS = ("us-gaap:EarningsPerShareBasic", "USD/shares")
+_SHARES = ("us-gaap:WeightedAverageNumberOfSharesOutstandingBasic", "shares")
+_PROFIT_LOSS = "us-gaap:ProfitLoss"
+_NCI_INCOME = "us-gaap:NetIncomeLossAttributableToNoncontrollingInterest"
+
+
+def _by_period(entries: Iterable[dict]) -> dict[tuple, dict]:
+    """Duration entries keyed by (start, end), the latest filing winning."""
+    out: dict[tuple, dict] = {}
+    for e in entries:
+        if not e.get("start"):
+            continue
+        k = (e["start"], e["end"])
+        if k not in out or (e.get("filed") or "") > (out[k].get("filed") or ""):
+            out[k] = e
+    return out
+
+
+def _half_step(x: float) -> float:
+    """Half the rounding step a presented figure shows (1e6 -> 5e5)."""
+    x, g = abs(x), 1.0
+    while x and g < 1e6 and x % (g * 10) == 0:
+        g *= 10
+    return g / 2
+
+
+def eps_reconciles(value: float, eps: float, shares: float) -> bool:
+    """value == basic EPS x weighted basic shares, within presentation rounding."""
+    tol = 0.005 * abs(shares) + _half_step(shares) * abs(eps) + _half_step(value)
+    return abs(value - eps * shares) <= tol
+
+
+def _eps_check(entries: list[dict], eps: dict, shares: dict, since: date) -> tuple[bool, str]:
+    mine = _by_period(entries)
+    tested = [k for k in mine if k in eps and k in shares and _d(k[1]) >= since]
+    if len(tested) < EPS_MIN_PERIODS:
+        return False, f"{len(tested)} period(s) with EPS to check against, need {EPS_MIN_PERIODS}"
+    newest = max(_d(k[1]) for k in mine)
+    if max(_d(k[1]) for k in tested) != newest:
+        return False, f"newest period {newest} has no EPS to check against"
+    bad = [k for k in tested
+           if not eps_reconciles(float(mine[k]["val"]), float(eps[k]["val"]), float(shares[k]["val"]))]
+    if bad:
+        return False, f"differs from basic EPS x shares on {len(bad)} of {len(tested)} periods"
+    return True, f"equals basic EPS x weighted basic shares on {len(tested)} of {len(tested)} periods since {since}"
+
+
+def _eps_fallback(facts: dict, r: Resolution) -> Resolution:
+    """Rule 6. Leaves r untouched unless it is stale and a verified figure exists."""
+    eps = _by_period(_entries(facts, *_EPS))
+    shares = _by_period(_entries(facts, *_SHARES))
+    if not eps:
+        return r
+    eps_newest = max(_d(k[1]) for k in eps)
+    mine = _newest_quarterly(r.entries) if r.ok else None
+    if mine is not None and (eps_newest - mine).days <= STALE_DAYS:
+        return r
+    since = date.fromordinal(eps_newest.toordinal() - EPS_WINDOW_DAYS)
+
+    pl = _entries(facts, _PROFIT_LOSS, "USD")
+    nci = _entries(facts, _NCI_INCOME, "USD")
+    attempts = []
+    if pl and nci:
+        nci_by = {(e.get("start"), e["end"], e.get("accn")): e for e in nci}
+        derived = [{**e, "val": e["val"] - nci_by[k]["val"]} for e in pl
+                   if (k := (e.get("start"), e["end"], e.get("accn"))) in nci_by]
+        attempts.append(("DERIVED(ProfitLoss-NetIncomeLossAttributableToNoncontrollingInterest)",
+                         derived, "derived_parent"))
+    if pl:
+        attempts.append((_PROFIT_LOSS, pl, "eps_verified"))
+
+    why_not = []
+    for tag, entries, method in attempts:
+        newest = _newest_quarterly(entries)
+        if newest is None or (eps_newest - newest).days > STALE_DAYS:
+            why_not.append(f"{tag.split(':')[-1]}: quarters stale")
+            continue
+        ok, why = _eps_check(entries, eps, shares, since)
+        if ok:
+            was = f"{r.tag.split(':')[-1]} stale" if r.ok else "no current parent-attributable tag"
+            tried = f" (tried first: {'; '.join(why_not)})" if why_not else ""
+            return Resolution(r.concept, tag, entries, f"{was}; {why}{tried}", method)
+        why_not.append(f"{tag.split(':')[-1]}: {why}")
+    if why_not:
+        r.note += "; EPS-verified fallback refused (" + "; ".join(why_not) + ")"
+    return r
 
 
 def _sum_components(present: dict[str, list[dict]]) -> list[dict]:
-    """Sum components sharing a period_end. A period missing from ANY present
-    component is dropped rather than under-reported -- a partial sum of debt
-    is exactly the confidently-wrong number this codebase keeps avoiding."""
-    by_end: dict[str, dict[str, dict]] = {}
+    """Sum components reported for the SAME period in the SAME filing. A
+    period missing from ANY present component is dropped rather than
+    under-reported -- a partial sum of debt is exactly the confidently-wrong
+    number this codebase keeps avoiding.
+
+    Keyed by (start, end, accession). It used to be keyed by end alone, but
+    a 10-Q reports the quarter AND the year to date with the same end, so
+    only one of them survived per component and a three-month depreciation
+    could be added to a nine-month amortisation (Phase 3B). Within one
+    filing a period is reported once, and restated periods sum with their
+    own filing's figures, never with another filing's."""
+    by_key: dict[tuple, dict[str, dict]] = {}
     for comp, entries in present.items():
         for e in entries:
-            by_end.setdefault(e["end"], {})[comp] = e
+            by_key.setdefault((e.get("start"), e["end"], e.get("accn")), {})[comp] = e
     out = []
-    for end, per_comp in by_end.items():
+    for per_comp in by_key.values():
         if len(per_comp) != len(present):
             continue
         first = next(iter(per_comp.values()))

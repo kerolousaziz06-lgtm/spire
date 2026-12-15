@@ -23,7 +23,9 @@ from datetime import date
 import psycopg2
 import psycopg2.extras
 
-OUT = "public/data"
+# DATA_OUT redirects the export, so a candidate dataset can be produced and
+# validated without touching the committed files (Phase 3B).
+OUT = os.environ.get("DATA_OUT", "public/data")
 
 
 def jsonable(v):
@@ -64,7 +66,20 @@ def main() -> int:
                        annual_volatility, beta_vs_universe,
                        net_margin_pct_in_sector, growth_pct_in_sector,
                        cheapness_pct_in_sector, roe_pct_in_sector,
-                       sector_size
+                       sector_size,
+                       -- provenance: what each ratio was computed from,
+                       -- over which period, and why an input is missing.
+                       -- Lets scripts/validate-data.ts recompute every
+                       -- ratio from the file alone.
+                       reference_date, flows_from, flows_as_of,
+                       net_income_as_of, cash_flow_as_of, ebitda_as_of,
+                       balance_as_of, debt_as_of, cash_as_of,
+                       debt_equity_as_of, ev_balance_as_of,
+                       price_as_of, growth_as_of,
+                       gross_profit, gross_profit_basis, operating_income,
+                       d_and_a, ebitda, ocf, capex, total_assets, equity,
+                       cash, total_debt, enterprise_value,
+                       negative_equity, input_status, source_notes
                 FROM screener
                 -- A row with no revenue and no market cap can be filtered
                 -- and sorted but says nothing; it pads the table and makes
@@ -74,8 +89,11 @@ def main() -> int:
 
             sectors = fetch(cur, """
                 SELECT sector, companies, with_ev_ebitda,
+                       with_pe, with_ps, with_ev_revenue,
+                       with_net_margin, with_roe, with_yoy_growth,
                        ev_ebitda_q1, ev_ebitda_median, ev_ebitda_q3,
-                       pe_median, ps_median, ev_revenue_median
+                       pe_median, ps_median, ev_revenue_median,
+                       small_sample
                 FROM sector_comps ORDER BY companies DESC""")
 
             risk = fetch(cur, """
@@ -84,7 +102,8 @@ def main() -> int:
                 FROM company_risk ORDER BY ticker""")
 
             growth = fetch(cur, """
-                SELECT ticker, period_end, revenue, yoy_growth, cagr_3y
+                SELECT ticker, period_end, revenue, yoy_growth, cagr_3y,
+                       prev_period_end, revenue_3y_ago_end
                 FROM revenue_growth
                 WHERE recency <= 5
                 ORDER BY ticker, period_end DESC""")
@@ -94,8 +113,11 @@ def main() -> int:
     payload = {
         "screener.json": {"generated": date.today().isoformat(),
                           "count": len(screener), "rows": screener},
+        # Statistics need MIN_PEERS eligible companies; below
+        # SMALL_SAMPLE_BELOW they are listed in each row's small_sample.
         "sectors.json":  {"generated": date.today().isoformat(),
-                          "count": len(sectors), "sectors": sectors},
+                          "count": len(sectors), "min_peers": 3,
+                          "small_sample_below": 10, "sectors": sectors},
         "risk.json":     {"generated": date.today().isoformat(),
                           "count": len(risk), "rows": risk},
         "growth.json":   {"generated": date.today().isoformat(),

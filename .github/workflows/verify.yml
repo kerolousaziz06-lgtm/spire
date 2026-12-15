@@ -38,5 +38,93 @@ jobs:
       - name: Financial verification
         run: npm run verify:math
 
+      - name: Data-check self-test (each known data fault must be caught)
+        run: npm run verify:data
+
       - name: Build
         run: npm run build
+
+  # The pipeline's SQL views and resolver on synthetic fixtures, in a
+  # throwaway Postgres that exists only for this job. Nothing is fetched
+  # from SEC or Yahoo, no secret is used, nothing is written to the repo.
+  pipeline-fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: spire
+          POSTGRES_PASSWORD: spire
+          POSTGRES_DB: fixtures
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install
+        run: pip install -r ingest/requirements.txt
+
+      - name: Pipeline regression fixtures
+        env:
+          TEST_DATABASE_URL: postgres://spire:spire@127.0.0.1:5432/fixtures
+        run: python ingest/test_pipeline.py
+
+  # The refresh workflow's publication gate, exercised on synthetic data.
+  # It runs the same command the weekly refresh runs before it commits
+  # (npm run validate:data), on files written to $RUNNER_TEMP: a valid set
+  # must pass, and a set broken the way a failed market fetch breaks it
+  # must be refused with exit 1. This job has read-only permissions, no
+  # secrets and no database, and never touches public/data, so it cannot
+  # publish anything; the last step only reports where the refresh would
+  # commit.
+  publish-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # The dataset the gate step validates. "valid" on every branch; a
+      # failure-path demonstration sets it to "invalid", and the dry-run
+      # publish step must then be skipped.
+      GATE_INPUT: valid
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Write a valid and a deliberately invalid dataset
+        run: |
+          npm run -s fixture:dataset -- "$RUNNER_TEMP/valid"
+          npm run -s fixture:dataset -- "$RUNNER_TEMP/invalid" --fault market-outage
+
+      # Asserts the exact exit code. The step fails if invalid data passes
+      # (exit 0) or if the validator could not run (exit 2); only the
+      # refusal (exit 1) lets it succeed.
+      - name: Invalid data must be refused
+        run: |
+          D="$RUNNER_TEMP/invalid"
+          code=0
+          npm run -s validate:data -- "$D" --tickers "$D/tickers.txt" --cases "$D/cases.json" || code=$?
+          echo "validate:data exit code: $code"
+          test "$code" -eq 1
+
+      - name: Validate the dataset (the refresh workflow's gate)
+        run: |
+          D="$RUNNER_TEMP/$GATE_INPUT"
+          npm run validate:data -- "$D" --tickers "$D/tickers.txt" --cases "$D/cases.json"
+
+      - name: Publish (dry run, writes nothing)
+        run: echo "gate passed for '$GATE_INPUT'; the refresh workflow would commit public/data here"

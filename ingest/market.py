@@ -167,3 +167,10 @@ if __name__ == "__main__":
             print(f"   {q.note}")
     if failures:
         print(f"-- {failures}/{len(args)} skipped", file=sys.stderr)
+    # Every ticker failing is an upstream outage, not partial coverage.
+    # Exiting 0 here used to hand psql an empty file and let the run go on
+    # to export a dataset with no prices, market caps or sectors.
+    # Partial coverage exits 0; validate_pipeline.py decides whether it is
+    # enough to publish.
+    if failures == len(args):
+        sys.exit(f"market data: all {len(args)} fetches failed; nothing written")

@@ -53,6 +53,22 @@ CREATE INDEX IF NOT EXISTS company_sic_idx    ON company (sic);
 -- So: a surrogate key, plus a natural-key UNIQUE that includes accn and
 -- uses NULLS NOT DISTINCT (Postgres 15+) so two NULL period_starts
 -- collide as intended rather than silently allowing duplicate rows.
+-- How each concept was resolved for each company (ingest/resolver.py),
+-- rewritten with the company's facts on every ingest. Keeps the evidence
+-- for any figure that is not simply the filer's first-priority tag (an
+-- EPS-verified ProfitLoss, a compatible replacement, a component sum) and
+-- the reason a concept is missing, so exports can state both.
+--   method: priority | replacement | component_sum | eps_verified |
+--           derived_parent | incomplete | unresolved
+CREATE TABLE IF NOT EXISTS concept_resolution (
+  cik      CHAR(10) NOT NULL,
+  concept  TEXT     NOT NULL,
+  raw_tag  TEXT,                       -- NULL when unresolved
+  method   TEXT     NOT NULL,
+  note     TEXT     NOT NULL,
+  PRIMARY KEY (cik, concept)
+);
+
 CREATE TABLE IF NOT EXISTS financial_fact (
   id           BIGSERIAL   PRIMARY KEY,
   cik          CHAR(10)    NOT NULL REFERENCES company(cik) ON DELETE CASCADE,
@@ -168,33 +184,94 @@ ORDER BY
 -- the company's overall max period_end. Concepts do not share a latest
 -- quarter, so that anchor silently truncates the slower ones.
 --
--- Two guards, both refusing to emit rather than emitting a wrong number:
---   COUNT(*) = 4          -- three quarters is wrong by ~25%
---   span BETWEEN 240..300 -- four quarters really do span ~270 days, so a
---                            gap year cannot masquerade as a clean TTM
+-- Phase 3B (CALCULATION_SPEC section 9.1) tightened it. Every guard refuses
+-- to emit rather than emitting a wrong number:
+--
+--   one row per quarter END   -- a filed quarter and a derived one can
+--                                share an end with starts a few days apart
+--                                (389 such pairs in 55 companies, measured
+--                                2026-12-15). Ranking by end alone summed
+--                                both and dropped the oldest quarter. The
+--                                filed figure wins; a derived one is used
+--                                only where nothing was filed.
+--   COUNT(*) = 4             -- three quarters is wrong by ~25%
+--   contiguous, no overlap   -- each quarter starts 1-8 days after the
+--                                previous one ends. 1 is the normal case;
+--                                up to a week absorbs a filed quarter that
+--                                follows a derived one on a 52/53-week
+--                                calendar. 0 or less is an overlap.
+--   covers one year          -- first start to last end is 350-380 days,
+--                                the same band schema.sql uses for 'year'
+--                                (364 on a 52-week calendar, 371 on 53).
+--
+-- Staleness is NOT decided here: a valid four-quarter window that ended in
+-- 2014 is still a valid window. ttm_current (below) applies the staleness
+-- rule against the company's reference date.
 CREATE OR REPLACE VIEW ttm AS
-WITH ranked AS (
-  SELECT cik, concept, period_end, value,
-         ROW_NUMBER() OVER (
-           PARTITION BY cik, concept ORDER BY period_end DESC
-         ) AS rn
+WITH q AS (
+  SELECT DISTINCT ON (cik, concept, period_end)
+         cik, concept, period_start, period_end, value, is_derived
   FROM fact_current
   WHERE period_kind = 'quarter'
+  ORDER BY cik, concept, period_end, is_derived, filed_date DESC
+),
+ranked AS (
+  SELECT q.*,
+         ROW_NUMBER() OVER w_desc AS rn,
+         LAG(period_end) OVER w_asc AS prev_end
+  FROM q
+  WINDOW w_desc AS (PARTITION BY cik, concept ORDER BY period_end DESC),
+         w_asc  AS (PARTITION BY cik, concept ORDER BY period_end)
 )
 SELECT
   cik,
   concept,
-  MAX(period_end) AS as_of,
-  SUM(value)      AS ttm_value
+  MAX(period_end)                         AS as_of,
+  SUM(value)                              AS ttm_value,
+  -- appended after the original columns so CREATE OR REPLACE works on a
+  -- database built with the earlier definition
+  MIN(period_start)                       AS period_start,
+  COUNT(*) FILTER (WHERE is_derived)::int AS derived_quarters
 FROM ranked
 WHERE rn <= 4
 GROUP BY cik, concept
 HAVING COUNT(*) = 4
-   -- Four consecutive quarters span ~3 quarters end-to-end: ~270 days on
-   -- a calendar year, less on a 12-week retail one, more when a 16-week
-   -- Q4 is involved. Wide enough for both, still far short of the ~364
-   -- that a missing quarter would produce.
-   AND MAX(period_end) - MIN(period_end) BETWEEN 230 AND 310;
+   AND MAX(period_end) - MIN(period_start) BETWEEN 350 AND 380
+   AND BOOL_AND(rn = 4 OR period_start - prev_end BETWEEN 1 AND 8);
+
+
+-- The company's reference date: the end of the most recent period it has
+-- reported financial statements for. Every staleness decision measures
+-- against this one date, in SQL and in api/_lib/mapCompany.ts (which takes
+-- it from here), so the Screener and the company files cannot disagree
+-- about what is stale.
+--
+-- shares_outstanding is excluded: it is the cover-page count, dated about
+-- a month AFTER the period, and using it moved the reference date past the
+-- period every other figure describes.
+--
+-- reference_current is the other staleness question: is the company's
+-- latest filing itself recent? A company that stopped filing has a
+-- consistent but old set of figures; they are not "latest" either.
+CREATE OR REPLACE VIEW company_reference AS
+SELECT
+  cik,
+  MAX(period_end) AS reference_date,
+  (now() AT TIME ZONE 'UTC')::date - MAX(period_end) <= 400 AS reference_current
+FROM fact_current
+WHERE concept <> 'shares_outstanding'
+GROUP BY cik;
+
+
+-- TTM figures that are fit to use: within STALE_DAYS (400, the constant in
+-- ingest/resolver.py and api/_lib/mapCompany.ts) of the company's reference
+-- date, and the company's own filings current.
+CREATE OR REPLACE VIEW ttm_current AS
+SELECT t.*, r.reference_date
+FROM ttm t
+JOIN company_reference r USING (cik)
+WHERE r.reference_date - t.as_of <= 400
+  AND r.reference_current;
 
 -- Daily closes. The one thing the pipeline could not answer before: with
 -- a single price per weekly run there is no return series, so MonteVue's

@@ -1,6 +1,6 @@
 # Spire remediation plan
 
-**Status:** Phase 2 plan. Phase 1a (test foundation) is implemented on a feature branch (Phase 3A), not yet merged; everything else is not implemented. Finding IDs (D1, V1, M1 …) refer to the Phase 1 audit (`SPIRE-PHASE-1-AUDIT.md`). Formulas live in [CALCULATION_SPEC.md](../finance/CALCULATION_SPEC.md); tests in [TESTING_STRATEGY.md](../finance/TESTING_STRATEGY.md); product decisions in [PRODUCT_SPEC.md](PRODUCT_SPEC.md).
+**Status:** Phase 2 plan. Phase 1a (test foundation, Phase 3A) and Phase 1b (pipeline data integrity, Phase 3B) are implemented on a feature branch, not yet merged; the Phase 3B dataset is verified on an isolated candidate and not yet published. Everything else is not implemented. Coverage and scaling: [DATA_COVERAGE_SPEC.md](../finance/DATA_COVERAGE_SPEC.md). Finding IDs (D1, V1, M1 …) refer to the Phase 1 audit (`SPIRE-PHASE-1-AUDIT.md`). Formulas live in [CALCULATION_SPEC.md](../finance/CALCULATION_SPEC.md); tests in [TESTING_STRATEGY.md](../finance/TESTING_STRATEGY.md); product decisions in [PRODUCT_SPEC.md](PRODUCT_SPEC.md).
 
 **Gate rule.** Items marked **Needs approval** in CALCULATION_SPEC are not implemented until the product owner approves the recommended option. Items marked **Needs investigation** are not implemented until the investigation is recorded in the relevant spec.
 
@@ -26,6 +26,7 @@ Each item: **Finding · Issue · Principle · Intended behaviour · Files and de
 - **Intended behaviour:** CALCULATION_SPEC §9.1. The Screener applies the same staleness rule and reference date as `mapCompany.ts`; stale concepts become NULL; rows export `flows_as_of` and balance `as_of`; the pipeline fails the publish step if the Screener and the company files disagree on which figures are present.
 - **Files and dependencies:** `ingest/schema.sql` (`ttm`), `ingest/analytics.sql` (`company_metrics`), `ingest/export_analytics.py`, `api/_lib/mapCompany.ts` (shared definition), `.github/workflows/refresh-data.yml` (validation step). Root-cause work in `ingest/resolver.py` (tag priority) **needs investigation** first, per affected company. Requires a full pipeline run against a Postgres database to verify.
 - **Tests:** pipeline cross-consistency check (TESTING_STRATEGY §4.5, T-D1); a fixture test of the `ttm` view with a concept whose latest quarter is older than 400 days; a regression list of the 47 known cases, each asserting NULL or a fresh value.
+- **Status (Phase 3B):** implemented and verified on an isolated candidate dataset; **not yet published** (the committed `public/data` is unchanged). Root causes, resolver changes and rules: CALCULATION_SPEC §9.1. Result: 0 Screener metrics computed from stale inputs (195 before, across 85 companies); of the audit's 47 cases, 4 are recovered from a compatible current tag (CAT, BKNG and THC net income; ABBV revenue), 19 gross-profit cases are now revenue − cost of revenue over the same four quarters (in the Screener as in the company files), and 24 are NULL with a reason. Of all 111 stale inputs in the regression list, 27 are now current and 84 withheld. **Phase 3B finalisation:** MA, AVGO and ITW net income are resolved from `ProfitLoss` only because it equals each company's basic EPS × weighted basic shares on every period of the last two years, with the evidence exported; a consolidated figure that does not reconcile stays unavailable (CALCULATION_SPEC §9.1). Zero debt is no longer inferred (§9.10). A failed market fetch now blocks publication (§9.11). Sector statistics from 3–9 companies are flagged as small samples (§9.9). Remaining coverage gaps by cause: DATA_COVERAGE_SPEC §3–4.
 
 ### A2. Negative-equity ratios
 
@@ -116,6 +117,7 @@ Each item: **Finding · Issue · Principle · Intended behaviour · Files and de
 - **Intended behaviour:** CALCULATION_SPEC §9.2. NULL plus a `negative_equity` flag; ROE likewise; sector ranks exclude these rows; UI shows "n/m".
 - **Files and dependencies:** `ingest/analytics.sql`, `ingest/export_analytics.py`, `src/lib/screener.ts`, `src/lib/screenerData.ts`, `src/modules/Screener.tsx`.
 - **Tests:** T-S1: fixture row with negative equity is excluded by any D/E or ROE filter and sorts last; pipeline check that no exported D/E is negative.
+- **Status (Phase 3B):** pipeline part implemented (NULL D/E and ROE, `negative_equity`, ROE ranks exclude these rows, reported equity kept; 11 companies). The "n/m" UI label is not done.
 
 ### A12. Data staleness and source dates
 
@@ -125,6 +127,7 @@ Each item: **Finding · Issue · Principle · Intended behaviour · Files and de
 - **Intended behaviour:** CALCULATION_SPEC §8.3, §9.3–9.6.
 - **Files and dependencies:** `src/components/TickerFill.tsx`, `src/lib/tickerFetch.ts`, `ingest/analytics.sql`, `ingest/export_analytics.py`, `src/modules/Screener.tsx`. Cash definition **Needs approval and investigation**.
 - **Tests:** T-D2 (age computed from asOf and a fixed "today" in the test), T-D3 (CAGR NULL when a year is missing), pipeline check that every row has `flows_as_of`.
+- **Status (Phase 3B):** pipeline parts implemented: per-row dates and provenance (CALCULATION_SPEC §9.8), date-based YoY and CAGR (§9.4), date-aligned D/E and EV (§9.3). Not done: price age (D2, UI), column labels, beta label, cash definition (needs approval).
 
 ### A13. Display units and number parsing
 
@@ -257,6 +260,14 @@ Each phase is small and single-purpose. A phase is done only when its tests pass
 - **Dependencies:** 1a; resolver root-cause investigation for A1 (can follow in a later data release; the guard alone removes the wrong values).
 - **Done when:** the 47 known cases are NULL or fresh; the consistency check passes; no exported D/E is negative.
 - **Test before proceeding:** full pipeline run against a throwaway Postgres; the new validation; manual spot check of five affected tickers against their filings.
+- **Status (Phase 3B):** implemented, including the resolver root-cause work.
+  - **Verified:** a full pipeline run against an isolated Postgres on SEC data fetched 2026-12-15, with the export written outside the repository.
+  - **Final candidate:** database checks 12/12, export checks 43/43 (with the baseline).
+  - **Committed data:** fails 21 of 42 export checks.
+  - **Spot-checked against filings:** CAT, ABBV, WAT, MSFT and MA, plus MA, AVGO and ITW net income against EPS.
+  - **Done-when met on the candidate:** the 47 cases are NULL or current, the consistency check passes, no exported D/E is negative.
+  - **CI:** a `publish-gate` job proves that a broken dataset is refused by the same validation the refresh runs.
+  - **Open:** the candidate dataset is not committed or published, and a live refresh (SEC and Yahoo fetched in CI) has not been run.
 
 **1c. Input parsing, units and dates** (A13, D2)
 - **Implements:** format-aware parser; shared money formatter with units in Valuation, LBO, Summary and M&A; price age computed in the browser.
@@ -269,6 +280,19 @@ Each phase is small and single-purpose. A phase is done only when its tests pass
 - **Dependencies:** 1a. SIC ranges confirmed against the SEC list.
 - **Done when:** MCD shows a verdict with D/E, ROE, EM and P/B as Not meaningful; JPM shows suppressed ratios with the reason.
 - **Test before proceeding:** T-V2 to T-V6, T-D5; existing sections H and I unchanged.
+
+**1e. Company universe expansion and financial data coverage** (Phase 3I; specification in [DATA_COVERAGE_SPEC.md](../finance/DATA_COVERAGE_SPEC.md) §4–8)
+- **Implements:**
+  - The coverage backlog R1–R12 (debt from current components, operating income and D&A from the filer's own statements, dual-class market cap, a disclosed-zero registry).
+  - Extension-tag resolution from filing taxonomy, presentation and calculation information, with two independent pieces of evidence per mapping.
+  - Incremental SEC retrieval (bulk `companyfacts`, submissions feed).
+  - Per-company quarantine with a ceiling.
+  - Off-repository data distribution.
+  - Staged universe growth: 189 → S&P 500 → ~1,000 → several thousand.
+- **Why later:** integrity rules (1b) must hold first; at 189 companies a missing figure is visible and reviewable, at thousands it is not.
+- **Dependencies:** 1b merged and a dataset published from it; decisions C1–C7 (DATA_COVERAGE_SPEC §8).
+- **Done when:** each stage meets DATA_COVERAGE_SPEC §7: every Phase 3B check passes, every non-priority mapping has evidence and a fixture, and coverage is reported by cause.
+- **Not started.** The universe stays at 189 until then (PRODUCT_SPEC §2.6).
 
 ### Phase 2: Financial model edge cases
 

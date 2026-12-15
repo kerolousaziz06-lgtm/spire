@@ -19,7 +19,9 @@
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 
 const API = process.env.API ?? 'http://127.0.0.1:3001';
-const OUT = 'public/data/companies';
+// DATA_OUT redirects the export (default public/data), so a candidate
+// dataset can be produced and validated without touching committed files.
+const OUT = `${process.env.DATA_OUT ?? 'public/data'}/companies`;
 
 const list = await (await fetch(`${API}/api/tickers`)).json();
 if (!Array.isArray(list.tickers) || list.tickers.length === 0) {

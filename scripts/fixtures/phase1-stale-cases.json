@@ -1,0 +1,1100 @@
+{
+ "description": "Company-file inputs that were stale (more than 400 days behind the company's latest filing) while the Screener still computed ratios from them, in the dataset committed at 6ccabda (generated 2026-12-07). Phase 1 audit finding D1; audit47 marks the 47 flow cases the audit counted (revenue, gross profit, operating income, net income). Each must now be current or explicitly withheld; scripts/validate-data.ts section R.",
+ "source": "public/data at 6ccabda, measured 2026-12-15",
+ "cases": [
+  {
+   "ticker": "ABBV",
+   "field": "revenue",
+   "staleAsOf": "2018-12-31",
+   "screenerMetrics": [
+    "ev_revenue",
+    "net_margin",
+    "operating_margin",
+    "ps",
+    "revenue"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "ABT",
+   "field": "grossProfit",
+   "staleAsOf": "2019-12-31",
+   "screenerMetrics": [
+    "gross_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "ACN",
+   "field": "depreciationAmortization",
+   "staleAsOf": "2020-08-31",
+   "screenerMetrics": [
+    "ev_ebitda"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "ADI",
+   "field": "totalDebt",
+   "staleAsOf": "2023-07-29",
+   "screenerMetrics": [
+    "debt_to_equity",
+    "ev_ebitda",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "ADP",
+   "field": "grossProfit",
+   "staleAsOf": "2020-06-30",
+   "screenerMetrics": [
+    "gross_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "ADP",
+   "field": "totalDebt",
+   "staleAsOf": "2012-03-31",
+   "screenerMetrics": [
+    "debt_to_equity",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "AMAT",
+   "field": "totalDebt",
+   "staleAsOf": "2020-07-26",
+   "screenerMetrics": [
+    "debt_to_equity",
+    "ev_ebitda",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "AMD",
+   "field": "depreciationAmortization",
+   "staleAsOf": "2020-06-27",
+   "screenerMetrics": [
+    "ev_ebitda"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "AMP",
+   "field": "cash",
+   "staleAsOf": "2016-12-31",
+   "screenerMetrics": [
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "AMP",
+   "field": "totalDebt",
+   "staleAsOf": "2020-09-30",
+   "screenerMetrics": [
+    "debt_to_equity",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "APD",
+   "field": "grossProfit",
+   "staleAsOf": "2020-09-30",
+   "screenerMetrics": [
+    "gross_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "ATO",
+   "field": "grossProfit",
+   "staleAsOf": "2016-12-31",
+   "screenerMetrics": [
+    "gross_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "AVGO",
+   "field": "netIncome",
+   "staleAsOf": "2019-08-04",
+   "screenerMetrics": [
+    "net_income",
+    "net_margin",
+    "pe",
+    "roa",
+    "roe"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "AXP",
+   "field": "cash",
+   "staleAsOf": "2023-09-30",
+   "screenerMetrics": [
+    "ev_ebitda",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "AXP",
+   "field": "operatingIncome",
+   "staleAsOf": "2010-09-30",
+   "screenerMetrics": [
+    "ev_ebitda",
+    "operating_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "BAC",
+   "field": "cash",
+   "staleAsOf": "2020-09-30",
+   "screenerMetrics": [
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "BDX",
+   "field": "grossProfit",
+   "staleAsOf": "2020-09-30",
+   "screenerMetrics": [
+    "gross_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "BDX",
+   "field": "totalDebt",
+   "staleAsOf": "2015-09-30",
+   "screenerMetrics": [
+    "debt_to_equity",
+    "ev_ebitda",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "BEN",
+   "field": "cash",
+   "staleAsOf": "2021-12-31",
+   "screenerMetrics": [
+    "ev_ebitda",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "BKNG",
+   "field": "grossProfit",
+   "staleAsOf": "2017-12-31",
+   "screenerMetrics": [
+    "gross_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "BKNG",
+   "field": "netIncome",
+   "staleAsOf": "2012-12-31",
+   "screenerMetrics": [
+    "net_income",
+    "net_margin",
+    "pe",
+    "roa",
+    "roe"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "BKR",
+   "field": "cash",
+   "staleAsOf": "2018-03-31",
+   "screenerMetrics": [
+    "ev_ebitda",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "BKR",
+   "field": "grossProfit",
+   "staleAsOf": "2019-12-31",
+   "screenerMetrics": [
+    "gross_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "BKR",
+   "field": "operatingIncome",
+   "staleAsOf": "2024-12-31",
+   "screenerMetrics": [
+    "ev_ebitda",
+    "operating_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "BR",
+   "field": "grossProfit",
+   "staleAsOf": "2021-06-30",
+   "screenerMetrics": [
+    "gross_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "C",
+   "field": "cash",
+   "staleAsOf": "2018-12-31",
+   "screenerMetrics": [
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "CAT",
+   "field": "grossProfit",
+   "staleAsOf": "2020-12-31",
+   "screenerMetrics": [
+    "gross_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "CAT",
+   "field": "netIncome",
+   "staleAsOf": "2011-09-30",
+   "screenerMetrics": [
+    "net_income",
+    "net_margin",
+    "pe",
+    "roa",
+    "roe"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "CI",
+   "field": "capex",
+   "staleAsOf": "2019-12-31",
+   "screenerMetrics": [
+    "free_cash_flow"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "CME",
+   "field": "depreciationAmortization",
+   "staleAsOf": "2019-12-31",
+   "screenerMetrics": [
+    "ev_ebitda"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "CMS",
+   "field": "totalDebt",
+   "staleAsOf": "2014-06-30",
+   "screenerMetrics": [
+    "debt_to_equity",
+    "ev_ebitda",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "COST",
+   "field": "grossProfit",
+   "staleAsOf": "2019-09-01",
+   "screenerMetrics": [
+    "gross_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "COST",
+   "field": "totalDebt",
+   "staleAsOf": "2022-05-08",
+   "screenerMetrics": [
+    "debt_to_equity",
+    "ev_ebitda",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "CVS",
+   "field": "grossProfit",
+   "staleAsOf": "2018-09-30",
+   "screenerMetrics": [
+    "gross_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "CVX",
+   "field": "cash",
+   "staleAsOf": "2024-06-30",
+   "screenerMetrics": [
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "DE",
+   "field": "grossProfit",
+   "staleAsOf": "2020-11-01",
+   "screenerMetrics": [
+    "gross_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "DE",
+   "field": "operatingIncome",
+   "staleAsOf": "2023-10-29",
+   "screenerMetrics": [
+    "ev_ebitda",
+    "operating_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "DE",
+   "field": "totalDebt",
+   "staleAsOf": "2022-05-01",
+   "screenerMetrics": [
+    "debt_to_equity",
+    "ev_ebitda",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "DGX",
+   "field": "grossProfit",
+   "staleAsOf": "2020-12-31",
+   "screenerMetrics": [
+    "gross_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "DHR",
+   "field": "cash",
+   "staleAsOf": "2020-10-02",
+   "screenerMetrics": [
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "DTE",
+   "field": "revenue",
+   "staleAsOf": "2018-03-31",
+   "screenerMetrics": [
+    "ev_revenue",
+    "net_margin",
+    "operating_margin",
+    "ps",
+    "revenue"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "DVN",
+   "field": "operatingIncome",
+   "staleAsOf": "2017-09-30",
+   "screenerMetrics": [
+    "ev_ebitda",
+    "operating_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "ED",
+   "field": "capex",
+   "staleAsOf": "2019-12-31",
+   "screenerMetrics": [
+    "free_cash_flow"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "EOG",
+   "field": "totalDebt",
+   "staleAsOf": "2010-09-30",
+   "screenerMetrics": [
+    "debt_to_equity",
+    "ev_ebitda",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "ETN",
+   "field": "operatingIncome",
+   "staleAsOf": "2013-12-31",
+   "screenerMetrics": [
+    "ev_ebitda",
+    "operating_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "EW",
+   "field": "totalDebt",
+   "staleAsOf": "2013-12-31",
+   "screenerMetrics": [
+    "debt_to_equity",
+    "ev_ebitda",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "FE",
+   "field": "depreciationAmortization",
+   "staleAsOf": "2022-12-31",
+   "screenerMetrics": [
+    "ev_ebitda"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "FIS",
+   "field": "operatingCashFlow",
+   "staleAsOf": "2023-12-31",
+   "screenerMetrics": [
+    "free_cash_flow"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "GE",
+   "field": "capex",
+   "staleAsOf": "2023-03-31",
+   "screenerMetrics": [
+    "free_cash_flow"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "GE",
+   "field": "cash",
+   "staleAsOf": "2017-12-31",
+   "screenerMetrics": [
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "GE",
+   "field": "grossProfit",
+   "staleAsOf": "2016-12-31",
+   "screenerMetrics": [
+    "gross_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "GILD",
+   "field": "cash",
+   "staleAsOf": "2022-12-31",
+   "screenerMetrics": [
+    "ev_ebitda",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "GILD",
+   "field": "depreciationAmortization",
+   "staleAsOf": "2023-12-31",
+   "screenerMetrics": [
+    "ev_ebitda"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "GILD",
+   "field": "grossProfit",
+   "staleAsOf": "2020-12-31",
+   "screenerMetrics": [
+    "gross_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "GPN",
+   "field": "capex",
+   "staleAsOf": "2011-05-31",
+   "screenerMetrics": [
+    "free_cash_flow"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "HUM",
+   "field": "totalDebt",
+   "staleAsOf": "2017-09-30",
+   "screenerMetrics": [
+    "debt_to_equity",
+    "ev_ebitda",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "INTC",
+   "field": "depreciationAmortization",
+   "staleAsOf": "2019-12-28",
+   "screenerMetrics": [
+    "ev_ebitda"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "IQV",
+   "field": "totalDebt",
+   "staleAsOf": "2018-06-30",
+   "screenerMetrics": [
+    "debt_to_equity",
+    "ev_ebitda",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "ITW",
+   "field": "depreciationAmortization",
+   "staleAsOf": "2015-12-31",
+   "screenerMetrics": [
+    "ev_ebitda"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "JKHY",
+   "field": "grossProfit",
+   "staleAsOf": "2017-06-30",
+   "screenerMetrics": [
+    "gross_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "JNJ",
+   "field": "operatingIncome",
+   "staleAsOf": "2015-03-29",
+   "screenerMetrics": [
+    "ev_ebitda",
+    "operating_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "JPM",
+   "field": "cash",
+   "staleAsOf": "2018-12-31",
+   "screenerMetrics": [
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "KLAC",
+   "field": "grossProfit",
+   "staleAsOf": "2021-06-30",
+   "screenerMetrics": [
+    "gross_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "KLAC",
+   "field": "operatingIncome",
+   "staleAsOf": "2015-03-31",
+   "screenerMetrics": [
+    "ev_ebitda",
+    "operating_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "KMI",
+   "field": "totalDebt",
+   "staleAsOf": "2019-03-31",
+   "screenerMetrics": [
+    "debt_to_equity",
+    "ev_ebitda",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "LH",
+   "field": "totalDebt",
+   "staleAsOf": "2019-12-31",
+   "screenerMetrics": [
+    "debt_to_equity",
+    "ev_ebitda",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "LNT",
+   "field": "totalDebt",
+   "staleAsOf": "2015-12-31",
+   "screenerMetrics": [
+    "debt_to_equity",
+    "ev_ebitda",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "MA",
+   "field": "netIncome",
+   "staleAsOf": "2014-03-31",
+   "screenerMetrics": [
+    "net_income",
+    "net_margin",
+    "pe",
+    "roa",
+    "roe"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "MCK",
+   "field": "depreciationAmortization",
+   "staleAsOf": "2020-03-31",
+   "screenerMetrics": [
+    "ev_ebitda"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "MDT",
+   "field": "grossProfit",
+   "staleAsOf": "2020-04-24",
+   "screenerMetrics": [
+    "gross_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "MSI",
+   "field": "totalDebt",
+   "staleAsOf": "2012-09-29",
+   "screenerMetrics": [
+    "debt_to_equity",
+    "ev_ebitda",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "NEE",
+   "field": "totalDebt",
+   "staleAsOf": "2017-12-31",
+   "screenerMetrics": [
+    "debt_to_equity",
+    "ev_ebitda",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "NFLX",
+   "field": "grossProfit",
+   "staleAsOf": "2020-12-31",
+   "screenerMetrics": [
+    "gross_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "NFLX",
+   "field": "totalDebt",
+   "staleAsOf": "2021-09-30",
+   "screenerMetrics": [
+    "debt_to_equity",
+    "ev_ebitda",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "NI",
+   "field": "grossProfit",
+   "staleAsOf": "2020-12-31",
+   "screenerMetrics": [
+    "gross_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "NTRS",
+   "field": "totalDebt",
+   "staleAsOf": "2012-12-31",
+   "screenerMetrics": [
+    "debt_to_equity"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "OKE",
+   "field": "grossProfit",
+   "staleAsOf": "2015-09-30",
+   "screenerMetrics": [
+    "gross_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "ORCL",
+   "field": "grossProfit",
+   "staleAsOf": "2018-08-31",
+   "screenerMetrics": [
+    "gross_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "ORLY",
+   "field": "totalDebt",
+   "staleAsOf": "2021-03-31",
+   "screenerMetrics": [
+    "debt_to_equity",
+    "ev_ebitda",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "PANW",
+   "field": "totalDebt",
+   "staleAsOf": "2023-07-31",
+   "screenerMetrics": [
+    "debt_to_equity",
+    "ev_ebitda",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "PEG",
+   "field": "depreciationAmortization",
+   "staleAsOf": "2019-03-31",
+   "screenerMetrics": [
+    "ev_ebitda"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "PFE",
+   "field": "totalDebt",
+   "staleAsOf": "2020-12-31",
+   "screenerMetrics": [
+    "debt_to_equity",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "PG",
+   "field": "cash",
+   "staleAsOf": "2019-09-30",
+   "screenerMetrics": [
+    "ev_ebitda",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "PG",
+   "field": "totalDebt",
+   "staleAsOf": "2015-06-30",
+   "screenerMetrics": [
+    "debt_to_equity",
+    "ev_ebitda",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "REGN",
+   "field": "totalDebt",
+   "staleAsOf": "2019-12-31",
+   "screenerMetrics": [
+    "debt_to_equity",
+    "ev_ebitda",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "RTX",
+   "field": "grossProfit",
+   "staleAsOf": "2020-12-31",
+   "screenerMetrics": [
+    "gross_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "SBUX",
+   "field": "cash",
+   "staleAsOf": "2022-07-03",
+   "screenerMetrics": [
+    "ev_ebitda",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "SHW",
+   "field": "capex",
+   "staleAsOf": "2011-06-30",
+   "screenerMetrics": [
+    "free_cash_flow"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "SHW",
+   "field": "operatingIncome",
+   "staleAsOf": "2024-09-30",
+   "screenerMetrics": [
+    "operating_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "SLB",
+   "field": "cash",
+   "staleAsOf": "2015-09-30",
+   "screenerMetrics": [
+    "ev_ebitda",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "SLB",
+   "field": "operatingIncome",
+   "staleAsOf": "2024-03-31",
+   "screenerMetrics": [
+    "ev_ebitda",
+    "operating_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "SLB",
+   "field": "totalDebt",
+   "staleAsOf": "2016-12-31",
+   "screenerMetrics": [
+    "debt_to_equity",
+    "ev_ebitda",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "SPGI",
+   "field": "capex",
+   "staleAsOf": "2010-09-30",
+   "screenerMetrics": [
+    "free_cash_flow"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "TFC",
+   "field": "capex",
+   "staleAsOf": "2021-12-31",
+   "screenerMetrics": [
+    "free_cash_flow"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "THC",
+   "field": "netIncome",
+   "staleAsOf": "2011-09-30",
+   "screenerMetrics": [
+    "net_income",
+    "net_margin",
+    "pe",
+    "roa",
+    "roe"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "TJX",
+   "field": "grossProfit",
+   "staleAsOf": "2021-01-30",
+   "screenerMetrics": [
+    "gross_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "TJX",
+   "field": "operatingIncome",
+   "staleAsOf": "2019-02-02",
+   "screenerMetrics": [
+    "ev_ebitda",
+    "operating_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "TJX",
+   "field": "totalDebt",
+   "staleAsOf": "2009-10-31",
+   "screenerMetrics": [
+    "debt_to_equity",
+    "ev_ebitda",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "TMO",
+   "field": "depreciationAmortization",
+   "staleAsOf": "2018-12-31",
+   "screenerMetrics": [
+    "ev_ebitda"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "TMO",
+   "field": "grossProfit",
+   "staleAsOf": "2019-12-31",
+   "screenerMetrics": [
+    "gross_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "TRGP",
+   "field": "grossProfit",
+   "staleAsOf": "2019-12-31",
+   "screenerMetrics": [
+    "gross_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "TROW",
+   "field": "grossProfit",
+   "staleAsOf": "2012-03-31",
+   "screenerMetrics": [
+    "gross_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "TSLA",
+   "field": "depreciationAmortization",
+   "staleAsOf": "2018-09-30",
+   "screenerMetrics": [
+    "ev_ebitda"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "USB",
+   "field": "cash",
+   "staleAsOf": "2012-12-31",
+   "screenerMetrics": [
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "VLO",
+   "field": "capex",
+   "staleAsOf": "2018-09-30",
+   "screenerMetrics": [
+    "free_cash_flow"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "VLO",
+   "field": "grossProfit",
+   "staleAsOf": "2020-12-31",
+   "screenerMetrics": [
+    "gross_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "WAT",
+   "field": "grossProfit",
+   "staleAsOf": "2016-07-02",
+   "screenerMetrics": [
+    "gross_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "WMB",
+   "field": "cash",
+   "staleAsOf": "2023-09-30",
+   "screenerMetrics": [
+    "ev_ebitda",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "ZBH",
+   "field": "grossProfit",
+   "staleAsOf": "2020-12-31",
+   "screenerMetrics": [
+    "gross_margin"
+   ],
+   "audit47": true
+  },
+  {
+   "ticker": "ZBH",
+   "field": "totalDebt",
+   "staleAsOf": "2024-03-31",
+   "screenerMetrics": [
+    "debt_to_equity",
+    "ev_ebitda",
+    "ev_revenue"
+   ],
+   "audit47": false
+  },
+  {
+   "ticker": "ZTS",
+   "field": "totalDebt",
+   "staleAsOf": "2019-12-31",
+   "screenerMetrics": [
+    "debt_to_equity",
+    "ev_revenue"
+   ],
+   "audit47": false
+  }
+ ]
+}

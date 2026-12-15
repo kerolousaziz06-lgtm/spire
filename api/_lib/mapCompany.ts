@@ -48,8 +48,10 @@ const CONCEPT_TO_FIELD: Record<string, keyof CompanyInput> = {
   shares_outstanding: 'sharesOutstanding',
 };
 
-// A figure this far behind the newest figure in the same response is left
-// BLANK rather than returned. Measured cause: Apple stopped tagging
+// A figure this far behind the company's reference date is left BLANK
+// rather than returned. The same 400 days, measured from the same reference
+// date (schema.sql company_reference), governs the Screener's SQL and the
+// resolver (ingest/resolver.py STALE_DAYS); change all three together. Measured cause: Apple stopped tagging
 // interest expense after FY2023 while everything else runs to 2026, and
 // ROIC derives its effective tax rate from it -- so returning the 2023
 // figure beside 2026 income yields a confidently wrong ROIC. Blank makes
@@ -58,6 +60,15 @@ const CONCEPT_TO_FIELD: Record<string, keyof CompanyInput> = {
 export const STALE_DAYS = 400;
 
 export type Blanked = { field: keyof CompanyInput; reason: string };
+
+/** schema.sql concept_resolution: how ingest/resolver.py chose each tag. */
+export type ResolutionRow = {
+  concept: string;
+  tag: string | null;
+  method: string;
+  note: string;
+};
+export type SourceNote = { tag: string; method: string; note: string };
 
 export type CompanyPayload = {
   ticker: string;
@@ -72,6 +83,12 @@ export type CompanyPayload = {
     derived: { field: keyof CompanyInput; from: string }[];
     /** Fields answered by a full year rather than the last twelve months. */
     annualBasis: (keyof CompanyInput)[];
+    /** End of the latest period the company reported financial statements
+     *  for; every staleness decision above is measured from it. */
+    referenceDate: string | null;
+    /** Figures not taken from the filer's first-priority tag, with the
+     *  evidence that they are the same quantity (resolver.py rules 4-6). */
+    sourceNotes: Partial<Record<keyof CompanyInput, SourceNote>>;
     /** Price is scraped, not filed. Its age travels with it, always. */
     price: { value: number; asOf: string; ageDays: number } | null;
     priceNote?: string;
@@ -93,19 +110,38 @@ export function mapCompany(
   identity: { ticker: string; name: string; cik: string; sic: string | null },
   facts: FactRow[],
   market: MarketRow,
+  /** schema.sql company_reference. Without it (tests, older databases) the
+   *  newest financial-statement date in `facts` is used, which is the same
+   *  definition: shares_outstanding, a cover-page date, is excluded. */
+  referenceDate: string | null = null,
+  /** schema.sql concept_resolution; empty for tests and older databases. */
+  resolutions: ResolutionRow[] = [],
 ): CompanyPayload {
   const input: CompanyInput = { ...EMPTY };
   const asOf: Partial<Record<keyof CompanyInput, string>> = {};
   const blanked: Blanked[] = [];
 
-  // One row per concept, preferring the last twelve months over a full
-  // year over a point-in-time reading. Without this a company appears
-  // twice and the weaker basis can win by ordering alone.
+  const newest = referenceDate ?? facts
+    .filter((f) => f.concept !== 'shares_outstanding')
+    .reduce<string | null>((n, f) => (n === null || f.as_of > n ? f.as_of : n), null);
+  const lagOf = (f: FactRow) => (newest ? days(newest, f.as_of) : 0);
+
+  // One row per concept: the last twelve months if that is current, else
+  // the latest full year if THAT is current, else the preferred basis
+  // (which is then blanked as stale below, with its date in the reason).
+  //
+  // The old rule took TTM whenever a TTM row existed, current or not. For
+  // Broadcom that meant a 2019 TTM net income was chosen, found stale and
+  // blanked, while a current annual figure sat unused; a stale preferred
+  // basis must not hide a current fallback.
   const RANK: Record<string, number> = { ttm: 0, annual: 1, instant: 2 };
+  const rank = (f: FactRow) => RANK[f.basis ?? 'instant'] ?? 9;
   const best = new Map<string, FactRow>();
   for (const f of facts) {
     const cur = best.get(f.concept);
-    if (!cur || (RANK[f.basis ?? 'instant'] ?? 9) < (RANK[cur.basis ?? 'instant'] ?? 9)) {
+    if (!cur) { best.set(f.concept, f); continue; }
+    const fresh = lagOf(f) <= STALE_DAYS, curFresh = lagOf(cur) <= STALE_DAYS;
+    if ((fresh && !curFresh) || (fresh === curFresh && rank(f) < rank(cur))) {
       best.set(f.concept, f);
     }
   }
@@ -114,16 +150,15 @@ export function mapCompany(
   const usable = facts.filter((f) => f.concept in CONCEPT_TO_FIELD);
 
   // Concepts that are not CompanyInput fields but feed a derivation.
-  const usableExtra = new Map<string, number>();
+  const usableExtra = new Map<string, { value: number; asOf: string; basis?: string }>();
   const annualBasis: (keyof CompanyInput)[] = [];
-  const newest = usable.reduce<string | null>(
-    (n, f) => (n === null || f.as_of > n ? f.as_of : n), null);
 
   for (const f of facts) {
     if (f.concept !== 'cost_of_revenue') continue;
     const v = typeof f.value === 'string' ? Number(f.value) : f.value;
-    const lag = newest ? days(newest, f.as_of) : 0;
-    if (Number.isFinite(v) && lag <= STALE_DAYS) usableExtra.set(f.concept, v);
+    if (Number.isFinite(v) && lagOf(f) <= STALE_DAYS) {
+      usableExtra.set(f.concept, { value: v, asOf: f.as_of, basis: f.basis });
+    }
   }
 
   for (const f of usable) {
@@ -136,7 +171,7 @@ export function mapCompany(
       blanked.push({ field, reason: 'value was not a finite number' });
       continue;
     }
-    const lag = newest ? days(newest, f.as_of) : 0;
+    const lag = lagOf(f);
     if (lag > STALE_DAYS) {
       blanked.push({
         field,
@@ -172,9 +207,15 @@ export function mapCompany(
   // stale input would be the era-mixing the staleness rule exists to stop.
   const derived: { field: keyof CompanyInput; from: string }[] = [];
 
-  const cost = usableExtra.get('cost_of_revenue') ?? null;
+  // Revenue and cost must cover the SAME period on the same basis, or the
+  // difference is not a gross profit of anything.
+  const costRow = usableExtra.get('cost_of_revenue') ?? null;
+  const cost = costRow && costRow.asOf === asOf.revenue
+    && (costRow.basis === 'annual') === annualBasis.includes('revenue')
+    ? costRow.value : null;
   if (input.grossProfit === null && input.revenue !== null && cost !== null) {
     input.grossProfit = input.revenue - cost;
+    if (annualBasis.includes('revenue')) annualBasis.push('grossProfit');
     asOf.grossProfit = asOf.revenue;
     derived.push({ field: 'grossProfit', from: 'revenue - cost of revenue' });
   }
@@ -185,43 +226,33 @@ export function mapCompany(
     derived.push({ field: 'totalLiabilities', from: 'total assets - equity' });
   }
 
-  // Total debt: absence of a tag is NOT the same as zero. It could mean
-  // the filer reports debt under a name the resolver does not know, and
-  // filling 0 there understates leverage and overstates ROIC -- a
-  // confidently wrong number, not a blank.
-  //
-  // It can be VERIFIED rather than assumed, on two conditions:
-  //
-  //   1. No debt concept resolved AT ALL. Not stale, not partial --
-  //      absent. A stale figure means the company HAS debt and stopped
-  //      tagging it, which is the opposite situation.
-  //   2. It pays no material interest. This is the independent check: a
-  //      company with borrowings pays for them. Checked against total
-  //      assets rather than an absolute, so it scales.
-  //
-  // Both hold for genuinely debt-free filers -- Datadog, HubSpot and
-  // Veeva publish no debt tag of any kind, only AvailableForSaleSecurities
-  // holdings, which are an asset. Recorded as derived, so a zero from
-  // this path is never mistaken for a reported zero.
-  const INTEREST_MATERIALITY = 0.001;   // 0.1% of total assets
-  if (input.totalDebt === null && !seen.has('totalDebt')
-      && input.totalAssets !== null && input.totalAssets > 0
-      && input.shareholdersEquity !== null) {
-    const interest = input.interestExpense;
-    const paysInterest = interest !== null
-      && Math.abs(interest) > INTEREST_MATERIALITY * input.totalAssets;
-    if (!paysInterest) {
-      input.totalDebt = 0;
-      asOf.totalDebt = asOf.totalAssets;
-      derived.push({
-        field: 'totalDebt',
-        from: interest === null
-          ? 'no debt reported under any tag'
-          : 'no debt reported under any tag, and interest paid is immaterial',
-      });
+  // A field filled by derivation is no longer blank. Its earlier "stale"
+  // entry moves into the derivation note, so the payload never says a field
+  // is both withheld and present.
+  for (const d of derived) {
+    const i = blanked.findIndex((x) => x.field === d.field);
+    if (i >= 0) {
+      d.from += ` (filed figure withheld: ${blanked[i].reason})`;
+      blanked.splice(i, 1);
     }
   }
 
+  // Total debt: absence of a tag is NOT the same as zero, and zero is never
+  // inferred. A company with no debt shows 0 only where it REPORTS a debt
+  // figure of 0, which arrives above like any other value.
+  //
+  // Until Phase 3B finalisation a 0 was derived when no debt tag existed
+  // and reported interest expense was immaterial. Neither is evidence of no
+  // debt: a credit facility costs commitment fees with nothing drawn
+  // (Tradeweb), and debt held in consolidated investment products can be
+  // tagged under names the resolver does not map (T. Rowe Price, which
+  // reported $404M of long-term debt proceeds in 2026). In Phase 3B it also
+  // fired for NextEra Energy, whose debt components are reported but never
+  // together. A zero supported by the filer's own disclosure ("no debt
+  // outstanding") needs that text reviewed against the balance-sheet date;
+  // that evidence path is specified in docs/finance/DATA_COVERAGE_SPEC.md
+  // and not built yet, so these companies show debt as unavailable.
+  const resolutionOf = new Map(resolutions.map((r) => [CONCEPT_TO_FIELD[r.concept], r]));
 
   // Every blank must be accounted for. A field that simply had no row is
   // just as blank as one withheld for staleness, and reporting only the
@@ -231,12 +262,23 @@ export function mapCompany(
   for (const field of Object.keys(EMPTY) as (keyof CompanyInput)[]) {
     if (field === 'sharePrice') continue;          // handled below, not filed
     if (input[field] !== null || explained.has(field)) continue;
+    const res = resolutionOf.get(field);
     blanked.push({
       field,
       reason: seen.has(field)
         ? 'reported, but no trailing-twelve-month figure could be formed'
-        : 'not reported in a form this filer uses',
+        : res?.method === 'incomplete'
+          ? `incomplete: ${res.note}`
+          : 'not reported in a form this filer uses',
     });
+  }
+
+  const sourceNotes: CompanyPayload['meta']['sourceNotes'] = {};
+  for (const r of resolutions) {
+    const field = CONCEPT_TO_FIELD[r.concept];
+    if (!field || !r.tag || ['priority', 'unresolved', 'incomplete'].includes(r.method)) continue;
+    if (input[field] === null) continue;      // nothing shown, nothing to explain
+    sourceNotes[field] = { tag: r.tag, method: r.method, note: r.note };
   }
 
   let price: CompanyPayload['meta']['price'] = null;
@@ -258,5 +300,8 @@ export function mapCompany(
     priceNote = 'no market data on file';
   }
 
-  return { ...identity, input, meta: { asOf, blanked, derived, annualBasis, price, priceNote } };
+  return {
+    ...identity, input,
+    meta: { asOf, blanked, derived, annualBasis, referenceDate: newest, sourceNotes, price, priceNote },
+  };
 }

@@ -68,7 +68,15 @@ npm ci
 npx tsc -b
 npm run verify:harness   # the harness's own exit-code logic
 npm run verify:math      # the financial verification suite
+npm run verify:data      # the data checks catch each known fault
+npm run fixture:dataset -- /tmp/x --fault market-outage   # a broken dataset to try the gate on
 npm run build
+
+# with a Postgres you can write a scratch schema to:
+TEST_DATABASE_URL=postgres://… python ingest/test_pipeline.py
+# after a pipeline run (see ingest/README.md):
+DATABASE_URL=postgres://… python ingest/validate_pipeline.py
+npm run validate:data -- public/data --baseline <previous copy of public/data>
 ```
 
 Check the result with `echo $?` after `npm run verify:math`: it should print 0. `tsc -b` does not type-check `scripts/` (tsconfig includes `src` only); esbuild bundles the scripts without type-checking.
@@ -76,7 +84,10 @@ Check the result with `echo $?` after `npm run verify:math`: it should print 0. 
 ### 3.3 In CI
 
 - `.github/workflows/verify.yml` runs on every push and pull request with read-only permissions and no secrets. Its steps are `npm ci`, `npx tsc -b`, `npm run verify:harness`, `npm run verify:math` and `npm run build`, in that order. Any non-zero exit fails the job, and no step uses `continue-on-error`.
-- `.github/workflows/refresh-data.yml` runs `npm run verify:math` after the export, the company-count guard and the build, and immediately before "Commit if anything changed". A failure stops the job, so refreshed data is not committed. The existing ingestion, schedule, database setup, export, count guard and the `continue-on-error` on the two optional price and market fetches are unchanged.
+- Since Phase 3B, `verify.yml` also runs `npm run verify:data` in the same job, and a second job, `pipeline-fixtures`, runs `ingest/test_pipeline.py` against a Postgres service container that exists only for the job (no secrets, no network fetches, read-only permissions). A third job, `publish-gate`, runs the refresh workflow's export validation on synthetic files: a deliberately broken dataset must be refused with exit 1, and a dry-run publish step runs only after the valid one passes.
+- Since Phase 3B finalisation, the price and market fetch steps in `refresh-data.yml` no longer use `continue-on-error`; no workflow step does. A failed fetch, or market coverage below 95%, stops the run before export.
+- Since Phase 3B, `refresh-data.yml` copies the published data to `$RUNNER_TEMP` before export, runs `ingest/validate_pipeline.py` after the analytical views are built, and runs `npm run validate:data` against the copy after the export and the company-count guard. Either failing stops the job before build and commit.
+- `.github/workflows/refresh-data.yml` runs `npm run verify:math` after the export, the company-count guard and the build, and immediately before "Commit if anything changed". A failure stops the job, so refreshed data is not committed. Its ingestion, schedule, database setup, export and count guard were unchanged by Phase 3A; Phase 3B removed the `continue-on-error` from the price and market fetches (above).
 
 ### 3.4 How failure detection was proven (Phase 3A)
 
@@ -136,20 +147,52 @@ Table-driven tests of the number parser (CALCULATION_SPEC §8.1) in both formats
 
 ### 4.5 Data pipeline validation
 
-Run after export, before commit. Each check fails the job:
+**Status: implemented in Phase 3B.** Four suites, all deterministic. Each exits 0 when everything passes, 1 on any failure (or too few assertions), 2 when it could not run. None has a warning-only mode.
 
-| Check | Rule |
+| Suite | Command | What it checks | Where it runs |
+|---|---|---|---|
+| Database integrity (12 checks) | `DATABASE_URL=… python ingest/validate_pipeline.py` | Only statement forms loaded; one XBRL tag per concept; every current TTM rebuilt independently and equal to four distinct, consecutive, non-overlapping quarters; no TTM or balance beyond 400 days of the reference date; equity ≤ 0 has no D/E or ROE; growth spans; one annual figure per fiscal year; every ticker ingested; every substituted source has its method and evidence; market data for at least 95% of companies, observed within 7 days | Refresh workflow, after `analytics.sql`, before export |
+| Export integrity (42 rules, 43 with a baseline) | `npm run validate:data -- <dir> [--baseline <dir>]` | Sections A–I, M and R below | Refresh workflow, after export, before build and commit |
+| Data-check self-test (67 assertions) | `npm run verify:data` | A valid synthetic dataset passes; 43 injected faults (including a lost company, an empty case list, a failed market fetch and month-old prices) are each caught by the intended rule; partial market coverage within tolerance passes and beyond it fails; `mapCompany` staleness, basis, derivation, debt and source-note fixtures | Verify workflow, every push |
+| Pipeline fixtures (54 assertions) | `TEST_DATABASE_URL=… python ingest/test_pipeline.py` | Resolver on synthetic companyfacts (including the EPS-verified net income rule: used, derived, refused, never displacing a current tag, refused without EPS, refused at the wrong share scale); SQL views on synthetic facts in a scratch schema; small-sample flags; `incomplete` debt status; the database market check (no data, complete, partial within tolerance, beyond tolerance, month-old prices, a future date) | Verify workflow, `pipeline-fixtures` job with its own Postgres |
+| Publication gate (CI) | `publish-gate` job | Writes a valid and a broken synthetic dataset (`npm run fixture:dataset`) to the runner's temp directory; runs the refresh workflow's `validate:data` command on both: the broken one must exit exactly 1, the valid one must pass before a dry-run publish step | Verify workflow, every push; read-only, no secrets, no database |
+
+Export rules (`scripts/verify/data-checks.ts`, one assertion per rule over the whole dataset; offenders are listed):
+
+| | Rule |
 |---|---|
-| T-D1 Cross-consistency | For every ticker, each Screener metric is non-null only if the company file's underlying inputs are non-null (no stale figure used by one but blanked by the other) |
-| Staleness | No TTM concept used in `company_metrics` has `as_of` more than `STALE_DAYS` behind the company reference date |
-| Negative equity | No exported `debt_to_equity` or `roe` where equity ≤ 0 |
-| Dates present | Every Screener row has `flows_as_of`; every company file has `meta.asOf` for each non-null input |
-| Ratio sanity | Each ratio equals its numerator ÷ denominator recomputed from exported fields (within floating-point tolerance) |
-| CAGR span | Every non-null `cagr_3y` spans three fiscal years within tolerance |
-| Universe size | Existing check: refuse to publish if more than 10% of companies are lost (keep) |
-| Sector counts | Report (not fail) sectors below the peer minimum |
+| A | No Screener metric uses an input the company file withholds as stale (T-D1); one reference date per company in both exports; the same figure in both wherever both carry it on the same basis (fiscal-year fallbacks in the company files are counted and reported, not failed) |
+| B | Reference date within 400 days of the export date; every TTM window, balance date and growth year within 400 days of the reference date; the same for every dated value in the company files |
+| C | Every TTM window spans 350–380 days |
+| D | No negative D/E; equity ≤ 0 has no D/E, ROE or ROE rank and is flagged; the flag only where equity ≤ 0; reported negative equity kept in the company file |
+| E | Every metric carries its window, balance and price dates; gross margin states reported or derived; every unavailable input has a reason code; every substituted source names its tag, method and evidence, the same in both exports; every company-file value has a date and every blank a reason; no field both withheld and present |
+| F | Every ratio recomputes from the exported inputs within 1e-9 relative (margins, ROE, ROA, FCF, EBITDA, EV, P/E, P/S, EV/EBITDA, EV/revenue, D/E), and only where its inputs are compatible (positive denominators, same dates, ROE/ROA balance within 100 days) |
+| G | One growth row per fiscal year; YoY spans 335–395 days and CAGR 1050–1140 days, recomputed where the earlier year is in the file; Screener growth equals the growth row |
+| H | Unique tickers; every row has a company file and vice versa; the universe equals `ingest/tickers.txt`; with a baseline, no company lost and per-metric coverage changes printed |
+| I | Sector rows only for sectors of at least 3; eligible counts equal the rows that have the metric; medians and quartiles recomputed from eligible rows only and NULL below 3; metrics with 3–9 eligible companies flagged `small_sample`, and only those; percentiles recomputed over eligible peers only and NULL below 3 |
+| M | At least 95% of companies have a price observed within 7 days of the export, a sector, and volatility and beta (fewer missing is partial coverage and is listed); no market date after the export date; each company file's price date and age agree with the Screener and the export date |
+| R | `scripts/fixtures/phase1-stale-cases.json` (111 stale inputs from the committed 2026-12-07 dataset, 47 marked as the audit's cases): each is now current or withheld with a reason, and no Screener metric uses one that is still stale. An empty list fails |
 
-Plus a fixture test of the `ttm` view with synthetic facts: four fresh quarters (included), a concept whose latest quarter is 500 days old (excluded), a missing quarter (excluded, existing guard).
+Proof that the checks detect the old behaviour (2026-12-15):
+- **Committed dataset:** fails 21 of 42 export rules (exit 1). The failures include:
+  - the 11 negative D/E values;
+  - 85 companies whose Screener metrics used inputs the company file withholds as stale;
+  - Basic Materials EV/EBITDA quartiles from 2 observations;
+  - percentile ranks diluted by NULL rows;
+  - 20 company files listing gross profit as both withheld and present.
+- **Database built by the old code:** fails 8 of the original 10 database checks (148 companies with proxy-statement or 8-K facts; 6 duplicate fiscal years).
+- **Pipeline fixtures against the old code:** 25 of the original 37 fail. Among them:
+  - a TTM accepted across a gap and across an overlap (4006 each);
+  - a 2-year-old TTM used;
+  - negative-equity D/E −1.2 and ROE −1.62;
+  - a four-year CAGR and a two-year "YoY".
+
+Publication path, demonstrated on the candidate (2026-12-15):
+- **Database gate.** A copy of the candidate database with its market data deleted fails the market check (0 of 189 companies with a price, a price history or a sector) with exit 1.
+- **Export gate, local.** The synthetic dataset written with `--fault market-outage` or `--fault negative-de` exits 1; the valid one exits 0.
+- **Export gate, CI.** The same comparison runs in the `publish-gate` job.
+
+The existing guard that refuses to publish when more than 10% of companies are lost is kept.
 
 ### 4.6 Cross-module integration tests
 
@@ -182,9 +225,9 @@ Each test must fail on the current code and pass after the fix. "Fixture" means 
 
 | ID | Finding | Test |
 |---|---|---|
-| T-D1 | D1 stale TTM | Pipeline cross-consistency (§4.5); regression list of the 47 known cases each NULL or fresh |
+| T-D1 | D1 stale TTM | **Implemented (Phase 3B):** export rule A and rule R (§4.5) over the 111 stale inputs, including the audit's 47 |
 | T-D2 | D2 price age | With `asOf` = 2026-12-07 and a fixed test "today" of 2026-12-20, age is 13 days and the stale style applies |
-| T-D3 | D3 CAGR gap | Revenue rows for FY2025, FY2024, FY2022 (FY2023 missing): `cagr_3y` is NULL |
+| T-D3 | D3 CAGR gap | **Implemented (Phase 3B), revised:** with the fiscal year three years before the latest missing, `cagr_3y` is NULL, and YoY across a missing year is NULL (`ingest/test_pipeline.py`). The original wording (FY2025, FY2024, FY2022 → NULL) was changed: FY2025 against FY2022 is a correct three-year CAGR; the intermediate year is not needed (CALCULATION_SPEC §9.4) |
 | T-D5 | Bank suppression | Fixture with a bank SIC: current, quick, cash ratios, D/E, EV/EBITDA, gross margin, FCF margin and cash conversion are Not meaningful with the reason |
 
 ### Vantage
@@ -242,7 +285,7 @@ Each test must fail on the current code and pass after the fix. "Fixture" means 
 
 | ID | Finding | Test |
 |---|---|---|
-| T-S1 | Negative D/E | Fixture row with negative equity: excluded by `max D/E = 1`, excluded by `min ROE = 0`, sorts last |
+| T-S1 | Negative D/E | Fixture row with negative equity: excluded by `max D/E = 1`, excluded by `min ROE = 0`, sorts last. **Pipeline part implemented (Phase 3B):** D/E and ROE are NULL for equity ≤ 0 (export rule D, SQL fixtures); the UI filter test is still to do |
 
 ---
 

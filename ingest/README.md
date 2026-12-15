@@ -96,7 +96,66 @@ says "enter the figures by hand", which is the same path a failed deploy takes.
 | `market.py` | price, market cap, beta via yfinance |
 | `explore_companyfacts.py` | prints a raw payload; read this before changing the resolver |
 
+## Integrity checks (Phase 3B)
+
+Run after a pipeline run, in this order. Each exits non-zero on any failure;
+the weekly workflow runs both before it commits anything.
+
+```bash
+# after analytics.sql, before export: TTM windows, staleness, forms, tags,
+# source evidence, and market data (>= 95% of companies with a price observed
+# within 7 days, a price history and a sector)
+python ingest/validate_pipeline.py
+
+# after export: compares against a copy of the previously published files
+cp -R public/data /tmp/previous-data      # before exporting
+npm run validate:data -- public/data --baseline /tmp/previous-data
+```
+
+`DATA_OUT=/some/dir` makes `export_analytics.py` and `export_static.mjs`
+write there instead of `public/data`, so a candidate dataset can be built and
+validated without touching the committed files.
+
+The SQL views and the resolver have fixture tests that need a database they
+can create a scratch schema in (they never touch `public`):
+
+```bash
+TEST_DATABASE_URL="postgres://spire@127.0.0.1:55432/spire" python ingest/test_pipeline.py
+```
+
+A failed market fetch is not tolerated: `market.py` exits non-zero when every
+ticker fails, and the database check above stops the run when coverage falls
+below 95%, so the previous dataset stays published with its own dates.
+Last week's prices are never carried into a new export.
+
+To try the export gate without a database:
+
+```bash
+npm run fixture:dataset -- /tmp/gate-ok
+npm run fixture:dataset -- /tmp/gate-bad --fault market-outage
+npm run validate:data -- /tmp/gate-bad --tickers /tmp/gate-bad/tickers.txt --cases /tmp/gate-bad/cases.json   # exit 1
+```
+
+How each concept was resolved (priority tag, replacement, component sum,
+EPS-verified consolidated income, or incomplete) is stored per company in
+`concept_resolution` and exported as `source_notes` / `meta.sourceNotes`.
+Coverage by cause and the scaling plan: `docs/finance/DATA_COVERAGE_SPEC.md`.
+
+Staleness, TTM and alignment rules are in `docs/finance/CALCULATION_SPEC.md`
+§9; the checks are listed in `docs/finance/TESTING_STRATEGY.md` §4.5.
+
 ## Things that are true and surprising
+
+- **Proxy statements carry financial tags.** Since 2023 the DEF 14A
+  pay-versus-performance table tags net income as `NetIncomeLoss`. Mastercard
+  stopped using that tag in its 10-Qs in 2014, but the proxy kept it looking
+  current, so TTM was built from 2014 quarters. Only 10-K/10-Q forms (and
+  amendments) are loaded now.
+- **A 10-Q reports a quarter and a year-to-date figure with the same end
+  date.** Anything that groups facts by end date alone mixes three-month and
+  nine-month figures. Component sums are grouped by (start, end, filing).
+- **Re-ingesting replaces a company's facts.** If the resolver picks a
+  different tag than last run, merging would leave both tags in one series.
 
 - **`fy`/`fp` describe the FILING, not the fact.** The same FY2019 revenue
   carries `fy=2019`, `2020` and `2021` in successive 10-Ks. Period type is

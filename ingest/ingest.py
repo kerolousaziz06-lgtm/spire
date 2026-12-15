@@ -110,9 +110,10 @@ def fetch_company(c: Company) -> tuple[Company, dict] | None:
 
 
 def load(conn, c: Company, facts: dict) -> tuple[int, list[str], list[str], list[str]]:
-    rows, unresolved, stale = [], [], []
+    rows, unresolved, stale, resolutions = [], [], [], []
     oldest = newest = None
     for concept, res, lag in report(facts):
+        resolutions.append((c.cik, concept, res.tag if res.ok else None, res.method, res.note))
         if not res.ok:
             unresolved.append(concept)
             continue
@@ -133,6 +134,18 @@ def load(conn, c: Company, facts: dict) -> tuple[int, list[str], list[str], list
             "ON CONFLICT (cik) DO UPDATE SET ticker=EXCLUDED.ticker, "
             "name=EXCLUDED.name, sic=EXCLUDED.sic, updated_at=NOW()",
             (c.cik, c.ticker, c.name, c.sic))
+        # Replace, never merge. If the resolver now maps a concept to a
+        # different tag than last run, the old tag's rows must not stay
+        # beside the new ones: fact_current would then combine two XBRL
+        # concepts in one series (Phase 3B). Derived quarters go too and
+        # are rebuilt from the new rows by derive_quarters.sql. One
+        # transaction per company, so a failure leaves the old rows intact.
+        cur.execute("DELETE FROM financial_fact WHERE cik = %s", (c.cik,))
+        cur.execute("DELETE FROM concept_resolution WHERE cik = %s", (c.cik,))
+        psycopg2.extras.execute_values(
+            cur,
+            "INSERT INTO concept_resolution (cik,concept,raw_tag,method,note) VALUES %s",
+            resolutions)
         psycopg2.extras.execute_values(
             cur,
             "INSERT INTO financial_fact (cik,concept,raw_tag,period_start,"

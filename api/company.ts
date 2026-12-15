@@ -14,7 +14,7 @@ import { Pool, types } from 'pg';
 // user-facing text. Everything downstream wants the plain 'YYYY-MM-DD'
 // that Postgres actually stored, so take it verbatim.
 types.setTypeParser(1082, (v) => v);
-import { mapCompany, type FactRow, type MarketRow } from './_lib/mapCompany';
+import { mapCompany, type FactRow, type MarketRow, type ResolutionRow } from './_lib/mapCompany';
 
 // Deployed without a database, this is the expected state rather than an
 // error: the app is designed to work by hand and the ticker lookup is a
@@ -62,6 +62,24 @@ const FACTS = `
 const MARKET = `
   SELECT price, as_of, age_days FROM market_latest WHERE ticker = $1`;
 
+// The one reference date every staleness decision measures against, shared
+// with the Screener's SQL (schema.sql company_reference).
+const REFERENCE = `
+  SELECT reference_date FROM company_reference WHERE cik = $1`;
+
+// How each concept was resolved (resolver.py), for provenance and for the
+// reason a figure is missing.
+const RESOLUTIONS = `
+  SELECT concept, raw_tag AS tag, method, note
+  FROM concept_resolution WHERE cik = $1`;
+
+// A database built before Phase 3B has neither of the two objects above.
+// Only "relation does not exist" (42P01) is tolerated, and mapCompany then
+// falls back to the same definitions computed from the facts; any other
+// error still fails the request.
+const optional = (p: Promise<any>) =>
+  p.catch((e: any) => { if (e?.code === '42P01') return { rows: [] }; throw e; });
+
 export default async function handler(req: any, res: any) {
   const raw = (req.query?.ticker ?? '').toString().trim().toUpperCase();
   if (!/^[A-Z][A-Z0-9.\-]{0,9}$/.test(raw)) {
@@ -83,15 +101,19 @@ export default async function handler(req: any, res: any) {
       });
     }
     const { cik, ticker, name, sic } = who.rows[0];
-    const [facts, market] = await Promise.all([
+    const [facts, market, reference, resolutions] = await Promise.all([
       pool.query(FACTS, [cik]),
       pool.query(MARKET, [ticker]),
+      optional(pool.query(REFERENCE, [cik])),
+      optional(pool.query(RESOLUTIONS, [cik])),
     ]);
 
     const payload = mapCompany(
       { ticker, name, cik, sic },
       facts.rows as FactRow[],
       (market.rows[0] ?? null) as MarketRow,
+      (reference.rows[0]?.reference_date ?? null) as string | null,
+      resolutions.rows as ResolutionRow[],
     );
 
     // Ingestion is quarterly and the data is immutable between runs, so a
