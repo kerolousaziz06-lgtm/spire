@@ -20,7 +20,7 @@
 | CI | `.github/workflows/verify.yml` (added in Phase 3A) runs on every push and pull request. `.github/workflows/refresh-data.yml` runs weekly and on manual dispatch, and since Phase 3A runs `verify:math` before it commits data. |
 | Test frameworks | None installed. `puppeteer-core` is a dev dependency (needs a separately installed Chrome to run). |
 | Not covered | `retirement.ts`, frontier geometry, number parsing, `tickerFetch.ts`, `mapCompany.ts`, SQL views, Python ingest, all UI interaction, all edge cases listed in the audit. |
-| Last run | Phase 3A, locally: 123 assertions, 123 passed, exit 0; harness self-test exit 0; `tsc -b` clean; `npm run build` succeeded. Not yet observed on GitHub Actions. |
+| Last run | Phase 3A, locally and on GitHub Actions (Verify run 49640223659, node 20, commit `9703da8`): 123 assertions, 123 passed, exit 0; harness self-test passed; `tsc -b` clean; `npm run build` succeeded. |
 
 ---
 
@@ -80,7 +80,7 @@ Check the result with `echo $?` after `npm run verify:math`: it should print 0. 
 
 ### 3.4 How failure detection was proven (Phase 3A)
 
-Using temporary copies of `verify-math.ts` outside the repository (deleted afterwards, nothing committed):
+**Locally**, using temporary copies of `verify-math.ts` outside the repository (deleted afterwards, nothing committed):
 
 | Case | Change in the copy | Exit | Output |
 |---|---|---|---|
@@ -89,11 +89,19 @@ Using temporary copies of `verify-math.ts` outside the repository (deleted after
 | Exception | `throw` inserted at the start of section G | 2 | `VERIFICATION ABORTED`, 21 assertions had run |
 | Removed check | one screener assertion deleted | 1 | `TOO FEW ASSERTIONS: 122 ran, at least 123 expected` |
 
+**On GitHub Actions**, using a temporary branch `tmp/ci-failure-demo-phase3a` (commit `2444ea5`, the same DuPont comparison inverted, deleted after the test and never merged):
+
+| Run | Commit | Result |
+|---|---|---|
+| 49640223659 | `9703da8` (Phase 3A, unchanged) | success: every step passed, 123/123 |
+| 49640374058 | `2444ea5` (one inverted assertion) | failure: "Financial verification" exited 1, 122 passed and 1 failed, the DuPont check named; Build skipped |
+
 `npm run verify:harness` (`scripts/verify-harness-selftest.ts`) repeats the pass, fail, minimum-count, non-boolean and diagnostic cases on every CI run, so the suite itself never needs to contain a failing check.
 
 ### 3.5 Remaining limitations
 
-- **Remote CI not yet observed.** Everything above was run locally (node 26, and the bundled suite on node 24). The workflows run node 20, and they have not run on GitHub yet. REMEDIATION_PLAN 1a's "fails CI on a scratch branch" criterion stays open until they do.
+- **`verify.yml` exists only on the feature branch until it is merged.** `main` does not run it yet. The weekly `refresh-data.yml` change has not run on GitHub either: it runs only from `main` (schedule) or on manual dispatch, and neither was triggered.
+- **Vercel preview deployments.** The repository is connected to Vercel, so each pushed branch, the temporary one included, gets a preview deployment. Production deploys only from `main` and was not affected.
 - **Section A benchmarks are printed, not asserted.** The 6.03% annualized return, the LBO 13.65% → 20.64% IRRs and the 2008 trough figures are shown next to the CLAUDE.md values but no `check()` compares them. The default-mix trough prints −39.30% against a CLAUDE.md note of −23%. Turning these into assertions needs the expected values confirmed first (§6).
 - **One soft comparison.** In section K, "overall rate differs from the mean of monthly rates" prints `inconclusive` instead of failing when the two coincide. It was a diagnostic before Phase 3A and stays one.
 - **The weekly job checks the engines, not the data.** `verify:math` uses fixtures and does not read `public/data`. Validating the refreshed files is §4.5 (Phase 3B).
