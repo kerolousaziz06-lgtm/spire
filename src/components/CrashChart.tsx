@@ -1,8 +1,8 @@
 // ============================================================
-// CrashChart.tsx — draws a portfolio's DETERMINISTIC path through
-// one historical crash: a line falling to the trough, then
-// recovering. The trough is marked, and a dashed line shows the
-// starting value so the drop is obvious.
+// CrashChart.tsx: a portfolio's DETERMINISTIC path through one
+// illustrative stress scenario, month by month, from the start to the
+// assumed bottom (nothing is assumed after it). A dashed line marks the
+// starting value.
 // ============================================================
 import { useState } from 'react';
 import type { CrashResult } from '../lib/crashes';
@@ -16,7 +16,7 @@ export function CrashChart({ result }: { result: CrashResult }) {
   const { path, startValue, event } = result;
 
   if (startValue === 0) {
-    return <div className="crash-empty">Add assets to replay this crash.</div>;
+    return <div className="crash-empty">Add assets to try this scenario.</div>;
   }
 
   const values = path.map((p) => p.value);
@@ -55,7 +55,7 @@ export function CrashChart({ result }: { result: CrashResult }) {
     <div className="crash-wrap">
       <svg viewBox={`0 0 ${W} ${H}`} className="crash-svg"
         onMouseMove={onMove} onMouseLeave={() => setHoverM(null)}
-        role="img" aria-label={`${event.name}: portfolio fell ${fmtPct(result.troughDrop)} at the trough.`}>
+        role="img" aria-label={`${event.name}, illustrative: portfolio ${fmtPct(result.troughDrop)} below its start at the lowest month.`}>
         <defs>
           <linearGradient id="crashArea" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="var(--loss)" stopOpacity="0.20" />
@@ -75,8 +75,12 @@ export function CrashChart({ result }: { result: CrashResult }) {
         {/* trough marker */}
         <circle cx={xAt(troughPt.month)} cy={yAt(troughPt.value)} r="4"
           fill="var(--bg-card)" stroke="var(--loss)" strokeWidth="2" />
-        <text x={xAt(troughPt.month)} y={yAt(troughPt.value) + 20} className="crash-trough-label"
-          textAnchor="middle">bottom {fmtPct(result.troughDrop)}</text>
+        {/* The bottom is usually the last month (nothing is assumed after it), so
+            the label sits left of the marker rather than off the chart edge. */}
+        <text x={xAt(troughPt.month) - (troughPt.month === event.months ? 8 : 0)} y={yAt(troughPt.value) + 20} className="crash-trough-label"
+          textAnchor={troughPt.month === event.months ? 'end' : 'middle'}>
+          {result.troughDrop > 0 ? `bottom −${fmtPct(result.troughDrop)}` : 'no fall'}
+        </text>
 
         {/* hover guide */}
         {hoverM !== null && (
@@ -89,7 +93,13 @@ export function CrashChart({ result }: { result: CrashResult }) {
         )}
 
         {/* month axis (skip any too close to the 'start' label) */}
-        {path.filter((p) => p.month !== 0 && p.month / event.months > 0.1 && (p.month % Math.ceil(event.months / 5) === 0 || p.month === event.months)).map((p) => (
+        {path.filter((p) => {
+          const step = Math.ceil(event.months / 5);
+          if (p.month === 0 || p.month / event.months <= 0.1) return false;
+          if (p.month === event.months) return true;
+          // a regular tick too close to the last month would overlap its label
+          return p.month % step === 0 && event.months - p.month >= step / 2;
+        }).map((p) => (
           <text key={p.month} x={xAt(p.month)} y={H - 8} className="crash-axis"
             textAnchor={p.month === event.months ? 'end' : 'middle'}>
             {`m${p.month}`}

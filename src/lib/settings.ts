@@ -70,6 +70,8 @@ export type Assumptions = {
   /** Retired in Phase 3G: read for compatibility, ignored. */
   tailSeverity: TailSeverity;
   rebalancing: Rebalancing;
+  /** Annual inflation, constant. Converts between nominal and today's dollars (Phase 3H). */
+  inflation: number;
   defaultNumPaths: number;
   assetOverrides: AssetOverrides;
 };
@@ -86,12 +88,25 @@ export type Settings = {
   display: DisplaySettings;
 };
 
+/** Nominal (future) dollars or today's dollars. Display only: switching
+ *  never changes the simulated scenario. */
+export type ValueBasis = 'nominal' | 'real';
+export const BASIS_LABEL: Record<ValueBasis, string> = { nominal: 'Nominal', real: "Today's dollars" };
+
+/** Default inflation and its source (PRODUCT_SPEC P1). The 2% is the
+ *  Federal Reserve's stated longer-run goal for PCE inflation, a target
+ *  rather than a forecast. Editable in Settings. */
+export const INFLATION_NOTE =
+  "2% by default: the Federal Reserve's stated longer-run inflation goal (a target, not a forecast). " +
+  'Used to show values in today\'s dollars and the chance of losing purchasing power; it never changes the simulated returns.';
+
 export const DEFAULT_ASSUMPTIONS: Assumptions = {
   // Was hardcoded in risk.ts. It feeds the Sharpe ratio, so it moves
   // every risk verdict in MonteVue.
   riskFreeRate: 0.02,
   tailSeverity: 'realistic',
   rebalancing: 'annual',
+  inflation: 0.02,
   defaultNumPaths: 5000,
   assetOverrides: {},
 };
@@ -114,6 +129,7 @@ export const DEFAULT_SETTINGS: Settings = {
 // wrong number, which is the failure mode this project keeps hitting.
 export const BOUNDS = {
   riskFreeRate: { min: -0.02, max: 0.15 },
+  inflation: { min: -0.02, max: 0.15 },
   expReturn: { min: -0.20, max: 0.30 },
   volatility: { min: 0.001, max: 1.0 },
 } as const;
@@ -163,6 +179,7 @@ export function reviveSettings(raw: unknown, fallback: Settings): Settings | nul
     assumptions: {
       riskFreeRate: num(a.riskFreeRate, fallback.assumptions.riskFreeRate, BOUNDS.riskFreeRate),
       tailSeverity: TAIL_SEVERITIES.includes(severity) ? severity : fallback.assumptions.tailSeverity,
+      inflation: num(a.inflation, fallback.assumptions.inflation ?? DEFAULT_ASSUMPTIONS.inflation, BOUNDS.inflation),
       rebalancing: a.rebalancing === 'annual' || a.rebalancing === 'buyhold' ? a.rebalancing : fallback.assumptions.rebalancing ?? 'annual',
       defaultNumPaths: (PATH_CHOICES as readonly number[]).includes(num(a.defaultNumPaths, -1))
         ? (a.defaultNumPaths as number)

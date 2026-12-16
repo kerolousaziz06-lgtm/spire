@@ -176,3 +176,9 @@
 .ledger-plan-controls input { flex: 1; max-width: 260px; }
 
 .ledger-empty { font-size: var(--fs-xs); color: var(--text-muted); margin: 0; }
+
+/* Phase 3H: value basis switch in the retirement plan */
+.ledger-basis { display: flex; gap: var(--s2); margin-top: var(--s2); }
+.ledger-verdict.is-neutral { color: var(--text-secondary); border-color: var(--border-strong); background: transparent; }
+.ledger-stat.is-hero.is-neutral { border-color: var(--border-strong); }
+.ledger-stat.is-neutral .ledger-stat-verdict { color: var(--text-secondary); }

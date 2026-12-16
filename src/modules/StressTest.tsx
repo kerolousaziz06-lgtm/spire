@@ -24,12 +24,13 @@ import { CrashChart } from '../components/CrashChart';
 import { CorrelationHeatmap } from '../components/CorrelationHeatmap';
 import { RetirementCard } from '../components/RetirementCard';
 import { EfficientFrontier } from '../components/EfficientFrontier';
-import { runSimulation, modelFor, newSeed, type Holding, type SimState } from '../lib/montecarlo';
+import { runSimulation, modelFor, newSeed, inBasis, type Holding, type SimState } from '../lib/montecarlo';
+import type { PlanLinks, RetirementPlan } from '../lib/retirement';
 import { computeRiskProfile, computeFrontier } from '../lib/risk';
 import { ASSET_BY_ID } from '../lib/assets';
 import { CRASH_EVENTS, replayCrash } from '../lib/crashes';
 import { fmtMoney, fmtPctSigned, fmtPct } from '../lib/format';
-import { DEFAULT_ASSUMPTIONS, DISTRIBUTION_NOTE, REBALANCING_LABEL, type Assumptions, type Rebalancing } from '../lib/settings';
+import { BASIS_LABEL, DEFAULT_ASSUMPTIONS, DISTRIBUTION_NOTE, REBALANCING_LABEL, type Assumptions, type Rebalancing, type ValueBasis } from '../lib/settings';
 import './StressTest.css';
 
 
@@ -47,9 +48,19 @@ type Props = {
   /** Seed, horizon and path count, kept in App state. */
   sim: SimState;
   onSim: (next: SimState) => void;
+  /** The retirement plan shared with the Ledger. */
+  plan: RetirementPlan;
+  onPlan: (next: RetirementPlan) => void;
+  planLinks: PlanLinks;
 };
 
-export function StressTest({ holdings, onHoldings, onResetHoldings, assumptions = DEFAULT_ASSUMPTIONS, onAssumptions, sim, onSim }: Props) {
+/** A change with a true minus sign, matching the assumption list. */
+function fmtSignedChange(x: number): string {
+  if (Math.abs(x) < 5e-5) return '0.0%';
+  return (x > 0 ? '+' : '−') + fmtPct(Math.abs(x));
+}
+
+export function StressTest({ holdings, onHoldings, onResetHoldings, assumptions = DEFAULT_ASSUMPTIONS, onAssumptions, sim, onSim, plan, onPlan, planLinks }: Props) {
   const numPaths = sim.numPaths ?? assumptions.defaultNumPaths;
   const setNumPaths = (n: number) => onSim({ ...sim, numPaths: n });
   const years = sim.years;
@@ -65,10 +76,14 @@ export function StressTest({ holdings, onHoldings, onResetHoldings, assumptions 
   // Re-run only when an input of the simulation changes. Seeded: the same
   // inputs and seed always give the same numbers, and "New sample" is the
   // only thing that changes the seed.
-  const result = useMemo(
+  const nominal = useMemo(
     () => runSimulation({ holdings, years, numPaths, assumptions, seed }),
     [holdings, years, numPaths, assumptions, seed]
   );
+  // Display basis: a conversion of the same simulation, never a re-run.
+  const basis: ValueBasis = sim.basis ?? 'nominal';
+  const result = useMemo(() => inBasis(nominal, basis), [nominal, basis]);
+  const inflation = assumptions.inflation ?? 0;
   const corrInfo = useMemo(() => modelFor(holdings, assumptions), [holdings, assumptions]);
   // Largest drift from target among held assets (buy-and-hold only).
   const drift = useMemo(() => {
@@ -84,11 +99,11 @@ export function StressTest({ holdings, onHoldings, onResetHoldings, assumptions 
   // Risk stats (volatility, max drawdown, Sharpe) from the same portfolio.
   const risk = useMemo(() => computeRiskProfile(holdings, assumptions), [holdings, assumptions]);
 
-  // Deterministic crash replays — recomputed only when holdings change
-  // (not random, so no need to depend on numPaths/years).
+  // Illustrative stress scenarios: deterministic, so they depend only on
+  // the holdings and the rebalancing convention.
   const crashResults = useMemo(
-    () => CRASH_EVENTS.map((e) => replayCrash(holdings, e)),
-    [holdings]
+    () => CRASH_EVENTS.map((e) => replayCrash(holdings, e, rebalancing)),
+    [holdings, rebalancing]
   );
   const activeCrash = crashResults.find((c) => c.event.id === viewMode) ?? null;
 
@@ -107,7 +122,7 @@ export function StressTest({ holdings, onHoldings, onResetHoldings, assumptions 
     <div className="module">
       <TopBar
         title="Portfolio Stress Test"
-        subtitle="Simulate thousands of possible futures and replay historical crashes"
+        subtitle="Simulate thousands of possible futures and try illustrative stress scenarios"
         numPaths={numPaths}
         onNumPaths={setNumPaths}
         onReset={onResetHoldings}
@@ -149,7 +164,7 @@ export function StressTest({ holdings, onHoldings, onResetHoldings, assumptions 
               ) : null}
               {ok ? (
                 <span className="hero-hint tabular" title="The average is pulled above the median by the best paths.">
-                  median {fmtPctSigned(result.cagrMedian)} a year · average {fmtMoney(result.meanFinal)}
+                  median {fmtPctSigned(result.cagrMedian)} a year{basis === 'real' ? ' after inflation' : ''} · average {fmtMoney(result.meanFinal)}
                 </span>
               ) : (
                 <span className="delta delta--neutral">—</span>
@@ -158,6 +173,17 @@ export function StressTest({ holdings, onHoldings, onResetHoldings, assumptions 
                 {ok
                   ? `across ${numPaths.toLocaleString()} simulated futures · sample #${seed} `
                   : result.state === 'invalid' ? `not simulated: ${result.reason}` : 'add assets to run a simulation'}
+                {ok && inflation !== 0 && (
+                  <span className="hero-basis" role="group" aria-label="Value basis">
+                    {(Object.keys(BASIS_LABEL) as ValueBasis[]).map((b) => (
+                      <button key={b} className={`hero-resample ${basis === b ? 'is-active' : ''}`} aria-pressed={basis === b}
+                        onClick={() => onSim({ ...sim, basis: b })}
+                        title={b === 'real' ? `Divides each year's values by (1 + ${fmtPct(inflation, 1)})^years. The simulation is unchanged.` : 'Future dollars, before inflation.'}>
+                        {BASIS_LABEL[b]}
+                      </button>
+                    ))}
+                  </span>
+                )}
                 {ok && (
                   <button className="hero-resample" onClick={() => onSim({ ...sim, seed: newSeed() })}
                     title="Draw a different set of random futures. The same sample number always gives the same results.">
@@ -176,7 +202,9 @@ export function StressTest({ holdings, onHoldings, onResetHoldings, assumptions 
               delta={result.startValue > 0 ? Math.round(((result.p95 - result.startValue) / result.startValue) * 100) : undefined}
               hint="1 in 20 paths ended above" delay={3} />
             <StatCard label="Chance of a nominal loss" value={fmtPct(result.probLoss)}
-              hint="paths ending below today's value, before inflation, fees and taxes" delay={4} />
+              hint={inflation !== 0 && ok
+                ? `paths ending below today's value. Losing purchasing power (${fmtPct(inflation, 1)} inflation): ${fmtPct(result.probRealLoss)}. Before fees and taxes`
+                : "paths ending below today's value, before inflation, fees and taxes"} delay={4} />
           </div>
         </section>
 
@@ -192,22 +220,31 @@ export function StressTest({ holdings, onHoldings, onResetHoldings, assumptions 
                 <FanChart result={result} />
                 <p className="fan-method" title={DISTRIBUTION_NOTE}>
                   Percentiles taken year by year: no single path follows a band; faint lines are real paths.
-                  Model ranges, not guarantees. Normal markets only: use the crash replays for extremes.
+                  Model ranges, not guarantees. Normal markets only: see the stress scenarios for extremes.
                 </p>
               </>
             ) : (
               <>
                 <div className="section-head">
                   <div>
-                    <h2 className="section-title">{activeCrash.event.name}</h2>
-                    <span className="crash-period">{activeCrash.event.period}</span>
+                    <h2 className="section-title">{activeCrash.event.name} (illustrative)</h2>
+                    <span className="crash-period">{activeCrash.event.months}-month shock modelled on {activeCrash.event.modelledOn}</span>
                   </div>
                   <button className="crash-back" onClick={() => setViewMode('forecast')}>
                     ‹ Back to forecast
                   </button>
                 </div>
                 <CrashChart result={activeCrash} />
-                <p className="crash-blurb">{activeCrash.event.blurb}</p>
+                <p className="crash-blurb">
+                  {activeCrash.event.blurb} Assumed changes for your holdings:{' '}
+                  {activeCrash.assets.map((a) => `${ASSET_BY_ID[a.id]?.short ?? a.id} ${a.decline === 0 ? '0%' : (a.decline > 0 ? '−' : '+') + fmtPct(Math.abs(a.decline), 0)}`).join(', ')}.
+                  {' '}Largest fall from a peak: {fmtPct(activeCrash.maxDrawdown)}; at the end of the shock: {fmtSignedChange(activeCrash.endValue / activeCrash.startValue - 1)}.
+                </p>
+                <p className="fan-method">
+                  Hypothetical: round-number shocks, not market data, along a smooth monthly curve; every asset bottoms in the
+                  same month; {REBALANCING_LABEL[rebalancing].toLowerCase()}. Nothing is assumed after the bottom, so no
+                  recovery is shown. Settings return assumptions do not apply. Nominal dollars.
+                </p>
               </>
             )}
           </Card>
@@ -216,21 +253,21 @@ export function StressTest({ holdings, onHoldings, onResetHoldings, assumptions 
         {/* Crash replays — top right, alongside the hero */}
         <aside className="area-crash">
           <Card delay={2}>
-            <h2 className="section-title" style={{ marginBottom: 'var(--stack-gap)' }}>Historical Crash Replay</h2>
+            <h2 className="section-title" style={{ marginBottom: 'var(--stack-gap)' }}>Stress scenarios (illustrative)</h2>
             <div className="replay-list">
               {crashResults.map((c) => (
                 <ReplayRow
                   key={c.event.id}
                   name={c.event.name}
-                  drop={c.startValue > 0 ? fmtPct(c.troughDrop) : '—'}
-                  recovery={c.startValue > 0 ? (c.recoveryMonths != null ? `${(c.recoveryMonths / 12).toFixed(1)} yrs` : 'not within span') : '—'}
+                  drop={c.startValue > 0 ? (c.troughDrop > 0 ? fmtPct(c.troughDrop) : 'no fall') : '—'}
+                  recovery={c.startValue > 0 ? `${c.event.months}-month shock · no recovery assumed` : '—'}
                   active={viewMode === c.event.id}
                   disabled={c.startValue === 0}
                   onClick={() => setViewMode(viewMode === c.event.id ? 'forecast' : c.event.id)}
                 />
               ))}
             </div>
-            <p className="replay-note">Click a crisis to replay your portfolio through it.</p>
+            <p className="replay-note">Hypothetical shocks loosely modelled on past crises, not historical data. Click one to see your portfolio's path.</p>
           </Card>
         </aside>
 
@@ -246,7 +283,7 @@ export function StressTest({ holdings, onHoldings, onResetHoldings, assumptions 
             </div>
             <div className="risk-list">
               <RiskRow label="Volatility (1 year)"   value={fmtPct(risk.volatility)}   level={risk.volatilityLevel} />
-              <RiskRow label="Median year-end drawdown" value={fmtPct(result.medianMaxDrawdown)} level={Math.min(1, result.medianMaxDrawdown / 0.5)} />
+              <RiskRow label="Median year-end drawdown (nominal)" value={fmtPct(result.medianMaxDrawdown)} level={Math.min(1, result.medianMaxDrawdown / 0.5)} />
               <RiskRow label="Sharpe ratio (expected)" value={risk.volatility > 0 ? risk.sharpe.toFixed(2) : 'n/a'}    level={risk.sharpeLevel} />
             </div>
             <p className="risk-note" title={`Drawdown: each path's largest fall from a peak (the start counts) to a later year-end; median across paths, 95th percentile ${fmtPct(result.p95MaxDrawdown)}.`}>
@@ -260,7 +297,8 @@ export function StressTest({ holdings, onHoldings, onResetHoldings, assumptions 
 
         {/* Retirement — bottom left, extended to meet the frontier's bottom */}
         <aside className="area-money">
-          <RetirementCard />
+          <RetirementCard holdings={holdings} assumptions={assumptions} plan={plan} onPlan={onPlan}
+            links={planLinks} sample={{ seed, numPaths }} />
         </aside>
 
         {/* Narrow slot, middle right. The frontier goes here: it is a fixed
@@ -318,13 +356,13 @@ function ReplayRow({ name, drop, recovery, active, disabled, onClick }:
     <button className={`replay-row ${active ? 'is-active' : ''}`} onClick={onClick} disabled={disabled}>
       <div>
         <div className="replay-event">{name}</div>
-        <div className="replay-recovery">{recovery === '—' ? 'add assets to replay' : `Recovered in ${recovery}`}</div>
+        <div className="replay-recovery">{recovery === '—' ? 'add assets to try it' : recovery}</div>
       </div>
       {/* Colour is never the only signal: the arrow carries the meaning
           for anyone who cannot separate the hues. The stat cards already
           did this; these chips did not. */}
-      <span className={`delta ${drop === '—' ? 'delta--neutral' : 'delta--down'} tabular`}>
-        {drop !== '—' && <IconArrowDown size={13} />}
+      <span className={`delta ${drop === '—' || drop === 'no fall' ? 'delta--neutral' : 'delta--down'} tabular`}>
+        {drop !== '—' && drop !== 'no fall' && <IconArrowDown size={13} />}
         <span>{drop}</span>
       </span>
     </button>

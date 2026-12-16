@@ -16,8 +16,7 @@ import { fmtPct } from '../lib/format';
 import {
   BOUNDS, PATH_CHOICES, DISTRIBUTION_NOTE, REBALANCING_LABEL,
   clamp, type Assumptions, type DisplaySettings, type Settings, type Rebalancing,
-  type Units, type NumberFormat,
-} from '../lib/settings';
+  type Units, type NumberFormat, INFLATION_NOTE } from '../lib/settings';
 import './Settings.css';
 
 type Section = 'assumptions' | 'assets' | 'display' | 'data' | 'about';
@@ -109,6 +108,24 @@ function AssumptionsSection({ assumptions, setA }:
             aria-label="Risk-free rate"
           />
           <span className="set-value tabular">{fmtPct(assumptions.riskFreeRate, 2)}</span>
+        </div>
+      </Card>
+
+      <Card>
+        <SettingHead
+          title="Inflation"
+          note={INFLATION_NOTE}
+        />
+        <div className="set-row">
+          <input
+            className="set-range"
+            type="range"
+            min={BOUNDS.inflation.min} max={BOUNDS.inflation.max} step={0.0025}
+            value={assumptions.inflation}
+            onChange={(e) => setA({ inflation: clamp(Number(e.target.value), BOUNDS.inflation) })}
+            aria-label="Inflation"
+          />
+          <span className="set-value tabular">{fmtPct(assumptions.inflation, 2)}</span>
         </div>
       </Card>
 
@@ -354,7 +371,7 @@ function DataSection({ onResetSettings, onClearAllData }:
       <Card>
         <SettingHead
           title="Reset assumptions"
-          note="Restores the risk-free rate, rebalancing, path count and every asset override to the documented defaults."
+          note="Restores the risk-free rate, inflation, rebalancing, path count and every asset override to the documented defaults."
         />
         <button className="set-btn" onClick={onResetSettings}>Reset to defaults</button>
       </Card>
@@ -409,7 +426,7 @@ function AboutSection() {
         <ul className="set-list">
           <li>100% S&amp;P over 10 years: median annualised return 5.72% (1.07 × e^(−0.155²/2) − 1), below the 7% average annual return because of volatility drag; the simulation matches it within sampling error</li>
           <li>100% cash stays flat</li>
-          <li>2008 replay: −55.00% all-stocks, −39.30% for the default mix, identical on every repeat</li>
+          <li>2008-style stress scenario (illustrative, assumed declines, not market data): −55.00% all-stocks; the default mix −39.30% buy-and-hold (0.5 × 55% + 0.2 × 54% + 0.2 × 5%) and −41.24% with yearly rebalancing at month 12; identical on every repeat</li>
           <li>DuPont's three factors multiply back to reported ROE exactly</li>
           <li>LBO annualised return at 2.0× leverage of 15.56% reconciles to MOIC^(1/years)−1; raising leverage to 5.0× lifts it to 20.64%</li>
         </ul>

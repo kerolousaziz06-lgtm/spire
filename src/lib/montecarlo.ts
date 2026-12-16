@@ -30,7 +30,7 @@
 // ============================================================
 
 import { ASSET_BY_ID, correlationMatrixInfo, statsFor, type Holding } from './assets';
-import { DEFAULT_ASSUMPTIONS, type Assumptions, type Rebalancing } from './settings';
+import { DEFAULT_ASSUMPTIONS, type Assumptions, type Rebalancing, type ValueBasis } from './settings';
 export type { Holding, Rebalancing };
 
 export const DEFAULT_SEED = 1;
@@ -179,6 +179,8 @@ export type SimOptions = {
   stepsPerYear?: number;
   /** How many actual paths to return for drawing. */
   keepPaths?: number;
+  /** Constant annual inflation, for the real loss probability only (Phase 3H). Default 0. */
+  inflation?: number;
 };
 
 export type Band = { year: number; p5: number; p25: number; p50: number; p75: number; p95: number };
@@ -211,6 +213,11 @@ export type SimulationResult = {
   /** Share of paths ending below the starting value: a NOMINAL loss,
    *  with no inflation, fees, taxes or cash flows. */
   probLoss: number;
+  /** Share of paths ending below the starting value grown by inflation,
+   *  start × (1 + i)^years: a loss of purchasing power (Phase 3H). */
+  probRealLoss: number;
+  /** The inflation the real figures use. */
+  inflation: number;
   totalReturnPct: number;
   /** Per-path largest peak-to-trough fall on the simulated observations
    *  (year-end when stepsPerYear = 1): median and 95th percentile. */
@@ -232,7 +239,7 @@ function blank(state: SimulationResult['state'], years: number, numPaths: number
   return {
     state, reason, startValue: 0, years, numPaths, seed, rebalancing, stepsPerYear, bands: flat,
     median: 0, p5: 0, p25: 0, p75: 0, p95: 0, meanFinal: 0, expectedFinal: 0,
-    cagrP5: 0, cagrMedian: 0, cagrP95: 0, probLoss: 0, totalReturnPct: 0,
+    cagrP5: 0, cagrMedian: 0, cagrP95: 0, probLoss: 0, probRealLoss: 0, inflation: 0, totalReturnPct: 0,
     medianMaxDrawdown: 0, p95MaxDrawdown: 0, targetWeights: [], medianFinalWeights: [], samplePaths: [],
   };
 }
@@ -247,13 +254,15 @@ export function modelProblem(model: SimModel, o: SimOptions): string | null {
   if (!model.values.every((v) => Number.isFinite(v) && v >= 0)) return 'Holdings must be zero or more.';
   if (!model.arithMean.every((m) => Number.isFinite(m) && m > -1)) return 'An expected return is not a number above −100%.';
   if (!model.logVol.every((s) => Number.isFinite(s) && s >= 0 && s <= 5)) return 'A volatility is negative, not a number, or above 500%.';
+  const i = o.inflation ?? 0;
+  if (!Number.isFinite(i) || i <= -0.5 || i > 1) return 'Inflation must be a number above −50% and at most 100%.';
   return correlationProblem(model.corr);
 }
 
 /** One step's log return per asset: n fresh normals from the path's
  *  stream, correlated through L, scaled and shifted. The only place
  *  random draws become returns. */
-function drawStep(rand: () => number, L: number[][], step: { logDrift: number; logVol: number }[],
+export function drawStep(rand: () => number, L: number[][], step: { logDrift: number; logVol: number }[],
   z: Float64Array, out: Float64Array): void {
   const n = L.length;
   for (let a = 0; a < n; a++) z[a] = normal(rand);
@@ -344,8 +353,14 @@ export function simulateModel(model: SimModel, o: SimOptions): SimulationResult 
       p75: quantileSorted(col, 0.75), p95: quantileSorted(col, 0.95) });
   }
   // col now holds the sorted terminal values.
-  let sum = 0, losses = 0;
-  for (let p = 0; p < numPaths; p++) { sum += col[p]; if (col[p] < startValue) losses++; }
+  const inflation = o.inflation ?? 0;
+  const realHurdle = startValue * Math.pow(1 + inflation, years);
+  let sum = 0, losses = 0, realLosses = 0;
+  for (let p = 0; p < numPaths; p++) {
+    sum += col[p];
+    if (col[p] < startValue) losses++;
+    if (col[p] < realHurdle) realLosses++;
+  }
   const last = bands[years];
   drawdowns.sort(); cagrs.sort();
   const expectedFinal = rebalancing === 'annual'
@@ -357,7 +372,7 @@ export function simulateModel(model: SimModel, o: SimOptions): SimulationResult 
     median: last.p50, p5: last.p5, p25: last.p25, p75: last.p75, p95: last.p95,
     meanFinal: sum / numPaths, expectedFinal,
     cagrP5: quantileSorted(cagrs, 0.05), cagrMedian: quantileSorted(cagrs, 0.5), cagrP95: quantileSorted(cagrs, 0.95),
-    probLoss: losses / numPaths, totalReturnPct: (last.p50 - startValue) / startValue,
+    probLoss: losses / numPaths, probRealLoss: realLosses / numPaths, inflation, totalReturnPct: (last.p50 - startValue) / startValue,
     medianMaxDrawdown: quantileSorted(drawdowns, 0.5), p95MaxDrawdown: quantileSorted(drawdowns, 0.95),
     targetWeights: w, medianFinalWeights: finalW.map((arr) => quantileSorted(arr.sort(), 0.5)),
     samplePaths,
@@ -395,15 +410,37 @@ export function runSimulation(input: SimulationInput): SimulationResult {
   return simulateModel(model, {
     years, numPaths, seed: input.seed ?? DEFAULT_SEED,
     rebalancing: input.rebalancing ?? assumptions.rebalancing ?? 'annual',
+    inflation: assumptions.inflation ?? 0,
   });
+}
+
+/** The same result in today's dollars: each year-t value divided by
+ *  (1 + i)^t. Display only: the scenario, the draws and every percentile
+ *  rank are unchanged (dividing by a positive constant keeps the order).
+ *  Drawdowns and loss probabilities are not converted; each carries its
+ *  own basis. */
+export function inBasis(r: SimulationResult, basis: ValueBasis): SimulationResult {
+  if (basis === 'nominal' || r.state !== 'available' || r.inflation === 0) return r;
+  const d = (t: number) => Math.pow(1 + r.inflation, t);
+  const T = r.years, dT = d(T);
+  const real = (g: number) => (1 + g) / (1 + r.inflation) - 1;
+  return {
+    ...r,
+    bands: r.bands.map((b) => ({ year: b.year, p5: b.p5 / d(b.year), p25: b.p25 / d(b.year), p50: b.p50 / d(b.year), p75: b.p75 / d(b.year), p95: b.p95 / d(b.year) })),
+    median: r.median / dT, p5: r.p5 / dT, p25: r.p25 / dT, p75: r.p75 / dT, p95: r.p95 / dT,
+    meanFinal: r.meanFinal / dT, expectedFinal: r.expectedFinal / dT,
+    cagrP5: real(r.cagrP5), cagrMedian: real(r.cagrMedian), cagrP95: real(r.cagrP95),
+    totalReturnPct: (r.median / dT - r.startValue) / r.startValue,
+    samplePaths: r.samplePaths.map((p) => p.map((v, t) => v / d(t))),
+  };
 }
 
 // ------------------------------------------------------------------
 // The Stress Test's own saved state: the sample (seed), horizon and path
 // count. Persisted so navigation does not resample or reset them.
 // ------------------------------------------------------------------
-export type SimState = { seed: number; years: number; numPaths: number | null };
-export const DEFAULT_SIM_STATE: SimState = { seed: DEFAULT_SEED, years: 10, numPaths: null };
+export type SimState = { seed: number; years: number; numPaths: number | null; basis: ValueBasis };
+export const DEFAULT_SIM_STATE: SimState = { seed: DEFAULT_SEED, years: 10, numPaths: null, basis: 'nominal' };
 
 export function reviveSimState(raw: unknown): SimState | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -413,5 +450,6 @@ export function reviveSimState(raw: unknown): SimState | null {
     seed: int(r.seed, 1, 0xFFFFFFFF) ? (r.seed as number) : DEFAULT_SIM_STATE.seed,
     years: int(r.years, 1, 30) ? (r.years as number) : DEFAULT_SIM_STATE.years,
     numPaths: int(r.numPaths, 1, MAX_PATHS) ? (r.numPaths as number) : null,
+    basis: r.basis === 'real' ? 'real' : 'nominal',
   };
 }

@@ -55,6 +55,8 @@ jobs:
 
       - name: Portfolio simulation engine (Phase 3G)
         run: npm run verify:portfolio
+      - name: Stress scenarios and retirement (Phase 3H)
+        run: npm run verify:scenarios
 
       - name: Build
         run: npm run build

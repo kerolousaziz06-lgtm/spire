@@ -86,7 +86,7 @@
 }
 
 /* The stat row absorbs the leftover height of the area so its cards' bottom
-   edge lines up with Your Portfolio and Historical Crash Replay either side.
+   edge lines up with Your Portfolio and the stress scenarios either side.
    Without this the hero card and stat row both sit at their natural height
    and the column stops short of the row, while the neighbouring single-card
    areas stretch to fill it — leaving the stat cards visibly high. */
@@ -399,3 +399,5 @@
 .hero-resample:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 2px; }
 .fan-method, .risk-note { margin-top: var(--s3); font-size: var(--fs-xs); color: var(--text-muted); line-height: 1.5; }
 .risk-mode { display: flex; gap: var(--s2); margin-bottom: var(--s3); flex-wrap: wrap; }
+.hero-basis { display: inline-flex; gap: 4px; margin-left: var(--s2); }
+.hero-resample.is-active { color: var(--text-primary); border-color: var(--accent); }

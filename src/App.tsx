@@ -11,7 +11,7 @@
 // boundary, it survives navigation. usePersistedState then carries it
 // across reloads too.
 // ============================================================
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { StressTest } from './modules/StressTest';
 import { Vantage } from './modules/Vantage';
@@ -25,6 +25,7 @@ import { DEFAULT_LBO_ASSUMPTIONS, reviveLboAssumptions, type LboAssumptions } fr
 import { Ledger } from './modules/Ledger';
 import { Screener } from './modules/Screener';
 import { SAMPLE_BUDGET, reviveBudget, type BudgetData } from './lib/budget';
+import { DEFAULT_PLAN, linksFor, revivePlan, type PlanLinks, type RetirementPlan } from './lib/retirement';
 import { usePersistedState } from './lib/hooks';
 import { reviveProfile, type CompanyProfile } from './lib/financialSector';
 import {
@@ -145,6 +146,15 @@ export default function App() {
     reviveBudget
   );
 
+  // The retirement plan, shared by the Ledger's Goals tab and the Stress
+  // Test card. Blank amounts are linked to the figures below; cash on hand
+  // (the emergency fund) is deliberately not one of them.
+  const [plan, setPlan] = usePersistedState<RetirementPlan>(STORAGE_KEYS.retirement, DEFAULT_PLAN, (raw) => revivePlan(raw));
+  // Keyed on the months, not the whole budget: editing cash on hand must
+  // not even re-run the projection.
+  const planLinks: PlanLinks = useMemo(() => linksFor(holdings, { months: budget.months, cashOnHand: null }),
+    [budget.months, holdings]);
+
 
   // Changing the unit converts every stored statement-scale figure: the
   // live company, each saved company and the deal (net income, shares,
@@ -192,6 +202,7 @@ export default function App() {
     setDcf(DEFAULT_DCF_ASSUMPTIONS);
     setLbo(DEFAULT_LBO_ASSUMPTIONS);
     setSim(DEFAULT_SIM_STATE);
+    setPlan(DEFAULT_PLAN);
     setMna(DEFAULT_MNA);
     // Last, so the two writes above do not survive in storage.
     clearAllPersisted();
@@ -246,6 +257,10 @@ export default function App() {
             onReset={resetBudget}
             holdings={holdings}
             assumptions={settings.assumptions}
+            plan={plan}
+            onPlan={setPlan}
+            planLinks={planLinks}
+            sample={{ seed: sim.seed, numPaths: sim.numPaths ?? settings.assumptions.defaultNumPaths }}
           />
         );
 
@@ -269,6 +284,9 @@ export default function App() {
             onAssumptions={(a) => setSettings({ ...settings, assumptions: a })}
             sim={sim}
             onSim={setSim}
+            plan={plan}
+            onPlan={setPlan}
+            planLinks={planLinks}
           />
         );
     }

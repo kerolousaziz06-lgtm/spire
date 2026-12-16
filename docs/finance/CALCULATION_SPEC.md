@@ -124,7 +124,7 @@ where `z` is a correlated draw: independent Student-t draws (degrees of freedom 
 
 ### 2.7 Probability of loss (M6)
 
-**Status: Nominal implemented in Phase 3G; real belongs to Phase 3H (inflation).** Labelled "Chance of a nominal loss: paths ending below today's value, before inflation, fees and taxes". The Stress Test has no contributions or withdrawals, so ending below the starting value is the right test there; with cash flows (Ledger, Phase 3H) the comparison must be against money put in. `probLoss = (paths with final value < starting value) / paths`. This is a **nominal** loss probability. When an inflation assumption is set (see §6.2), also show a **real** loss probability: final value < starting value × (1 + i)^years. Label both explicitly.
+**Status: Implemented (nominal in Phase 3G; real in Phase 3H, see §2.15).** Labelled "Chance of a nominal loss: paths ending below today's value, before inflation, fees and taxes". The Stress Test has no contributions or withdrawals, so ending below the starting value is the right test there; with cash flows (Ledger, Phase 3H) the comparison must be against money put in. `probLoss = (paths with final value < starting value) / paths`. This is a **nominal** loss probability. When an inflation assumption is set (see §6.2), also show a **real** loss probability: final value < starting value × (1 + i)^years. Label both explicitly.
 
 ### 2.8 Maximum drawdown (M4)
 
@@ -160,7 +160,7 @@ It is an ex-ante figure built from assumptions, not a measured historical ratio.
 
 ### 2.12 Crash replay (M8)
 
-**Status: Specified (illustrative mode); historical mode needs investigation.**
+**Status: Illustrative mode implemented in Phase 3H (§2.15), using the recommended no-recovery rule; decline values still unsourced; historical mode needs investigation.** The "current behaviour" paragraph below describes the code before Phase 3H.
 
 **Current behaviour** (`crashes.ts`): each asset category falls by a fixed percentage to a trough at a fixed month, then follows an eased curve to an end level of `max(1.02, 1 + 0.15 · decline)`. Every asset therefore ends at least 2% above its start, and "recovered in N years" always exists.
 
@@ -229,6 +229,26 @@ The median CAGR is below the arithmetic mean by about σ²/2 (volatility drag); 
 The "before" figures were unseeded and vary between runs. The differences come from the drift correction (about −0.25 points a year on the S&P), the thinner normal tails, and annual rebalancing (narrower upper tail).
 
 **Shared engine effects.** Crash replays do not use this engine and are unchanged (Phase 3H). Retirement (`retirement.ts`) is unchanged and receives the same volatility number as before.
+
+### 2.15 Phase 3H rules as built
+
+**Scenario classes.** Spire holds no licensed month-by-month market series, so every stress scenario is **illustrative** (`kind: 'illustrative'`): a hypothetical shock named "2008-style …", "2020-style …", "2022-style …", described as "modelled on" a period. Nothing is called a historical replay. Simulated futures (the lognormal baseline) are a separate class and the fan chart says "Normal markets only: see the stress scenarios for extremes"; the baseline does not claim to capture joint crashes.
+
+**Shock path.** Each asset with assumed decline `d` follows `1 − d·(m/M)²` for months `m = 0…M` (M = 17, 1, 10). The scenario ends at the bottom: no recovery and no end level are assumed (the old `max(1.02, 1 + 0.15·d)` floor is removed). Every asset bottoms in the same month (joint shock by construction, stated). Monthly observations; the user's rebalancing setting applies at months 12, 24, … (only the 17-month scenario is long enough to rebalance). Settings return overrides do not apply; values are nominal. Drawdown is measured from the starting value as the first peak. The per-asset decline table is unchanged and **unsourced** (round numbers), which is why the scenarios stay illustrative.
+
+**2008 benchmark resolution.** The default mix (50% S&P, 20% Nasdaq, 20% bonds, 10% cash) falls exactly **39.30%** under buy-and-hold: every asset bottoms in the same month, so the trough is the weighted sum 0.5·55% + 0.2·54% + 0.2·5% + 0.1·0%. With yearly rebalancing (the default since 3G) the month-12 rebalance moves money back into stocks before the last five months of the fall, so the trough is **41.2419%** (Python reference). The "−23%" figure once noted in CLAUDE.md has no derivation in either convention and is retracted; neither figure is a historical result, because the declines are assumed. Both are now assertions in `verify:scenarios`.
+
+**Inflation and real values.** `assumptions.inflation`, default 2% (the Federal Reserve's longer-run goal for PCE inflation: a policy target, not a forecast), bounds −2% to 15%. Real value at year t = nominal / (1 + i)^t; real return = (1 + R)/(1 + i) − 1, never R − i. The Stress Test is nominal by default with a "Today's dollars" display switch: switching divides bands, percentiles, mean and paths by (1 + i)^t and converts the CAGR exactly; it never re-simulates and leaves probabilities and drawdowns unchanged. **Real loss probability** = share of paths with final value < start · (1 + i)^years, shown beside the nominal one.
+
+**Retirement engine** (`retirement.ts`). Computed in today's dollars: each year's gross asset growth `exp(r)` (the 3G lognormal draw, same `pathSeed(seed, p)` and `drawStep` as the Stress Test, so path p is the same market in both) is divided by (1 + i). Contributions, spending and other income are constant in today's dollars, equivalent to the nominal model with flows grown by (1 + i)^t (asserted to 1e-12). Timing, one convention: during working years `0…R−1`, growth then a contribution at the year-end; during retirement years `R…R+D−1`, a withdrawal of max(spending − other income, 0) at the start of the year, then growth. Contributions go in at target weights; withdrawals come out pro rata; the rebalancing setting applies at each year-end. Total horizon R + D ≤ 100 years.
+
+**Success and depletion.** A path succeeds only if every retirement year's withdrawal is paid in full (a positive ending balance is not enough). When the balance cannot cover a withdrawal, what is there is paid, the rest is recorded as unfunded, the first shortfall year is kept, and the balance stays at 0: no returns on a zero balance and no borrowing. Outputs: success rate (labelled a modelled probability, not a guarantee), median first shortfall year among failing paths, unfunded spending as a share of all planned spending, 10th/50th/90th percentile balance per year (the chart is the per-year median, labelled so), ending percentiles, all in today's dollars with a nominal display switch.
+
+**Plan and links.** One `RetirementPlan` is saved (`spire:retirement.plan`) and shared by the Ledger Goals tab and the Stress Test card. A blank starting balance links to the Portfolio total, a blank contribution to max(savings run rate, 0), a blank spending to average monthly expenses × 12. **Cash on hand (the emergency fund) is never an input**: it feeds only the runway, and the Goals tab shows it in a separate card. The Ledger shows how much of the savings run rate goes to retirement and how much is left for other goals or cash. The old `legacyLogVolatility` input is removed: the Ledger uses the full portfolio model (asserted: with no flows and no inflation the retirement median equals the Stress Test's).
+
+**Not modelled (disclosed):** taxes, fees, pension and Social Security rules (other income is a flat amount), salary growth, changing spending, sequence-dependent spending rules.
+
+**Before and after (default mix, sample budget, seed 1, 5,000 paths).** Retirement before: starting balance = cash on hand $24,000 (the emergency fund), nominal 5.9% return with the old log volatility, $102,787 nominal spending never inflated, success measured by a positive ending balance. After: starting balance = Portfolio total $100,000, $16,013 a year invested, $102,787 a year in today's dollars at 2% inflation, success = every year paid: 4%, with the first shortfall in retirement year 9 (median). The numbers are not comparable one for one because the inputs were wrong, not just the method. Stress Test nominal outputs at the defaults are unchanged from 3G (the assertions of `verify:portfolio` still hold); the real loss probability at 2% inflation is 20.9% beside the 8.6% nominal one. Scenario troughs at the defaults (yearly rebalancing): 2008-style 41.2% (was shown as 39.3% with a forced recovery to +2%), 2020-style 23.4%, 2022-style 22.1%.
 
 ---
 
@@ -571,7 +591,7 @@ Files: `src/lib/budget.ts`, `src/modules/Ledger.tsx`, `src/lib/retirement.ts`.
 
 ### 6.2 Retirement projection (L1, M10)
 
-**Status: Needs approval (model and defaults).**
+**Status: Implemented in Phase 3H on the recommended real model, one engine shared with the Portfolio draws (§2.15).** The inflation default (2%) is the Phase 3H choice for open question 17; see the REMEDIATION_PLAN backlog. The "current behaviour" paragraph below describes the code before Phase 3H.
 
 **Current behaviour:** starting balance = cash on hand (the emergency fund); contribution = current savings run-rate × 12; spending = average monthly expenses × 12, held flat in nominal dollars for up to 75 years; return and volatility = the Portfolio's nominal assumptions; normal draws; 30 years of retirement fixed; spending deducted after the year's return.
 
@@ -607,7 +627,7 @@ Recommendation: compute in real terms, display "in today's dollars" as the prima
 
 ### 6.3 Typical spending bands (L2)
 
-**Status: Needs approval.** The bands in `budget.ts` are rules of thumb without a cited source (the code says so). Spending below a band is currently rated "good" for every category. Options: (a) source each band; (b) relabel as "rough guide" and show position relative to the band without good/bad verdicts for essential categories (food, health, housing). Recommendation: (b) until (a) is done.
+**Status: Option (b) implemented in Phase 3H: neutral "below / within / above an illustrative guide" for every category, no good or bad; only a deficit (savings rate below 0) is flagged. Sourcing (a) is still open.** The bands in `budget.ts` are rules of thumb without a cited source (the code says so). Spending below a band is currently rated "good" for every category. Options: (a) source each band; (b) relabel as "rough guide" and show position relative to the band without good/bad verdicts for essential categories (food, health, housing). Recommendation: (b) until (a) is done.
 
 ---
 
@@ -898,7 +918,7 @@ No methodology was changed for these; each needs a decision with evidence.
 | 3 | Fat-tail mean bias: measure, then choose disclosure, truncation or calibration | 2.4 |
 | 4 | Default rebalancing mode | 2.5 |
 | 5 | Exact frontier optimisation vs labelled sample | 2.10 |
-| 6 | Crash scenario end levels and decline values (sourcing) | 2.12 |
+| 6 | Crash scenario decline values (sourcing). End levels resolved in 3H: no recovery assumed | 2.12 |
 | 7 | Historical-data sources and licensing (crash replay and risk mode) | 2.12, 2.13 |
 | 8 | Minimum sector peer count for percentiles; how the Summary combines bases | 3.7 |
 | 9 | Bank and insurer metrics (data availability) | 3.6 |
@@ -909,8 +929,8 @@ No methodology was changed for these; each needs a decision with evidence.
 | 14 | Fair-value band width | 4.7 |
 | 15 | LBO entry EBITDA when D&A is missing | 5.2 |
 | 16 | LBO cash shortfall method | 5.3 |
-| 17 | Retirement model (real vs nominal), inflation default and source, engine consolidation | 6.2 |
-| 18 | Spending band sourcing or relabelling | 6.3 |
+| 17 | Resolved in 3H (real model, shared draws); inflation default 2% awaits product sign-off | 6.2 |
+| 18 | Spending band sourcing (relabelled in 3H) | 6.3 |
 | 19 | M&A extensions (debt, fees, purchase-price allocation) | 7.3 |
 | 20 | Unit-change rescaling; cross-format paste confirmation | 8.1, 8.2 |
 | 21 | Resolver tag selection root cause | 9.1 |

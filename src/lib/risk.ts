@@ -28,7 +28,6 @@ export type RiskProfile = {
   sharpeLevel: number;
   /** The pre-3G figure √(wᵀΣw) on log volatilities. Kept only because the
    *  Ledger retirement projection (Phase 3H) reads it as its σ input. */
-  legacyLogVolatility: number;
 };
 
 /** Exact one-year covariance of simple returns, from arithmetic means,
@@ -60,25 +59,19 @@ export function computeRiskProfile(
   const active = holdings.filter((h) => h.dollars > 0 && ASSET_BY_ID[h.assetId]);
   const total = active.reduce((s, h) => s + h.dollars, 0);
   if (total === 0 || active.length === 0) {
-    return { expReturn: 0, volatility: 0, sharpe: 0, volatilityLevel: 0, sharpeLevel: 0, legacyLogVolatility: 0 };
+    return { expReturn: 0, volatility: 0, sharpe: 0, volatilityLevel: 0, sharpeLevel: 0 };
   }
   const ids = active.map((h) => h.assetId);
   const w = active.map((h) => h.dollars / total);
-  const { m, s, corr, cov } = moments(ids, assumptions);
+  const { m, cov } = moments(ids, assumptions);
   const expReturn = w.reduce((acc, wi, i) => acc + wi * m[i], 0);
   // Variance cannot be negative; Math.max only absorbs rounding at zero.
   const volatility = Math.sqrt(Math.max(quad(w, cov), 0));
-  // Same operations in the same order as before Phase 3G, so the Ledger
-  // receives exactly the number it did (not just to rounding).
-  let logVariance = 0;
-  for (let i = 0; i < w.length; i++)
-    for (let j = 0; j < w.length; j++) logVariance += w[i] * w[j] * s[i] * s[j] * corr[i][j];
-  const legacyLogVolatility = Math.sqrt(Math.max(logVariance, 0));
   // A riskless portfolio has no Sharpe ratio; 0 here is drawn as an empty
   // bar and the interface labels it.
   const sharpe = volatility > 0 ? (expReturn - assumptions.riskFreeRate) / volatility : 0;
   return {
-    expReturn, volatility, sharpe, legacyLogVolatility,
+    expReturn, volatility, sharpe,
     volatilityLevel: Math.min(1, volatility / 0.25),
     sharpeLevel: Math.min(1, Math.max(0, sharpe / 1.5)),
   };

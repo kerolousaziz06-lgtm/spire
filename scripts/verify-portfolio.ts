@@ -30,6 +30,7 @@
 // ============================================================
 import { readFileSync } from 'node:fs';
 import { createHarness, EXIT_ABORTED } from './verify/harness';
+import { runRetirement } from '../src/lib/retirement';
 import {
   runSimulation, simulateModel, sampleFirstYearLogReturns, periodParams, choleskyPsd, correlationProblem,
   quantileSorted, maxDrawdown, newSeed, reviveSimState, modelFor, DEFAULT_SIM_STATE,
@@ -194,7 +195,18 @@ console.log('E. risk panel and simulation describe the same portfolio');
   say('60/40 one-year volatility = 10.1562% (exact lognormal covariance)', close(rp.volatility, 0.10156215338580815, 1e-12));
   say('60/40 Sharpe = (5.6% − 2%)/10.1562% = 0.35446', close(rp.sharpe, 0.3544627481779102, 1e-10));
   say('single S&P: one-year simple volatility 16.685% (log volatility input 15.5%)', close(computeRiskProfile(H([['us_stocks', 1]])).volatility, 0.16685114044881846, 1e-12));
-  say('legacy log-volatility figure kept for the Ledger: √(wᵀΣw) = 9.38%', close(rp.legacyLogVolatility, Math.sqrt(0.36 * 0.155 ** 2 + 0.16 * 0.055 ** 2 + 2 * 0.24 * -0.05 * 0.155 * 0.055), 1e-12));
+  // Phase 3H: the Ledger no longer takes a separate (log) volatility; its
+  // retirement projection draws from this same model. No cash flows and no
+  // inflation must then reproduce the Stress Test's terminal values.
+  {
+    const m60 = modelFor(port).model;
+    const sim1 = simulateModel(m60, { years: 10, numPaths: 400, seed: 11, keepPaths: 400 });
+    const ret1 = runRetirement(m60, { startingBalance: 100000, annualContribution: 0, yearsToRetire: 10, yearsInRetirement: 1,
+      annualSpending: 0, otherIncome: 0, inflation: 0 }, { numPaths: 400, seed: 11, rebalancing: 'annual' });
+    const simTen = sim1.samplePaths.map((p) => p[10]).sort((a, b) => a - b);
+    const sameMedian = close(ret1.bands[10].p50, quantileSorted(simTen, 0.5), 1e-12);
+    say('Ledger retirement uses the same draws: zero flows reproduce the simulation\'s year-10 median', sameMedian);
+  }
   const y1 = runSimulation({ holdings: port, years: 1, numPaths: 100000 });
   const paths = simulateModel(modelFor(port).model, { years: 1, numPaths: 100000, keepPaths: 100000 }).samplePaths.map((p) => p[1] / p[0] - 1);
   // T-M3. SE of the sample sd ≈ σ/√(2N) = 0.00023 (plus excess kurtosis); 4 SE ≈ 0.001.
@@ -311,7 +323,10 @@ console.log('I. seeds, common random numbers, deliberate resimulation');
     !/Math\.random/.test(readFileSync('src/lib/risk.ts', 'utf8')) &&
     (readFileSync('src/lib/montecarlo.ts', 'utf8').match(/Math\.random/g) ?? []).length === 1);
   const saved = { seed: 12345, years: 25, numPaths: 10000 };
-  say('saved seed, horizon and path count revive unchanged', JSON.stringify(reviveSimState(saved)) === JSON.stringify(saved));
+  // Phase 3H adds the display basis: a pre-3H save gains 'nominal' (the old display), a saved 'real' is kept.
+  say('saved seed, horizon and path count revive unchanged (pre-3H save gains basis "nominal"; "real" kept)',
+    JSON.stringify(reviveSimState(saved)) === JSON.stringify({ ...saved, basis: 'nominal' }) &&
+    reviveSimState({ ...saved, basis: 'real' })!.basis === 'real');
   const badSaved = reviveSimState({ seed: -1, years: 99, numPaths: 2.5 });
   say('invalid saved values fall back (seed 1, 10 years, settings path count)', JSON.stringify(badSaved) === JSON.stringify(DEFAULT_SIM_STATE));
 }
@@ -433,7 +448,7 @@ console.log('M. interface source checks and performance');
   say('5th and 95th percentile labels with their meaning', /label="5th percentile"/.test(st) && /label="95th percentile"/.test(st) && /1 in 20 paths ended below/.test(st));
   say('loss is labelled nominal, before inflation, fees and taxes', /Chance of a nominal loss/.test(st) && /before inflation, fees and taxes/.test(st));
   say('drawdown labelled year-end, with the intra-year caveat', /Median year-end drawdown/.test(st) && /falls within a year are not simulated/.test(st));
-  say('pointwise bands explained, not guarantees', /no single path follows a band/.test(st) && /not guarantees/.test(st) && /use the crash replays/.test(st));
+  say('pointwise bands explained, not guarantees', /no single path follows a band/.test(st) && /not guarantees/.test(st) && /see the stress scenarios for extremes/.test(st));
   say('explicit "New sample" control and the sample number shown', /New sample/.test(st) && /sample #\$\{seed\}/.test(st));
   say('rebalancing mode shown and switchable', /REBALANCING_LABEL\[rebalancing\]/.test(st) && /setRebalancing\(r\)/.test(st));
   say('volatility and Sharpe labelled as one year at starting weights', /Volatility \(1 year\)/.test(st) && /One year at your starting weights/.test(st));

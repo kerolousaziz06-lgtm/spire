@@ -428,15 +428,15 @@ export function flowImbalance(g: FlowGraph): number {
 
 // ---- Verdicts ------------------------------------------------
 
-export type Verdict = { health: Health; label: string; meaning: string };
+/** 'neutral': a position against an illustrative guide, not a judgement
+ *  (Phase 3H, L2). Only a deficit, a fact about the month, is 'bad'. */
+export type Verdict = { health: Health | 'neutral'; label: string; meaning: string };
 
 /**
- * The hero metric. Monarch shows the savings rate as the fourth stat card
- * with no interpretation; here it is the number the module is about, and
- * it carries a judgement like every other number in the suite.
- *
- * Bands are the common planning rule of thumb (the 20 in 50/30/20), not a
- * measurement. Anything that shows this must say where it comes from.
+ * The hero metric, placed against the common 50/30/20 rule of thumb. The
+ * bands are a guideline with no single source, not a measure of financial
+ * responsibility: the right rate depends on income, debts, age and goals.
+ * Only spending more than income is flagged, because that is a fact.
  */
 export function rateSavings(rate: number | null): Verdict | null {
   if (rate === null) return null;
@@ -445,23 +445,25 @@ export function rateSavings(rate: number | null): Verdict | null {
     meaning: 'This month spent more than it earned, so the gap came out of savings or onto credit.',
   };
   if (rate < 0.10) return {
-    health: 'bad', label: 'thin',
-    meaning: 'Under 10% leaves little room for a bad month, and it is the range where one repair bill becomes debt.',
+    health: 'neutral', label: 'under 10%',
+    meaning: 'Below the 10–20% that common rules of thumb (such as 50/30/20) suggest. A guideline, not a verdict: what fits depends on income, debts and goals.',
   };
   if (rate < 0.20) return {
-    health: 'ok', label: 'on track',
-    meaning: 'Between 10% and 20% is the range most planning advice targets.',
+    health: 'neutral', label: '10–20%',
+    meaning: 'Inside the 10–20% range common rules of thumb (such as 50/30/20) suggest. A guideline, not a verdict.',
   };
   return {
-    health: 'good', label: 'strong',
-    meaning: 'Above 20% builds a cushion quickly and buys the option to stop working sooner.',
+    health: 'neutral', label: '20% or more',
+    meaning: 'At or above the 20% in the 50/30/20 rule of thumb. A guideline, not a verdict.',
   };
 }
 
 /**
- * A category against its rule-of-thumb share of income. This is what the
- * reference apps do not do: Monarch shows "Groceries $800" and stops, so
- * you are left to decide on your own whether $800 is a lot.
+ * A category's share of income against an illustrative guide range.
+ * The ranges are rules of thumb with no cited source, so the result is a
+ * position (below / within / above), never good or bad: spending less on
+ * food or health is not better in itself, and costs differ by place and
+ * household.
  */
 export function rateCategory(c: CategoryTotal, totalIncome: number): Verdict | null {
   if (totalIncome <= 0) return null;
@@ -469,15 +471,10 @@ export function rateCategory(c: CategoryTotal, totalIncome: number): Verdict | n
   const share = c.total / totalIncome;
   const band = `${(lo * 100).toFixed(0)}–${(hi * 100).toFixed(0)}%`;
   const got = `${(share * 100).toFixed(1)}% of income`;
-  if (share > hi) return {
-    health: 'bad', label: 'high', meaning: `${got}, against a typical ${band}.`,
-  };
-  if (share < lo) return {
-    health: 'good', label: 'low', meaning: `${got}, under the typical ${band}.`,
-  };
-  return {
-    health: 'ok', label: 'normal', meaning: `${got}, inside the typical ${band}.`,
-  };
+  const tail = 'Households differ; this is a comparison, not a judgement.';
+  if (share > hi) return { health: 'neutral', label: 'above guide', meaning: `${got}, above an illustrative guide of ${band}. ${tail}` };
+  if (share < lo) return { health: 'neutral', label: 'below guide', meaning: `${got}, below an illustrative guide of ${band}. ${tail}` };
+  return { health: 'neutral', label: 'within guide', meaning: `${got}, within an illustrative guide of ${band}. ${tail}` };
 }
 
 /** Cash on hand divided by average monthly spend. Months of cover. */

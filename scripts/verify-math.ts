@@ -49,7 +49,7 @@ const seed = (s: number) => { (Math as any).random = mulberry32(s); };
 // harness existed: 120 PASS/FAIL checks (A 5, E 1, F 12, G 26, H 8, I 6,
 // J 29, K 25, L 8). Section D's three post-repair counts were printed but
 // not asserted; they are now asserted, giving 123.
-const MIN_ASSERTIONS = 123;
+const MIN_ASSERTIONS = 125;
 const harness = createHarness();
 const check = harness.check;
 
@@ -152,11 +152,13 @@ console.log(`drawdown scaling    bonds ${pct(lowRisk.medianMaxDrawdown)} < emerg
 const allStocks = H([['us_stocks', 100000]]);
 const diversified = H([['us_stocks', 50000], ['nasdaq', 20000], ['bonds', 20000], ['cash', 10000]]);
 const c2008 = CRASH_EVENTS.find((e) => e.id.includes('2008')) ?? CRASH_EVENTS[0];
-const r1 = replayCrash(allStocks, c2008), r2 = replayCrash(diversified, c2008);
+const r1 = replayCrash(allStocks, c2008), r2 = replayCrash(diversified, c2008, 'buyhold');
 const r1b = replayCrash(allStocks, c2008);
-console.log(`\n2008 replay`);
-console.log(`  100% stocks       ${pct(r1.troughDrop)}   (CLAUDE.md: -55%)`);
-console.log(`  diversified       ${pct(r2.troughDrop)}   (CLAUDE.md: -23%)`);
+const r2a = replayCrash(diversified, c2008, 'annual');
+console.log(`\n2008-style stress scenario (illustrative: assumed declines, not market data; asserted in verify:scenarios)`);
+console.log(`  100% stocks       ${pct(r1.troughDrop)}   (assumed stock decline 55%)`);
+console.log(`  diversified, buy-and-hold  ${pct(r2.troughDrop)}   (= 0.5*55% + 0.2*54% + 0.2*5% + 0.1*0%; the old "-23%" note had no basis)`);
+console.log(`  diversified, yearly rebalancing  ${pct(r2a.troughDrop)}   (rebalanced at month 12 of the 17-month shock)`);
 console.log(`  deterministic     ${check('2008 replay deterministic on repeat', r1.troughDrop === r1b.troughDrop, 'PASS (identical on repeat)')}`);
 
 const dp = dupont(SAMPLE_INPUT);
@@ -704,12 +706,21 @@ console.log(`annual savings    ${f(annualSavings(ser), 2)}   = avgSavings x 12  
 
 // The overall rate is the period's, not the mean of the monthly rates.
 // Averaging rates weights a lean month the same as a fat one.
-// Deliberately a diagnostic, not an assertion: the original prints
-// 'inconclusive' rather than FAIL when the two rates happen to coincide.
+// Phase 3H: this used to print 'inconclusive' instead of failing when the
+// two rates coincided. It is now two assertions: on the sample data, and
+// on a constructed two-month case whose answer is worked by hand.
 const meanOfRates = entered.reduce((s, m) => s + (m.savingsRate ?? 0), 0) / entered.length;
 console.log(`\noverall rate      ${pct(ser.overallSavingsRate!, 4)}  = (sum in - sum out) / sum in   ${okc('series: overall rate is period rate', ser.overallSavingsRate!, (sumIn - sumOut) / sumIn, 1e-12)}`);
 console.log(`mean of rates     ${pct(meanOfRates, 4)}  <- NOT what is reported`);
-console.log(`  they differ by ${pct(Math.abs(ser.overallSavingsRate! - meanOfRates), 4)}  ${Math.abs(ser.overallSavingsRate! - meanOfRates) > 1e-6 ? 'PASS (the distinction is real on this data)' : 'inconclusive'}`);
+console.log(`  they differ by ${pct(Math.abs(ser.overallSavingsRate! - meanOfRates), 4)}  ${check('series: sample overall rate differs from the mean of monthly rates', Math.abs(ser.overallSavingsRate! - meanOfRates) > 1e-3)}`);
+// Month A: income 1,000, spend 900 (10%); month B: income 9,000, spend 4,500 (50%).
+// Period rate (10,000 − 5,400) / 10,000 = 46%; mean of the rates 30%.
+const twoMonths: MonthEntry[] = [
+  { month: '2026-01', income: { paycheck: 1000 }, spend: { groceries: 900 } },
+  { month: '2026-02', income: { paycheck: 9000 }, spend: { groceries: 4500 } },
+];
+const tm = computeSeries(twoMonths);
+console.log(`  two-month case: overall ${pct(tm.overallSavingsRate!, 2)} (hand: 46.00%; mean of rates would be 30.00%)  ${okc('series: weighted period rate on a hand-worked case', tm.overallSavingsRate!, 0.46, 1e-12)}`);
 
 // The sample must exercise the deficit path, or the negative-savings
 // geometry is never run before a user hits it.

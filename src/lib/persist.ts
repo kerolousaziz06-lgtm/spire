@@ -63,6 +63,7 @@ function migrateLegacyKeys(): void {
 export const STORAGE_KEYS = {
   portfolio: `${PREFIX}:montevue.portfolio`,
   sim: `${PREFIX}:montevue.sim`,
+  retirement: `${PREFIX}:retirement.plan`,
   company: `${PREFIX}:vantage.company`,
   profile: `${PREFIX}:vantage.profile`,
   dcf: `${PREFIX}:vantage.dcf`,

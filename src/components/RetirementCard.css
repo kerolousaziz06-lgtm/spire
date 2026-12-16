@@ -38,3 +38,8 @@
 .ret-prefix { color: var(--text-muted); font-size: var(--fs-sm); }
 .ret-input { background: transparent; border: none; outline: none; color: var(--text-primary); font-size: var(--fs-sm); font-weight: 600; width: 80px; text-align: right; }
 .ret-input::-webkit-outer-spin-button, .ret-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+
+/* Phase 3H: linked-field marker and the basis switch */
+.ret-link { font-style: normal; color: var(--text-muted); font-size: var(--fs-xs); }
+.ret-basis { display: inline-flex; gap: 6px; }
+.ret-toggle.is-active { color: var(--accent-bright); border-color: var(--accent); }
