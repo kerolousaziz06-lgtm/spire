@@ -97,6 +97,8 @@ export function IncomeStatement({ v }: { v: StatementView }) {
     { key: 'is=grossProfit', label: 'Gross profit', amount: is.grossProfit, level: 'subtotal' },
     ...is.operatingExpenses.map(line('is')),
     { key: 'is=totalOperatingExpenses', label: 'Total operating expenses', amount: is.totalOperatingExpenses, level: 'subtotal' },
+    // Phase 5E.2: a gain (+) or loss (−) on disposing of equipment, inside operating income but apart from revenue.
+    ...is.otherOperating.map(line('is')),
     { key: 'is=operatingIncome', label: 'Operating income', amount: is.operatingIncome, level: 'subtotal' },
     ...is.nonOperatingExpenses.map(line('is')),
     { key: 'is=pretaxIncome', label: 'Income before tax', amount: is.pretaxIncome, level: 'subtotal' },
@@ -105,7 +107,7 @@ export function IncomeStatement({ v }: { v: StatementView }) {
   ];
   return (
     <section className="al-card" aria-label="Income statement">
-      <Table title="Income statement" caption="Year to date. Expenses are shown as positive amounts and subtracted." rows={rows} v={v} valueHead={<>Year to date<br />{v.step === 'opening' ? 'at opening' : `after ${v.step}`}</>} />
+      <Table title="Income statement" caption={is.otherOperating.length ? 'Year to date. Expenses are shown as positive amounts and subtracted; a gain on disposal is positive and a loss negative.' : 'Year to date. Expenses are shown as positive amounts and subtracted.'} rows={rows} v={v} valueHead={<>Year to date<br />{v.step === 'opening' ? 'at opening' : `after ${v.step}`}</>} />
     </section>
   );
 }
@@ -143,6 +145,8 @@ export function BalanceSheet({ v }: { v: StatementView }) {
     { key: 're=opening', label: 'Opening retained earnings', amount: re.opening, level: 'subtotal' },
     { key: 're=netIncome', label: 'Plus net income', amount: re.netIncome, level: 'line' },
     { key: 're=dividendsDeclared', label: 'Less dividends declared', amount: re.dividendsDeclared, level: 'line' },
+    ...(re.treasuryReissuanceCharges !== 0 || (v.before?.retainedEarnings.treasuryReissuanceCharges ?? 0) !== 0
+      ? [{ key: 're=treasuryReissuanceCharges', label: 'Less treasury shares reissued below cost (beyond earlier treasury gains)', amount: re.treasuryReissuanceCharges, level: 'line' as const }] : []),
     { key: 're=closing', label: 'Closing retained earnings', amount: re.closing, level: 'total' },
   ];
   const head = <>Balance<br />{v.step === 'opening' ? 'at opening' : `after ${v.step}`}</>;

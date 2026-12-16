@@ -12,7 +12,7 @@
 import type { Report, TransactionKind } from '../accounting';
 import { SIMPLE_DOCUMENT, type LabDocument } from './document';
 import { kindSpec, type FormValues } from './forms';
-import { recordChoices, suggestionsFor } from './view';
+import { fmtCents, recordChoices, suggestionsFor } from './view';
 
 export interface ExperimentStep {
   title: string;
@@ -23,7 +23,7 @@ export interface ExperimentStep {
 }
 
 export interface Experiment {
-  id: 'cashPoor' | 'depreciation' | 'borrowing' | 'prepaid' | 'dividends';
+  id: 'cashPoor' | 'depreciation' | 'borrowing' | 'prepaid' | 'dividends' | 'creditLosses' | 'revenueTiming';
   title: string;
   question: string;
   start: LabDocument;
@@ -96,7 +96,44 @@ export const EXPERIMENTS: readonly Experiment[] = [
       step('Pay the dividend', 'payDividend', {}, 'Cash falls through financing, and profit is untouched.'),
     ],
   },
+  // Phase 5E.2.
+  {
+    id: 'creditLosses',
+    title: 'Customers who may not pay',
+    question: 'Does a bad debt reduce profit when it is expected, or when the business gives up on it?',
+    start: company('Credit loss experiment', 1_000_000),
+    steps: [
+      step('Bill customers on credit', 'sale', { price: 40000, costOfGoods: 0, payment: 'credit' }, 'Revenue and receivables rise; no cash yet.'),
+      step('Estimate credit losses', 'estimateCreditLosses', { expectedLossRate: 0.05 }, 'Profit falls now, for losses expected later. No cash moves.'),
+      step('Write off one customer', 'writeOffReceivable', { amount: 1500 }, 'Receivables and the allowance fall together: no new expense, no cash.'),
+      step('Collect from the others', 'collectReceivable', { amount: 30000 }, 'Cash rises; profit does not.'),
+      step('A written-off customer pays after all', 'recoverReceivable', { amount: 500 }, 'Recorded only when the cash arrives.'),
+    ],
+  },
+  {
+    id: 'revenueTiming',
+    title: 'Cash first, revenue later',
+    question: 'Is money received from a customer revenue?',
+    start: company('Revenue timing experiment', 1_000_000),
+    steps: [
+      step('Receive a year of subscription fees', 'receiveAdvance', { amount: 12000, coverageMonths: 12 }, 'Cash rises; revenue does not. The business owes the service.'),
+      step('Provide three months of service', 'recognizeDeferred', { months: 3 }, 'Revenue appears as the service is provided; no cash moves.'),
+      step('Take a deposit for an order', 'receiveDeposit', { amount: 2000 }, 'A deposit before any contract exists is a liability too.'),
+      step('Refund the deposit', 'refundDeposit', {}, 'Cash goes back: no revenue and no expense.'),
+    ],
+  },
 ];
+
+/**
+ * A comparison shown beside an experiment, read from the engine's report. Only the credit loss experiment has one:
+ * the direct write-off method, described and never posted (decision D8). The Lab records the allowance method only.
+ */
+export function experimentComparison(e: Experiment, report: Report): string | null {
+  if (e.id !== 'creditLosses') return null;
+  const writtenOff = report.subledgers.creditLosses.writtenOff;
+  const expense = report.balances.creditLossExpense;
+  return `For comparison only: under the direct write-off method, which is not US GAAP (it is acceptable only when the amounts are immaterial), expense would be recorded only when a balance is written off: ${fmtCents(writtenOff, { symbol: true })} so far. The allowance method used here has recorded ${fmtCents(expense, { symbol: true })} of credit loss expense, when the losses were expected.`;
+}
 
 /**
  * Whether starting an experiment would replace work: anything other than the

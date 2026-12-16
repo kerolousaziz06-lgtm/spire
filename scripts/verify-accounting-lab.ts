@@ -47,7 +47,11 @@ import {
   type ActionResult, type FormValues, type LabDocument, type LabScenario, type LabSession,
 } from '../src/lib/accountingLab';
 import { EXPERIMENTS, fillStep, replacesBusiness, type Experiment } from '../src/lib/accountingLab';
-import { BUSINESS_TEMPLATES, V1_TRANSACTION_KINDS } from '../src/lib/accountingLab';
+import { BUSINESS_TEMPLATES, TEMPLATE_NOTE, V1_TRANSACTION_KINDS, experimentComparison } from '../src/lib/accountingLab';
+import { OpeningEditor } from '../src/components/accounting/OpeningEditor';
+import { ReplaceConfirm } from '../src/components/accounting/ReplaceConfirm';
+import { ScenarioPanel } from '../src/components/accounting/ScenarioPanel';
+import { RecordsPanel } from '../src/components/accounting/LabPanels';
 import { LAB_STORAGE_KEYS, loadLabDocument, loadLabScenarios, migrateV1toV2, saveLabDocument, saveLabScenarios, type KeyValueStore } from '../src/lib/accountingLab';
 import { LAB_CONCEPTS, conceptFor, explainCashMethods, explainOpening, explainReconciliation, explainTransaction } from '../src/lib/learn/accounting';
 import { CONCEPTS } from '../src/lib/learn/concepts';
@@ -59,8 +63,8 @@ import { ChangeSummary, History } from '../src/components/accounting/LabPanels';
 import { TransactionForm } from '../src/components/accounting/TransactionForm';
 import { BalanceSheet, CashFlowStatement, IncomeStatement } from '../src/components/accounting/Statements';
 
-// 5D: 241. 5E.2: + legacy fingerprint (1) + section Q persistence v2 (28) + Tier 1 fixture (3).
-const MIN_ASSERTIONS = 273;
+// 5D: 241. 5E.2: + legacy fingerprint (1) + section Q persistence v2 (28) + Tier 1 fixture (3) + section R templates and Tier 1 experience (32).
+const MIN_ASSERTIONS = 305;
 const LAB_LEGACY_DIGEST = 'dc2e8ee2f67a8d7bb3bfaabbb495ceefd6fbb1c56e6f4966ceb068b6f8088fc9';
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
@@ -395,7 +399,9 @@ let RICH: LabDocument = withTax(SAMPLE_BUSINESS_DOCUMENT);
   {
     const hh = createHash('sha256');
     for (const x of runOf(RICH).history) hh.update(json(legacyProjection(x.state.report)));
-    for (const d of [SIMPLE_DOCUMENT, SAMPLE_BUSINESS_DOCUMENT, ...EXPERIMENTS.map((e) => e.start)]) hh.update(json(legacyProjection(runOf(d).final.report)));
+    // 5E.2: the five Phase 5D experiments only (the two 5E.2 experiments are not part of the pinned v1 corpus).
+    const v1Experiments = EXPERIMENTS.filter((e) => ['cashPoor', 'depreciation', 'borrowing', 'prepaid', 'dividends'].includes(e.id));
+    for (const d of [SIMPLE_DOCUMENT, SAMPLE_BUSINESS_DOCUMENT, ...v1Experiments.map((e) => e.start)]) hh.update(json(legacyProjection(runOf(d).final.report)));
     const digest = hh.digest('hex');
     console.log(`    legacy fingerprint: ${digest}`);
     say('regression: the v1 corpus (fixture steps, sample business, experiment starts) reports byte-identically to the Phase 5D engine', digest === LAB_LEGACY_DIGEST);
@@ -880,7 +886,8 @@ h.section('P  experiments');
     }
     return runOf(d).final.report;
   };
-  say('the five experiments are offered', EXPERIMENTS.map((e) => e.id).join() === 'cashPoor,depreciation,borrowing,prepaid,dividends');
+  // 5E.2: was 'the five experiments are offered' (cashPoor … dividends); credit losses and revenue timing added after them.
+  say('the seven experiments are offered, the five Phase 5D ones first', EXPERIMENTS.map((e) => e.id).join() === 'cashPoor,depreciation,borrowing,prepaid,dividends,creditLosses,revenueTiming');
   say('every starting position replays with all 15 checks (5E.2: was 12) and no transactions', EXPERIMENTS.every((e) => e.start.transactions.length === 0 && allOk(runOf(e.start).final.report)));
   say('every step of every experiment is accepted with all 15 checks (5E.2: was 12) holding', EXPERIMENTS.every((e) => e.steps.every((_, i) => allOk(play(e, {}, i + 1)))));
 
@@ -917,7 +924,7 @@ h.section('P  experiments');
   say('only an untouched default business may be replaced without asking', !replacesBusiness(SIMPLE_DOCUMENT) && !replacesBusiness({ ...SIMPLE_DOCUMENT, opening: { balances: { ...SIMPLE_DOCUMENT.opening.balances } } })
     && [SAMPLE_BUSINESS_DOCUMENT, RICH, add(SIMPLE_DOCUMENT, 'issueEquity', { amount: 1 }), withTax(SIMPLE_DOCUMENT), { ...SIMPLE_DOCUMENT, name: 'Mine' }, exp('depreciation').start].every(replacesBusiness));
   const list = renderToStaticMarkup(createElement(Experiments, { doc: RICH, report: runOf(RICH).final.report, opening: runOf(RICH).initial.report, activeId: null, message: null, onStart: () => {}, onLeave: () => {}, onFill: () => {} }));
-  say('the list offers each experiment with no progress, score or requirement', (list.match(/Try it/g) ?? []).length === 5 && !/complete|required|score|progress|lesson|quiz/i.test(list));
+  say('the list offers each experiment with no progress, score or requirement', (list.match(/Try it/g) ?? []).length === 7 /* 5E.2: was 5 */ && !/complete|required|score|progress|lesson|quiz/i.test(list));
   const activeHtml = renderToStaticMarkup(createElement(Experiments, { doc: exp('cashPoor').start, report: runOf(exp('cashPoor').start).final.report, opening: runOf(exp('cashPoor').start).initial.report, activeId: 'cashPoor', message: null, onStart: () => {}, onLeave: () => {}, onFill: () => {} }));
   say('an open experiment can be left and shows figures from the statements', activeHtml.includes('Leave experiment') && activeHtml.includes('cash $30,000.00 (opened at $30,000.00)'));
   say('experiment text never tells the student to do anything compulsory', !/\b(must|required|complete)\b/i.test(json(EXPERIMENTS.map((e) => [e.title, e.question, e.steps.map((s) => [s.title, s.notice])]))));
@@ -1056,6 +1063,107 @@ h.section('Q  persistence v2 and migration');
   say('every Lab key is listed for "Clear all data", and clearing removes the schema 2 keys, backups and set-aside copies too',
     Object.values(K).every((k) => (Object.values(STORAGE_KEYS) as string[]).includes(k))
     && (() => { for (const k of Object.values(K)) fakeStorage.setItem(k, 'x'); clearAllPersisted(); return Object.values(K).every((k) => fakeStorage.getItem(k) === null); })());
+}
+
+// ------------------------------------------------------------------
+console.log('R  templates, opening editor, confirmations, Tier 1 experiments and display (Phase 5E.2)');
+h.section('R  templates and Tier 1 experience (5E.2)');
+{
+  const dollars = (c: number) => (c / 100).toLocaleString('en-US');
+  const tpl = (id: string) => BUSINESS_TEMPLATES.find((t) => t.id === id)!.document;
+  // Opening totals as disclosed (EXPANSION_SPEC §5), checked by hand: see templates.ts.
+  const STATED: Record<string, [number, number, number]> = {
+    lanternBooks: [118000, 55000, 63000], ridgelineConsulting: [92000, 12000, 80000], tidepoolSoftware: [296000, 70000, 226000],
+  };
+  say('three templates: Lantern Books, Ridgeline Consulting, Tidepool Software', BUSINESS_TEMPLATES.map((t) => t.id).join() === 'lanternBooks,ridgelineConsulting,tidepoolSoftware');
+  say('each template replays with all 15 checks, no transactions and tax off', BUSINESS_TEMPLATES.every((t) => t.document.transactions.length === 0 && !t.document.settings.incomeTax.enabled && allOk(runOf(t.document).final.report)));
+  say('each template’s stated equation is the engine’s, and is the first assumption shown', BUSINESS_TEMPLATES.every((t) => {
+    const r = runOf(t.document).final.report.balanceSheet; const [a, l, e] = STATED[t.id];
+    return r.totalAssets === usd(a) && r.totalLiabilities === usd(l) && r.totalEquity === usd(e) && t.assumptions[0].startsWith(`Assets ${dollars(r.totalAssets)} = liabilities ${dollars(r.totalLiabilities)} + equity ${dollars(r.totalEquity)}`);
+  }));
+  const lb = runOf(tpl('lanternBooks')).final.report, rc = runOf(tpl('ridgelineConsulting')).final.report, tp = runOf(tpl('tidepoolSoftware')).final.report;
+  say('Lantern Books: cash 40,000, inventory 60,000, fittings 30,000 less 12,000, payables 15,000, note 40,000, paid-in 50,000, retained 13,000',
+    bs(lb, 'cash') === usd(40000) && bs(lb, 'inventory') === usd(60000) && bs(lb, 'propertyPlantEquipment') === usd(30000) && bs(lb, 'accumulatedDepreciation') === -usd(12000)
+    && bs(lb, 'accountsPayable') === usd(15000) && bs(lb, 'notesPayableNoncurrent') === usd(40000) && bs(lb, 'commonStockAndApic') === usd(50000) && bs(lb, 'retainedEarnings') === usd(13000));
+  say('Ridgeline: receivables 45,000 less allowance 2,000, prepaid 6,000 over 6 months, computers 12,000 less 4,000, accrued wages 8,000, payables 4,000',
+    bs(rc, 'accountsReceivable') === usd(45000) && bs(rc, 'allowanceForCreditLosses') === -usd(2000) && bs(rc, 'prepaidExpenses') === usd(6000) && rc.subledgers.prepaids[0].scheduleMonths === 6
+    && bs(rc, 'propertyPlantEquipment') === usd(12000) && rc.subledgers.accrued.wages === usd(8000) && bs(rc, 'accruedLiabilities') === usd(8000) && bs(rc, 'accountsPayable') === usd(4000) && bs(rc, 'retainedEarnings') === usd(60000));
+  say('Tidepool: deferred revenue 60,000 in two opening contracts (48,000 over 8 months, 12,000 over 3), accrued wages 10,000, accumulated deficit −74,000',
+    bs(tp, 'deferredRevenue') === usd(60000) && json(tp.subledgers.contracts.map((c) => [c.id, c.remaining, c.scheduleMonths])) === json([['Annual plans', usd(48000), 8], ['Team plan', usd(12000), 3]])
+    && bs(tp, 'accruedLiabilities') === usd(10000) && bs(tp, 'retainedEarnings') === -usd(74000) && bs(tp, 'cash') === usd(250000));
+  // Supported transactions on each template, by hand.
+  const lb2 = runOf(add(add(tpl('lanternBooks'), 'accrueInterest', { loanId: 'Bank note', principal: 40000, months: 12, settlement: 'accrued' }), 'depreciate', { assetId: 'Shop fittings', months: 12 })).final.report;
+  say('Lantern Books: a year of 7% interest on 40,000 is 2,800; a year of depreciation is 18,000 ÷ 72 × 12 = 3,000', lb2.balances.interestExpense === usd(2800) && lb2.balances.depreciationExpense === usd(3000) && allOk(lb2));
+  const rc2 = runOf(add(add(add(tpl('ridgelineConsulting'), 'estimateCreditLosses', { expectedLossRate: 0.05 }), 'writeOffReceivable', { amount: 2000 }), 'payAccrued', { nature: 'wages', amount: 8000 })).final.report;
+  say('Ridgeline: 5% of 45,000 raises the allowance from 2,000 to 2,250 (expense 250); a 2,000 write-off; wages owed paid, no new expense',
+    rc2.balances.creditLossExpense === usd(250) && rc2.balances.allowanceForCreditLosses === usd(250) && rc2.balances.accountsReceivable === usd(43000) && rc2.balances.accruedLiabilities === 0 && rc2.balances.wagesExpense === 0 && allOk(rc2));
+  const tp2 = runOf(add(add(tpl('tidepoolSoftware'), 'recognizeDeferred', { contractId: 'Annual plans', months: 8 }), 'recognizeDeferred', { contractId: 'Team plan', months: 3 })).final.report;
+  say('Tidepool: providing all the prepaid service recognises 60,000 of revenue with no cash, leaving no deferred revenue', tp2.balances.revenue === usd(60000) && tp2.balances.deferredRevenue === 0 && tp2.cashFlow.netChange === 0 && allOk(tp2));
+  say('templates hold no transactions of a later phase and need nothing the Lab lacks (they revive under schema 2)', BUSINESS_TEMPLATES.every((t) => !!reviveLabDocument(JSON.parse(JSON.stringify(t.document)))));
+  say('a version 1 reader takes Lantern Books (version 1 accounts only) and refuses the two that use Tier 1 accounts',
+    !!reviveLabDocument(JSON.parse(JSON.stringify(tpl('lanternBooks'))), 1) && reviveLabDocument(JSON.parse(JSON.stringify(tpl('ridgelineConsulting'))), 1) === null && reviveLabDocument(JSON.parse(JSON.stringify(tpl('tidepoolSoftware'))), 1) === null);
+  say('the templates are described as illustrative, not benchmarks, with no score, level or progress', TEMPLATE_NOTE.includes('not industry benchmarks')
+    && BUSINESS_TEMPLATES.every((t) => ![t.kind, t.invites, ...t.assumptions].some((x) => /\b(score|level|progress|lesson|unlock|complete)\b/i.test(x))));
+  say('the ratable recognition assumption is tied to the modelled plans, not stated as a universal rule', tpl('tidepoolSoftware') && BUSINESS_TEMPLATES[2].assumptions.some((a) => a.includes('not a rule for every contract')));
+
+  // The opening editor keeps every Tier 1 opening balance (before 5E.2 its draft knew only seven accounts and four record lists).
+  const roundTrip = (d: LabDocument) => { const b = openingFromDraft(draftFromOpening(d.name, d.opening)); return b.ok && json(runOf({ ...d, opening: b.opening }).final.report) === json(runOf(d).final.report); };
+  say('the opening editor round-trips every template and the sample business to the identical report', [...BUSINESS_TEMPLATES.map((t) => t.document), SAMPLE_BUSINESS_DOCUMENT, SIMPLE_DOCUMENT].every(roundTrip));
+  const tier1Open: LabDocument = { ...SIMPLE_DOCUMENT, opening: { balances: { cash: usd(10000), accountsReceivable: usd(5000), allowanceForCreditLosses: usd(500), customerDeposits: usd(1000), commonStockAndApic: usd(20000), paidInCapitalTreasury: usd(500), treasuryStock: usd(7000) }, deposits: [{ id: 'Held deposit', unapplied: usd(1000) }] } };
+  say('…and an opening with an allowance, deposits, treasury stock and its paid-in capital', allOk(runOf(tier1Open).final.report) && roundTrip(tier1Open));
+  const legacyDraft = draftFromOpening(SAMPLE_BUSINESS_DOCUMENT.name, SAMPLE_BUSINESS_DOCUMENT.opening) as unknown as Record<string, unknown>;
+  delete legacyDraft.contracts; delete legacyDraft.deposits; delete legacyDraft.accrued;
+  for (const a of ['allowanceForCreditLosses', 'paidInCapitalTreasury', 'treasuryStock']) delete (legacyDraft.balances as Record<string, unknown>)[a];
+  const lb3 = openingFromDraft(legacyDraft as never);
+  say('a draft shaped before 5E.2 (no newer fields) still converts, the newer accounts taken as zero', lb3.ok && json(lb3.opening) === json(openingFromDraft(draftFromOpening(SAMPLE_BUSINESS_DOCUMENT.name, SAMPLE_BUSINESS_DOCUMENT.opening)).ok && (openingFromDraft(draftFromOpening(SAMPLE_BUSINESS_DOCUMENT.name, SAMPLE_BUSINESS_DOCUMENT.opening)) as { opening: unknown }).opening));
+  const ed = renderToStaticMarkup(createElement(OpeningEditor, { doc: SIMPLE_DOCUMENT, onApply: () => null, onLoadSample: () => {} }));
+  say('the opening editor offers the three templates beside the two samples, with the note that they are illustrative',
+    BUSINESS_TEMPLATES.every((t) => ed.includes(`${t.title}: ${t.kind.toLowerCase()}`)) && ed.includes(TEMPLATE_NOTE));
+  say('template assumptions and the extra accounts are closed until asked for', (ed.match(/aria-expanded="false"/g) ?? []).length === 4 && !ed.includes('No sales tax') && !ed.includes('Wages owed (accrued)'));
+  const edR = renderToStaticMarkup(createElement(OpeningEditor, { doc: tpl('ridgelineConsulting'), onApply: () => null, onLoadSample: () => {} }));
+  say('a business that uses them shows the extra accounts at once (allowance, wages owed)', edR.includes('aria-controls="al-opening-more"') && edR.includes('Wages owed (accrued)') && edR.includes('Allowance for credit losses'));
+  const conf = renderToStaticMarkup(createElement(ReplaceConfirm, { doc: RICH, what: 'Lantern Books', confirmLabel: 'Start from Lantern Books', onConfirm: () => {}, onCancel: () => {} }));
+  say('one replacement confirmation names the business and its transactions and offers to keep it', conf.includes('role="alertdialog"') && conf.includes(`This replaces “${RICH.name}” and its ${RICH.transactions.length} transactions`) && conf.includes('Keep my business') && conf.includes('Replace your business with Lantern Books?'));
+  const sp = renderToStaticMarkup(createElement(ScenarioPanel, { scenarios: saveScenario([], 'Mine', RICH, 1, 's1'), currentName: 'x', doc: RICH, onSave: () => {}, onLoad: () => null, onRename: () => {}, onDelete: () => {}, dropped: 0 }));
+  say('saved scenarios list a Load button and ask nothing until it is pressed', sp.includes('>Load<') && !sp.includes('alertdialog'));
+
+  // The two 5E.2 experiments through the same fill, form and engine path.
+  const expOf = (id: Experiment['id']) => EXPERIMENTS.find((e) => e.id === id)!;
+  const playAll = (e: Experiment) => {
+    let d = e.start;
+    for (const s of e.steps) { const f = fillStep(s, runOf(d).final.report, d); if (!f.ok) throw new Error(`${e.id}: ${f.reason}`); d = add(d, s.kind, f.values); }
+    return runOf(d).final.report;
+  };
+  // Credit: revenue 40,000; allowance 5% = 2,000; write-off 1,500 → 500; collect 30,000; recover 500 → allowance 1,000, receivables 8,500; cash 10,000 + 30,000 + 500.
+  const cl = playAll(expOf('creditLosses'));
+  say('credit losses: expense 2,000 when expected, none on the write-off; allowance 1,000, receivables 8,500, cash 40,500',
+    cl.balances.creditLossExpense === usd(2000) && cl.balances.allowanceForCreditLosses === usd(1000) && cl.balances.accountsReceivable === usd(8500) && bs(cl, 'cash') === usd(40500) && allOk(cl));
+  const cmp = experimentComparison(expOf('creditLosses'), cl) ?? '';
+  say('the direct write-off method is a labelled comparison only, with the engine’s figures (1,500 written off, 2,000 expensed)',
+    cmp.startsWith('For comparison only') && cmp.includes('not US GAAP') && cmp.includes('$1,500.00 so far') && cmp.includes('$2,000.00') && EXPERIMENTS.filter((e) => e.id !== 'creditLosses').every((e) => experimentComparison(e, cl) === null));
+  say('no transaction kind posts by the direct write-off method', !TRANSACTION_KINDS.some((k) => /direct/i.test(k)) && !KIND_SPECS.some((k) => /direct write-off/i.test(k.label)));
+  const rt = playAll(expOf('revenueTiming'));
+  say('revenue timing: cash 22,000 and operating cash +12,000, but revenue 3,000; deferred revenue 9,000; deposit refunded, none held',
+    bs(rt, 'cash') === usd(22000) && rt.cashFlow.operatingDirect.total === usd(12000) && rt.balances.revenue === usd(3000) && rt.balances.deferredRevenue === usd(9000) && rt.balances.customerDeposits === 0 && allOk(rt));
+  const clHtml = renderToStaticMarkup(createElement(Experiments, { doc: expOf('creditLosses').start, report: cl, opening: runOf(expOf('creditLosses').start).initial.report, activeId: 'creditLosses', message: null, onStart: () => {}, onLeave: () => {}, onFill: () => {} }));
+  say('the open credit loss experiment shows the comparison note and its five suggestions', clHtml.includes('For comparison only') && (clHtml.match(/Fill in:/g) ?? []).length === 5);
+
+  // Display of the new figures.
+  const t1 = runOf(TIER1).final.report;
+  const view = (r: Report) => ({ after: r, before: null, delta: null, showBefore: false, showAll: false, step: '#1' });
+  const isHtml = renderToStaticMarkup(createElement(IncomeStatement, { v: view(t1) }));
+  say('the income statement shows the disposal loss apart from revenue, inside operating income', isHtml.includes('Gain (loss) on disposal of assets') && isHtml.includes('a gain on disposal is positive and a loss negative'));
+  const bsHtml = renderToStaticMarkup(createElement(BalanceSheet, { v: view(t1) }));
+  say('the retained earnings statement names the treasury reissuance charge', bsHtml.includes('Less treasury shares reissued below cost') && t1.retainedEarnings.treasuryReissuanceCharges === usd(500));
+  const recHtml = renderToStaticMarkup(createElement(RecordsPanel, { report: t1, doc: TIER1 }));
+  const recSimple = renderToStaticMarkup(createElement(RecordsPanel, { report: runOf(SIMPLE_DOCUMENT).final.report, doc: SIMPLE_DOCUMENT }));
+  const T1_HEADINGS = ['Equipment disposed of', 'Service paid for in advance', 'Customer deposits', 'Wages and expenses owed', 'Credit losses', 'Treasury stock (one class'];
+  say('the records panel shows disposals, advance payments, deposits, wages owed, credit losses and treasury stock once used', T1_HEADINGS.every((x) => recHtml.includes(x)));
+  say('…and none of them for a business that does not use them', T1_HEADINGS.every((x) => !recSimple.includes(x)));
+  const est = runOf(TIER1).history.find((x) => x.transaction.kind === 'estimateCreditLosses')!;
+  say('an allowance change is described in terms of receivables, not equipment', plainEffects(est.entries).some((p) => p.account === 'allowanceForCreditLosses' && p.note === 'lowers receivables, net of the allowance'));
+  const fSimple = figures(runOf(SIMPLE_DOCUMENT).final.report), fT1 = figures(t1);
+  say('the new figures exist only where used: a business without them has the same figure keys as before', !('is=totalOtherOperating' in fSimple) && !('re=treasuryReissuanceCharges' in fSimple) && fT1['is=totalOtherOperating'] === -usd(3000) && fT1['re=treasuryReissuanceCharges'] === usd(500));
 }
 
 const summary = h.finish(MIN_ASSERTIONS);

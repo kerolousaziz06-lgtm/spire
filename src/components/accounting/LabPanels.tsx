@@ -259,7 +259,95 @@ export function RecordsPanel({ report, doc }: { report: Report; doc: LabDocument
           ))}</tbody>
         </table>
       )}
+      <Tier1Records report={report} labels={labels} />
     </div>
+  );
+}
+
+/** Phase 5E.2 records, each shown only once the business has one, so a business without them looks as it did. */
+function Tier1Records({ report, labels }: { report: Report; labels: Map<string, string> }) {
+  const s = report.subledgers;
+  const b = report.balances;
+  const disposals = s.assets.filter((a) => a.disposal);
+  const accruedShown = s.accrued.wages !== 0 || s.accrued.other !== 0 || s.accrued.opening.wages !== 0 || s.accrued.opening.other !== 0;
+  const creditShown = b.allowanceForCreditLosses !== 0 || s.creditLosses.writtenOff !== 0 || s.creditLosses.recovered !== 0 || b.creditLossExpense !== 0;
+  const t = s.treasury;
+  const treasuryShown = t.cost !== 0 || t.gains !== 0 || t.retainedEarningsCharged !== 0 || t.opening.cost !== 0 || t.opening.gains !== 0;
+  return (
+    <>
+      {disposals.length > 0 && (
+        <>
+          <h3 className="al-h3">Equipment disposed of</h3>
+          <table className="al-records">
+            <thead><tr><th scope="col">Equipment</th><th scope="col" className="al-num">Proceeds</th><th scope="col" className="al-num">Cost</th><th scope="col" className="al-num">Accumulated depreciation</th><th scope="col" className="al-num">Carrying amount</th><th scope="col" className="al-num">Gain (loss)</th></tr></thead>
+            <tbody>{disposals.map((a) => (
+              <tr key={a.id}><th scope="row">{labels.get(a.id) ?? a.id}</th><td className="al-num tabular">{fmtCents(a.disposal!.proceeds)}</td><td className="al-num tabular">{fmtCents(a.disposal!.cost)}</td><td className="al-num tabular">{fmtCents(a.disposal!.accumulatedDepreciation)}</td><td className="al-num tabular">{fmtCents(a.disposal!.carryingAmount)}</td><td className="al-num tabular">{fmtCents(a.disposal!.gainLoss, { signed: true })}</td></tr>
+            ))}</tbody>
+          </table>
+          <p className="al-help">Gain or loss = proceeds − carrying amount. The proceeds are investing cash; the gain or loss is removed from operating cash flow in the indirect view.</p>
+        </>
+      )}
+      {s.contracts.length > 0 && (
+        <>
+          <h3 className="al-h3">Service paid for in advance (deferred revenue)</h3>
+          <table className="al-records">
+            <thead><tr><th scope="col">Advance payment</th><th scope="col" className="al-num">Spread over (months)</th><th scope="col" className="al-num">Months provided</th><th scope="col" className="al-num">Still owed</th></tr></thead>
+            <tbody>{s.contracts.map((c) => (
+              <tr key={c.id}><th scope="row">{labels.get(c.id) ?? c.id}</th><td className="al-num tabular">{c.scheduleMonths}</td><td className="al-num tabular">{c.monthsRecognized}</td><td className="al-num tabular">{fmtCents(c.remaining)}</td></tr>
+            ))}</tbody>
+          </table>
+        </>
+      )}
+      {s.deposits.length > 0 && (
+        <>
+          <h3 className="al-h3">Customer deposits</h3>
+          <table className="al-records">
+            <thead><tr><th scope="col">Deposit</th><th scope="col" className="al-num">Received this year</th><th scope="col" className="al-num">Applied to sales</th><th scope="col" className="al-num">Refunded</th><th scope="col" className="al-num">Held</th></tr></thead>
+            <tbody>{s.deposits.map((d) => (
+              <tr key={d.id}><th scope="row">{labels.get(d.id) ?? d.id}</th><td className="al-num tabular">{d.origin === 'opening' ? 'last year' : fmtCents(d.received)}</td><td className="al-num tabular">{fmtCents(d.applied)}</td><td className="al-num tabular">{fmtCents(d.refunded)}</td><td className="al-num tabular">{fmtCents(d.unapplied)}</td></tr>
+            ))}</tbody>
+          </table>
+        </>
+      )}
+      {accruedShown && (
+        <>
+          <h3 className="al-h3">Wages and expenses owed</h3>
+          <table className="al-records">
+            <thead><tr><th scope="col">Owed for</th><th scope="col" className="al-num">At the opening</th><th scope="col" className="al-num">Now</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Wages</th><td className="al-num tabular">{fmtCents(s.accrued.opening.wages)}</td><td className="al-num tabular">{fmtCents(s.accrued.wages)}</td></tr>
+              <tr><th scope="row">Other expenses</th><td className="al-num tabular">{fmtCents(s.accrued.opening.other)}</td><td className="al-num tabular">{fmtCents(s.accrued.other)}</td></tr>
+            </tbody>
+          </table>
+        </>
+      )}
+      {creditShown && (
+        <>
+          <h3 className="al-h3">Credit losses</h3>
+          <table className="al-records">
+            <tbody>
+              <tr><th scope="row">Gross receivables</th><td className="al-num tabular">{fmtCents(b.accountsReceivable)}</td></tr>
+              <tr><th scope="row">Allowance for credit losses</th><td className="al-num tabular">{fmtCents(b.allowanceForCreditLosses)}</td></tr>
+              <tr><th scope="row">Written off this year</th><td className="al-num tabular">{fmtCents(s.creditLosses.writtenOff)}</td></tr>
+              <tr><th scope="row">Recovered this year (cash received)</th><td className="al-num tabular">{fmtCents(s.creditLosses.recovered)}</td></tr>
+              <tr><th scope="row">Credit loss expense this year (net of reversals)</th><td className="al-num tabular">{fmtCents(b.creditLossExpense)}</td></tr>
+            </tbody>
+          </table>
+        </>
+      )}
+      {treasuryShown && (
+        <>
+          <h3 className="al-h3">Treasury stock (one class of shares, at cost)</h3>
+          <table className="al-records">
+            <tbody>
+              <tr><th scope="row">Cost of treasury shares held</th><td className="al-num tabular">{fmtCents(t.cost)}</td></tr>
+              <tr><th scope="row">Paid-in capital from earlier reissues above cost</th><td className="al-num tabular">{fmtCents(t.gains)}</td></tr>
+              <tr><th scope="row">Reissue shortfalls charged to retained earnings this year</th><td className="al-num tabular">{fmtCents(t.retainedEarningsCharged)}</td></tr>
+            </tbody>
+          </table>
+        </>
+      )}
+    </>
   );
 }
 

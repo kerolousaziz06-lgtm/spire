@@ -52,7 +52,9 @@ export function figures(r: Report): Figures {
   const f: Figures = {};
   const put = (prefix: string, lines: readonly { key: string; amount: Cents }[]) => { for (const l of lines) f[`${prefix}:${l.key}`] = l.amount; };
   const is = r.incomeStatement;
-  put('is', [...is.revenue, ...is.costOfSales, ...is.operatingExpenses, ...is.nonOperatingExpenses, ...is.incomeTax]);
+  put('is', [...is.revenue, ...is.costOfSales, ...is.operatingExpenses, ...is.otherOperating, ...is.nonOperatingExpenses, ...is.incomeTax]);
+  // Phase 5E.2 figures appear only when used, so a report without them has exactly the figures it had before.
+  if (is.otherOperating.length > 0) f['is=totalOtherOperating'] = is.totalOtherOperating;
   Object.assign(f, {
     'is=totalRevenue': is.totalRevenue, 'is=totalCostOfSales': is.totalCostOfSales, 'is=grossProfit': is.grossProfit,
     'is=totalOperatingExpenses': is.totalOperatingExpenses, 'is=operatingIncome': is.operatingIncome,
@@ -80,6 +82,7 @@ export function figures(r: Report): Figures {
   Object.assign(f, { 'cf=netChange': cf.netChange, 'cf=openingCash': cf.openingCash, 'cf=closingCash': cf.closingCash });
   const re = r.retainedEarnings;
   Object.assign(f, { 're=openingAsStated': re.openingAsStated, 're=openingAdjustments': re.openingAdjustments, 're=opening': re.opening, 're=netIncome': re.netIncome, 're=dividendsDeclared': re.dividendsDeclared, 're=closing': re.closing });
+  if (re.treasuryReissuanceCharges !== 0) f['re=treasuryReissuanceCharges'] = re.treasuryReissuanceCharges;
   Object.assign(f, { 'div=declared': cf.dividends.declared, 'div=paidInCash': cf.dividends.paidInCash, 'div=unpaidAtEnd': cf.dividends.unpaidAtEnd });
   return f;
 }
@@ -111,7 +114,9 @@ export function plainEffects(entries: readonly JournalEntry[]): PlainEffect[] {
     if (change === 0) continue;
     const a = account(id);
     let note: string | null = null;
-    if (a.classification === 'contraAsset') note = change > 0 ? 'lowers the equipment’s carrying amount' : 'raises the equipment’s carrying amount';
+    if (id === 'allowanceForCreditLosses') note = change > 0 ? 'lowers receivables, net of the allowance' : 'raises receivables, net of the allowance';
+    else if (a.classification === 'contraAsset') note = change > 0 ? 'lowers the equipment’s carrying amount' : 'raises the equipment’s carrying amount';
+    else if (a.classification === 'contraEquity') note = change > 0 ? 'lowers equity, not through profit' : 'raises equity, not through profit';
     else if (a.classification === 'revenue') note = change > 0 ? 'raises profit' : 'lowers profit';
     else if (a.classification === 'expense') note = change > 0 ? 'lowers profit' : 'raises profit';
     else if (id === 'retainedEarnings') note = change < 0 ? 'lowers equity directly, not through profit' : 'raises equity directly, not through profit';

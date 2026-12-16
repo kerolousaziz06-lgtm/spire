@@ -14,9 +14,11 @@ import { NumericInput } from '../NumericInput';
 import { fractionBetween, nonNegative, anySign, type Validator } from '../../lib/numberInput';
 import { account, openingImbalance, validateOpening, withBalancingEquity, type AccountId, type OpeningPosition } from '../../lib/accounting';
 import {
-  SAMPLE_BUSINESS_DOCUMENT, SIMPLE_DOCUMENT, TYPED_ACCOUNTS, draftFromOpening, fmtCents, fmtMoney, openingFromDraft,
+  BUSINESS_TEMPLATES, MORE_TYPED_ACCOUNTS, SAMPLE_BUSINESS_DOCUMENT, SIMPLE_DOCUMENT, TEMPLATE_NOTE, TYPED_ACCOUNTS, draftFromOpening, draftUsesMoreAccounts,
+  fmtCents, fmtMoney, openingFromDraft, replacesBusiness,
   type LabDocument, type OpeningDraft,
 } from '../../lib/accountingLab';
+import { ReplaceConfirm } from './ReplaceConfirm';
 
 const whole = (lo: number, hi: number): Validator => (v) => (Number.isInteger(v) && v >= lo && v <= hi ? null : `A whole number from ${lo} to ${hi}.`);
 
@@ -34,9 +36,19 @@ export function OpeningEditor({ doc, onApply, onLoadSample }: Props) {
   const [applied, setApplied] = useState(false);
   const [adjAccount, setAdjAccount] = useState<'commonStockAndApic' | 'retainedEarnings'>('retainedEarnings');
   const [adjReason, setAdjReason] = useState('');
+  // Phase 5E.2: a start that would replace work waits for confirmation (D15); template assumptions open on request.
+  const [confirming, setConfirming] = useState<LabDocument | null>(null);
+  const [assumptionsOf, setAssumptionsOf] = useState<string | null>(null);
+  const [moreOpen, setMoreOpen] = useState(() => draftUsesMoreAccounts(draftFromOpening(doc.name, doc.opening)));
 
   // A new opening position from elsewhere (sample, scenario, undo) restarts the draft.
-  useEffect(() => { setDraft(draftFromOpening(doc.name, doc.opening)); setMessages([]); setRefused(false); }, [doc.opening, doc.name]);
+  useEffect(() => {
+    const next = draftFromOpening(doc.name, doc.opening);
+    setDraft(next); setMessages([]); setRefused(false); setConfirming(null);
+    if (draftUsesMoreAccounts(next)) setMoreOpen(true);
+  }, [doc.opening, doc.name]);
+
+  const startFrom = (d: LabDocument) => (replacesBusiness(doc) ? setConfirming(d) : onLoadSample(d));
 
   const built = useMemo(() => openingFromDraft(draft), [draft]);
   const check = useMemo(() => (built.ok ? validateOpening(built.opening) : null), [built]);
@@ -66,10 +78,33 @@ export function OpeningEditor({ doc, onApply, onLoadSample }: Props) {
     <div className="al-details-body al-opening">
       <div className="al-opening-samples">
         <span className="al-label">Start from</span>
-        <button type="button" className="al-btn al-btn--small" onClick={() => onLoadSample(SIMPLE_DOCUMENT)}>{SIMPLE_DOCUMENT.name}: cash funded by shares</button>
-        <button type="button" className="al-btn al-btn--small" onClick={() => onLoadSample(SAMPLE_BUSINESS_DOCUMENT)}>{SAMPLE_BUSINESS_DOCUMENT.name}: a workshop with equipment, a loan and more</button>
+        <button type="button" className="al-btn al-btn--small" onClick={() => startFrom(SIMPLE_DOCUMENT)}>{SIMPLE_DOCUMENT.name}: cash funded by shares</button>
+        <button type="button" className="al-btn al-btn--small" onClick={() => startFrom(SAMPLE_BUSINESS_DOCUMENT)}>{SAMPLE_BUSINESS_DOCUMENT.name}: a workshop with equipment, a loan and more</button>
         <span className="al-help">Loading a start clears the transactions. Undo brings them back.</span>
       </div>
+      <div className="al-opening-templates">
+        <span className="al-label">Or a business template</span>
+        <p className="al-help">{TEMPLATE_NOTE}</p>
+        <ul className="al-template-list">
+          {BUSINESS_TEMPLATES.map((t) => (
+            <li key={t.id}>
+              <button type="button" className="al-btn al-btn--small" onClick={() => startFrom(t.document)}>{t.title}: {t.kind.toLowerCase()}</button>
+              <button type="button" className="al-btn al-btn--small al-btn--quiet" aria-expanded={assumptionsOf === t.id} aria-controls={`al-tpl-${t.id}`}
+                onClick={() => setAssumptionsOf((x) => (x === t.id ? null : t.id))}>Assumptions</button>
+              {assumptionsOf === t.id && (
+                <div id={`al-tpl-${t.id}`} className="al-template-notes">
+                  <p className="al-help">Lends itself to: {t.invites}</p>
+                  <ul>{t.assumptions.map((a) => <li key={a}>{a}</li>)}</ul>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      </div>
+      {confirming && (
+        <ReplaceConfirm doc={doc} what={confirming.name} confirmLabel={`Start from ${confirming.name}`}
+          onConfirm={() => { const d = confirming; setConfirming(null); onLoadSample(d); }} onCancel={() => setConfirming(null)} />
+      )}
 
       <label className="al-field al-field--inline">
         <span className="al-label">Business name</span>
@@ -131,6 +166,48 @@ export function OpeningEditor({ doc, onApply, onLoadSample }: Props) {
             <Num label="Unpaid" value={x.unpaid} onCommit={(unpaid) => up({ unpaid })} />
           </>;
         }} />
+
+      <div className="al-recordlist">
+        <div className="al-recordlist-head">
+          <h3 className="al-h3">More accounts</h3>
+          <button type="button" className="al-btn al-btn--small" aria-expanded={moreOpen} aria-controls="al-opening-more" onClick={() => setMoreOpen((o) => !o)}>{moreOpen ? 'Hide' : 'Show'}</button>
+        </div>
+        {!moreOpen && <p className="al-help">Credit losses, wages owed, service paid for in advance, customer deposits and treasury stock.</p>}
+        {moreOpen && (
+          <div id="al-opening-more" className="al-opening-more">
+            <div className="al-opening-grid">
+              {MORE_TYPED_ACCOUNTS.map((a) => (
+                <label key={a} className="al-field">
+                  <span className="al-label">{account(a).name}</span>
+                  <NumericInput className="al-input tabular" value={draft.balances[a] ?? 0} onCommit={(v) => setBal(a, v)} allowEmpty validate={nonNegative} />
+                </label>
+              ))}
+              <Num label="Wages owed (accrued)" value={draft.accrued.wages} onCommit={(wages) => patch({ accrued: { ...draft.accrued, wages } })} />
+              <Num label="Other expenses owed (accrued)" value={draft.accrued.other} onCommit={(other) => patch({ accrued: { ...draft.accrued, other } })} />
+            </div>
+            <p className="al-help">The allowance is an estimate of receivables that will not be collected, and cannot exceed them. Treasury stock is the company’s own shares bought back, at cost, for one class of shares.</p>
+            <RecordList title="Service paid for in advance (deferred revenue)" add={() => patch({ contracts: [...draft.contracts, { id: `Advance ${draft.contracts.length + 1}`, remaining: 0, remainingMonths: 12 }] })}
+              rows={draft.contracts} remove={(i) => patch({ contracts: draft.contracts.filter((_, j) => j !== i) })}
+              render={(c, i) => {
+                const up = (q: Partial<typeof c>) => patch({ contracts: draft.contracts.map((x, j) => (j === i ? { ...x, ...q } : x)) });
+                return <>
+                  <Txt label="Name" value={c.id} onChange={(id) => up({ id })} />
+                  <Num label="Service still owed" value={c.remaining} onCommit={(remaining) => up({ remaining })} />
+                  <Num label="Months left (1–12)" value={c.remainingMonths} onCommit={(remainingMonths) => up({ remainingMonths })} validate={whole(1, 12)} numeric />
+                </>;
+              }} />
+            <RecordList title="Customer deposits held" add={() => patch({ deposits: [...draft.deposits, { id: `Deposit ${draft.deposits.length + 1}`, unapplied: 0 }] })}
+              rows={draft.deposits} remove={(i) => patch({ deposits: draft.deposits.filter((_, j) => j !== i) })}
+              render={(x, i) => {
+                const up = (q: Partial<typeof x>) => patch({ deposits: draft.deposits.map((y, j) => (j === i ? { ...y, ...q } : y)) });
+                return <>
+                  <Txt label="Name" value={x.id} onChange={(id) => up({ id })} />
+                  <Num label="Held" value={x.unapplied} onCommit={(unapplied) => up({ unapplied })} />
+                </>;
+              }} />
+          </div>
+        )}
+      </div>
 
       {draft.adjustments.length > 0 && (
         <>

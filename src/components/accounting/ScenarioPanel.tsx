@@ -7,11 +7,14 @@
 // ============================================================
 import { useState } from 'react';
 import { savedAgo } from '../../lib/presets';
-import { LAB_NAME_MAX, type LabScenario } from '../../lib/accountingLab';
+import { LAB_NAME_MAX, replacesBusiness, type LabDocument, type LabScenario } from '../../lib/accountingLab';
+import { ReplaceConfirm } from './ReplaceConfirm';
 
 type Props = {
   scenarios: LabScenario[];
   currentName: string;
+  /** The business now, so loading over work asks first (D15, Phase 5E.2). */
+  doc: LabDocument;
   onSave: (name: string) => void;
   /** Returns null when loaded, or why it could not be. */
   onLoad: (s: LabScenario) => string | null;
@@ -20,12 +23,14 @@ type Props = {
   dropped: number;
 };
 
-export function ScenarioPanel({ scenarios, currentName, onSave, onLoad, onRename, onDelete, dropped }: Props) {
+export function ScenarioPanel({ scenarios, currentName, doc, onSave, onLoad, onRename, onDelete, dropped }: Props) {
+  const [confirming, setConfirming] = useState<string | null>(null);
   const [name, setName] = useState(currentName);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renameTo, setRenameTo] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const exists = scenarios.some((s) => s.name.trim().toLowerCase() === name.trim().toLowerCase());
+  const load = (s: LabScenario) => { setConfirming(null); setMessage(onLoad(s) ?? `Loaded “${s.name}”. Undo returns to what you had.`); };
 
   return (
     <div className="al-scenarios">
@@ -48,12 +53,14 @@ export function ScenarioPanel({ scenarios, currentName, onSave, onLoad, onRename
                   <button type="submit" className="al-btn al-btn--small">Rename</button>
                   <button type="button" className="al-btn al-btn--small" onClick={() => setRenaming(null)}>Cancel</button>
                 </form>
+              ) : confirming === s.id ? (
+                <ReplaceConfirm doc={doc} what={s.name} confirmLabel={`Load “${s.name}”`} onConfirm={() => load(s)} onCancel={() => setConfirming(null)} />
               ) : (
                 <>
                   <span className="al-scenario-name">{s.name}</span>
                   <span className="al-scenario-meta">{s.state.transactions.length} transactions · saved {savedAgo(s.savedAt)}</span>
                   <span className="al-scenario-actions">
-                    <button type="button" className="al-btn al-btn--small" onClick={() => setMessage(onLoad(s) ?? `Loaded “${s.name}”. Undo returns to what you had.`)}>Load</button>
+                    <button type="button" className="al-btn al-btn--small" onClick={() => (replacesBusiness(doc) ? setConfirming(s.id) : load(s))}>Load</button>
                     <button type="button" className="al-btn al-btn--small" onClick={() => { setRenaming(s.id); setRenameTo(s.name); }}>Rename</button>
                     <button type="button" className="al-btn al-btn--small" onClick={() => { onDelete(s.id); setMessage(`Deleted “${s.name}”.`); }} aria-label={`Delete ${s.name}`}>Delete</button>
                   </span>

@@ -4,7 +4,8 @@
 // The student types dollars; the engine takes an OpeningPosition in
 // integer cents. A draft holds the typed figures for the accounts that
 // have no detailed records, and lists of records (equipment, loans,
-// prepayments, unpaid dividends). The balances of record-backed accounts
+// prepayments, unpaid dividends; since Phase 5E.2 also advance payments,
+// customer deposits and wages and expenses owed). The balances of record-backed accounts
 // are never typed: they are the engine's record totals (recordTotals), so
 // a draft can never state a PP&E balance its equipment does not explain.
 //
@@ -19,12 +20,19 @@ import {
 
 /** Accounts typed directly; every other balance sheet account is either record-backed or engine-only. */
 export const TYPED_ACCOUNTS: readonly AccountId[] = ['cash', 'accountsReceivable', 'inventory', 'accountsPayable', 'incomeTaxPayable', 'commonStockAndApic', 'retainedEarnings'];
+/**
+ * Phase 5E.2: typed accounts shown under "More accounts". Each is the balance itself, not a record total: the
+ * allowance is an estimate over all receivables; treasury stock and its paid-in capital are one class of shares.
+ */
+export const MORE_TYPED_ACCOUNTS: readonly AccountId[] = ['allowanceForCreditLosses', 'paidInCapitalTreasury', 'treasuryStock'];
 
 type Dollars = number | null;
 export interface DraftAsset { id: string; cost: Dollars; accumulatedDepreciation: Dollars; salvage: Dollars; remainingLifeMonths: number | null }
 export interface DraftLoan { id: string; current: Dollars; noncurrent: Dollars; annualRate: number | null; accruedInterest: Dollars }
 export interface DraftPrepaid { id: string; remaining: Dollars; remainingMonths: number | null }
 export interface DraftDividend { id: string; unpaid: Dollars }
+export interface DraftContract { id: string; remaining: Dollars; remainingMonths: number | null }
+export interface DraftDeposit { id: string; unapplied: Dollars }
 
 export interface OpeningDraft {
   name: string;
@@ -33,14 +41,23 @@ export interface OpeningDraft {
   loans: DraftLoan[];
   prepaids: DraftPrepaid[];
   dividends: DraftDividend[];
+  /** Phase 5E.2: service paid for in advance (deferred revenue), customer deposits, and wages and expenses owed. */
+  contracts: DraftContract[];
+  deposits: DraftDeposit[];
+  accrued: { wages: Dollars; other: Dollars };
   adjustments: OpeningEquityAdjustment[];
+}
+
+/** True when the draft uses any Phase 5E.2 opening account, so the editor shows them without being asked. */
+export function draftUsesMoreAccounts(d: OpeningDraft): boolean {
+  return MORE_TYPED_ACCOUNTS.some((a) => (d.balances[a] ?? 0) !== 0) || d.contracts.length > 0 || d.deposits.length > 0 || (d.accrued.wages ?? 0) !== 0 || (d.accrued.other ?? 0) !== 0;
 }
 
 const d = (c: Cents | undefined): Dollars => fromCents(c ?? 0);
 
 export function draftFromOpening(name: string, o: OpeningPosition): OpeningDraft {
   const balances: OpeningDraft['balances'] = {};
-  for (const a of TYPED_ACCOUNTS) balances[a] = d(o.balances[a]);
+  for (const a of [...TYPED_ACCOUNTS, ...MORE_TYPED_ACCOUNTS]) balances[a] = d(o.balances[a]);
   return {
     name,
     balances,
@@ -48,6 +65,9 @@ export function draftFromOpening(name: string, o: OpeningPosition): OpeningDraft
     loans: (o.loans ?? []).map((l) => ({ id: l.id, current: d(l.current), noncurrent: d(l.noncurrent), annualRate: l.annualRate, accruedInterest: d(l.accruedInterest) })),
     prepaids: (o.prepaids ?? []).map((p) => ({ id: p.id, remaining: d(p.remaining), remainingMonths: p.remainingMonths })),
     dividends: (o.dividends ?? []).map((x) => ({ id: x.id, unpaid: d(x.unpaid) })),
+    contracts: (o.contracts ?? []).map((c) => ({ id: c.id, remaining: d(c.remaining), remainingMonths: c.remainingMonths })),
+    deposits: (o.deposits ?? []).map((x) => ({ id: x.id, unapplied: d(x.unapplied) })),
+    accrued: { wages: d(o.accrued?.wages), other: d(o.accrued?.other) },
     adjustments: [...(o.equityAdjustments ?? [])],
   };
 }
@@ -76,8 +96,9 @@ export function openingFromDraft(draft: OpeningDraft): DraftResult {
     return s;
   };
   const balances: OpeningPosition['balances'] = {};
-  for (const a of TYPED_ACCOUNTS) {
-    const c = cents(draft.balances[a] ?? null, a);
+  for (const a of [...TYPED_ACCOUNTS, ...MORE_TYPED_ACCOUNTS]) {
+    // A draft from before Phase 5E.2 has no figure for the newer accounts: that is zero, not a missing entry.
+    const c = cents(draft.balances[a] ?? (MORE_TYPED_ACCOUNTS.includes(a) ? 0 : null), a);
     if (c !== 0) balances[a] = c;
   }
   const opening: OpeningPosition = { balances };
@@ -88,11 +109,17 @@ export function openingFromDraft(draft: OpeningDraft): DraftResult {
   });
   const prepaids = draft.prepaids.map((p) => ({ id: name(p.id, 'prepayment'), remaining: cents(p.remaining, `${p.id || 'Prepayment'} amount left`), remainingMonths: months(p.remainingMonths, `${p.id || 'Prepayment'} months left`) }));
   const dividends = draft.dividends.map((x) => ({ id: name(x.id, 'unpaid dividend'), unpaid: cents(x.unpaid, `${x.id || 'Dividend'} unpaid`) }));
+  const contracts = (draft.contracts ?? []).map((c) => ({ id: name(c.id, 'advance payment'), remaining: cents(c.remaining, `${c.id || 'Advance payment'} service still owed`), remainingMonths: months(c.remainingMonths, `${c.id || 'Advance payment'} months left`) }));
+  const deposits = (draft.deposits ?? []).map((x) => ({ id: name(x.id, 'customer deposit'), unapplied: cents(x.unapplied, `${x.id || 'Deposit'} unapplied`) }));
+  const accrued = { wages: cents(draft.accrued?.wages ?? 0, 'Wages owed'), other: cents(draft.accrued?.other ?? 0, 'Other expenses owed') };
   if (errors.length) return { ok: false, errors };
   if (assets.length) opening.assets = assets;
   if (loans.length) opening.loans = loans;
   if (prepaids.length) opening.prepaids = prepaids;
   if (dividends.length) opening.dividends = dividends;
+  if (contracts.length) opening.contracts = contracts;
+  if (deposits.length) opening.deposits = deposits;
+  if (accrued.wages !== 0 || accrued.other !== 0) opening.accrued = accrued;
   if (draft.adjustments.length) opening.equityAdjustments = draft.adjustments;
   // Record-backed balances: the engine's totals of the records (validated in full by validateOpening).
   const rec = openingRecords(opening);

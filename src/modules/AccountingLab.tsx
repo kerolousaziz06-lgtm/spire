@@ -23,7 +23,7 @@ import { stateAt, type OpeningPosition, type Transaction, type TransactionKind }
 import {
   addTransaction, changeOpening, changeSettings, changes, commit, fmtCents, loadScenario, moveTransaction,
   nextTransactionId, redo, refusalMessages, removeTransaction, replaceTransaction, resetTransactions, runOf,
-  saveScenario, renameScenario, deleteScenario, undo, describe, fillStep,
+  saveScenario, renameScenario, deleteScenario, undo, describe, fillStep, BUSINESS_TEMPLATES, TEMPLATE_NOTE,
   type ActionResult, type Experiment, type ExperimentStep, type FormValues, type LabDocument, type LabScenario, type LabSession,
 } from '../lib/accountingLab';
 import { NumericInput } from '../components/NumericInput';
@@ -139,7 +139,11 @@ export function AccountingLab({ session, onSession, scenarios, onScenarios, drop
   function loadSample(d: LabDocument) {
     onSession(commit(session, { ...d, opening: d.opening, transactions: [] }));
     setSelected(null); setEditing(null);
-    setBanner({ kind: 'info', title: `Started from ${d.name}`, messages: ['Undo returns to what you had.'] });
+    const template = BUSINESS_TEMPLATES.find((t) => t.document === d);
+    setBanner({ kind: 'info', title: `Started from ${d.name}`, messages: [
+      ...(template ? [`${TEMPLATE_NOTE} Its assumptions are listed under the opening position.`] : []),
+      'Undo returns to what you had.',
+    ] });
   }
 
   function applyOpening(opening: OpeningPosition, name: string, clear: boolean): string[] | null {
@@ -236,7 +240,7 @@ export function AccountingLab({ session, onSession, scenarios, onScenarios, drop
       {scenariosOpen && (
         <section id="al-scenarios" className="al-card" aria-label="Saved scenarios">
           <ScenarioPanel
-            scenarios={scenarios} currentName={doc.name} dropped={droppedScenarios}
+            scenarios={scenarios} currentName={doc.name} doc={doc} dropped={droppedScenarios}
             onSave={(name) => onScenarios(saveScenario(scenarios, name, doc, Date.now(), `s_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`))}
             onLoad={(s) => {
               const r = loadScenario(s);

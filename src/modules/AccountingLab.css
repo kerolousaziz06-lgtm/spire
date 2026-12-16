@@ -189,6 +189,14 @@
 
 /* ---- opening editor ---- */
 .al-opening-samples { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
+.al-opening-templates { display: flex; flex-direction: column; gap: 4px; }
+.al-opening-templates .al-help { margin: 0; }
+.al-template-list { list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.al-template-list li { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
+.al-btn--quiet { border-color: transparent; color: var(--text-secondary); }
+.al-template-notes { flex-basis: 100%; font-size: var(--fs-sm); padding-left: var(--s3); border-left: 2px solid var(--border); }
+.al-template-notes ul { margin: 4px 0 0 16px; }
+.al-opening-more { display: flex; flex-direction: column; gap: var(--s2); }
 .al-opening-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: var(--s2); }
 .al-recordlist-head { display: flex; justify-content: space-between; align-items: center; }
 .al-recordrow { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)) 30px; gap: var(--s2); align-items: end; padding: var(--s2) 0; border-bottom: 1px solid var(--border); }
