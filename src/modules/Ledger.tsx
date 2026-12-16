@@ -41,6 +41,9 @@ import { BASIS_LABEL, REBALANCING_LABEL, type Assumptions, type ValueBasis } fro
 import { fmtMoney, fmtPct } from '../lib/format';
 import { NumericInput } from '../components/NumericInput';
 import { nonNegative } from '../lib/numberInput';
+import { Explain } from '../components/learn/Explain';
+import { CONCEPTS } from '../lib/learn/concepts';
+import { explainCashFlow, explainCompounding, explainFixedVariable, explainPlan, explainRunway } from '../lib/learn/decisions';
 import './Ledger.css';
 
 type Tab = 'flow' | 'categories' | 'goals';
@@ -172,6 +175,7 @@ export function Ledger({ data, onChange, onReset, holdings, assumptions, plan, o
         </div>
 
         {verdict && <p className="ledger-meaning">{verdict.meaning}</p>}
+        <Explain trigger="Income, spending and savings" concept={CONCEPTS.ledgerFlow} context={explainCashFlow(totals, active_)} />
 
         {tab === 'flow' && (
           <div className="ledger-panel">
@@ -218,6 +222,7 @@ export function Ledger({ data, onChange, onReset, holdings, assumptions, plan, o
                     note="The part that responds to a choice, and the only part the sliders touch." />
                 </div>
               </div>
+              <Explain trigger="Fixed and discretionary" concept={CONCEPTS.ledgerFixed} context={explainFixedVariable(totals)} />
             </Card>
 
             {/* The thing no consumer app does: every category carries its
@@ -373,6 +378,8 @@ function GoalsTab({ data, onChange, series, holdings, assumptions, plan, onPlan,
             </p>
           </>
         )}
+        <Explain trigger="Short-term cash, long-term wealth" concept={CONCEPTS.ledgerRunway}
+          context={explainRunway(months, data.cashOnHand, series.avgExpenses, series.months.filter((m) => m.hasData).length)} />
       </Card>
 
       <Card delay={1}>
@@ -394,6 +401,9 @@ function GoalsTab({ data, onChange, series, holdings, assumptions, plan, onPlan,
             </p>
           </>
         )}
+        <Explain trigger="Compounding and inflation" concept={CONCEPTS.ledgerGrowth}
+          context={explainCompounding({ contribution: inp.annualContribution, years: inp.yearsToRetire, inflation, need,
+            futureNeed: inPlanBasis(need, inp.yearsToRetire, inflation, 'nominal') })} />
       </Card>
 
       <Card delay={2} className="ledger-plan-card">
@@ -456,6 +466,7 @@ function GoalsTab({ data, onChange, series, holdings, assumptions, plan, onPlan,
             </p>
           </>
         )}
+        <Explain trigger="Contributions, withdrawals and success" concept={CONCEPTS.ledgerPlan} context={explainPlan(res, need)} />
       </Card>
     </div>
   );

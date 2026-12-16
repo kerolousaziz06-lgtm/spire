@@ -11,7 +11,6 @@
 // ============================================================
 import { useEffect, useMemo, useState } from 'react';
 import { Card } from '../components/Card';
-import { MissingData } from '../components/MissingData';
 import { runMna, type MnaCompany, type MnaDeal } from '../lib/mna';
 import { FIELD_LABELS, type CompanyInput, type CompanyField } from '../lib/analysis';
 import type { CompanyPreset } from '../lib/presets';
@@ -19,6 +18,9 @@ import { fetchTicker, fetchLoadedTickers, scaleToDisplayUnits, type LoadedTicker
 import { fmtPct, fmtPctSigned, fmtPerShare, fmtStatement, moneyUnitLabel, unitSuffix, currencySymbol } from '../lib/format';
 import { NumericInput } from '../components/NumericInput';
 import { anySign, fractionBetween, nonNegative, positive } from '../lib/numberInput';
+import { Explain } from '../components/learn/Explain';
+import { CONCEPTS } from '../lib/learn/concepts';
+import { explainAccretion, explainFinancing, explainModelLimits, explainPremium, explainSynergies } from '../lib/learn/decisions';
 import './Mna.css';
 
 export type MnaSide = { label: string; company: MnaCompany };
@@ -182,6 +184,12 @@ export function Mna({ state, onState, onReset, presets, currentCompany }: Props)
                 onCommit={(v) => v !== null && setDeal({ synergies: v })} />
             </Field>
           </div>
+
+          <div className="lx-row">
+            <Explain trigger="Premium and consideration" concept={CONCEPTS.mnaPrice}
+              context={explainPremium(r, deal.offerPricePerShare, target.company.sharePrice)} />
+            <Explain trigger="Paying with cash, debt or stock" concept={CONCEPTS.mnaFinancing} context={explainFinancing(r, deal)} />
+          </div>
         </Card>
 
         <Card className="mna-result" glow>
@@ -196,10 +204,11 @@ export function Mna({ state, onState, onReset, presets, currentCompany }: Props)
             </div>
           )}
           {r.accretion === null ? (
-            <MissingData
-              what="an accretion verdict"
-              fields={['netIncome', 'sharesOutstanding']}
-            />
+            <p className="mna-verdict-sub">
+              No accretion verdict: {r.issues.some((i) => i.severity === 'error')
+                ? 'the deal as structured cannot be evaluated (see above).'
+                : 'the acquirer’s standalone EPS is zero or negative, so there is no positive base to compare with.'}
+            </p>
           ) : (
             <>
               <div className={`mna-verdict mna-verdict--${r.verdict}`}>
@@ -208,8 +217,9 @@ export function Mna({ state, onState, onReset, presets, currentCompany }: Props)
               </div>
               <p className="mna-verdict-sub">
                 Pro-forma EPS of <strong className="tabular">{fmtPerShare(r.proFormaEps)}</strong> against a standalone{' '}
-                <strong className="tabular">{fmtPerShare(r.acquirerEps)}</strong>. Earnings rise by{' '}
-                {fmtStatement(target.company.netIncome)}, and the share count rises{' '}
+                <strong className="tabular">{fmtPerShare(r.acquirerEps)}</strong>. Earnings{' '}
+                {r.proFormaNetIncome >= acquirer.company.netIncome ? 'rise' : 'fall'} by{' '}
+                {fmtStatement(Math.abs(r.proFormaNetIncome - acquirer.company.netIncome))} after financing costs and synergies, and the share count rises{' '}
                 {fmtPct(r.newSharesIssued / (r.proFormaShares - r.newSharesIssued))}; whichever grew faster decides
                 the sign.
               </p>
@@ -241,6 +251,12 @@ export function Mna({ state, onState, onReset, presets, currentCompany }: Props)
               </div>
             </>
           )}
+
+          <div className="lx-row">
+            <Explain trigger="Is accretive the same as good?" concept={CONCEPTS.mnaEps} context={explainAccretion(r, deal)} />
+            <Explain trigger="Synergies and financing costs" concept={CONCEPTS.mnaSynergies} context={explainSynergies(r, deal)} />
+            <Explain trigger="What this model leaves out" concept={CONCEPTS.mnaLimits} context={explainModelLimits(r)} />
+          </div>
         </Card>
       </div>
     </div>

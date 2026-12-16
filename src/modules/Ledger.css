@@ -182,3 +182,8 @@
 .ledger-verdict.is-neutral { color: var(--text-secondary); border-color: var(--border-strong); background: transparent; }
 .ledger-stat.is-hero.is-neutral { border-color: var(--border-strong); }
 .ledger-stat.is-neutral .ledger-stat-verdict { color: var(--text-secondary); }
+
+/* The explanation above the tab panel scrolls within itself: the module has
+   a fixed height, and an open panel must not squeeze the charts below it. */
+.ledger-main > .lx { flex: none; }
+.ledger-main > .lx .lx-body { max-height: 200px; overflow-y: auto; }

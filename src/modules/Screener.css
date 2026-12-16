@@ -109,3 +109,6 @@
 /* Not meaningful: a state, not a number. */
 .scr-nm { color: var(--text-muted); cursor: help; }
 .scr-foot { margin: 10px 0 0; font-size: 11px; line-height: 1.45; color: var(--text-muted); max-width: 90ch; }
+
+/* Open explanations scroll within their row, so the table keeps its height. */
+.scr-results > .lx-row { flex: none; max-height: 220px; overflow-y: auto; margin-bottom: 8px; }

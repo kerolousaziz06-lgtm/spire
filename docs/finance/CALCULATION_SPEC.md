@@ -676,7 +676,7 @@ Re-derived in the Phase 1 audit; correct. Verified in `verify:math` section G.
 
 ### 7.2 Disclosures and display (A1–A3)
 
-**Status: Specified.**
+**Status: Implemented in Phase 4D** (the list of what is not modelled and the premium basis are in closed explanation panels).
 
 - State on screen what is not modelled: target's existing debt and its refinancing, transaction and financing fees, purchase-price allocation (amortisation of acquired intangibles, write-ups), integration costs, synergy phase-in. Premium is measured against the current price, not an undisturbed price.
 - All money via the shared formatter with units (fixes "$132" for $132B).

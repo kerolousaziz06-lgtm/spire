@@ -10,6 +10,7 @@
 // that explanations stay optional and never compute or mutate (G).
 // Phase 4C: Vantage explanations against the ratio, DCF and LBO engines,
 // industry context, financial companies and valuation limits (V).
+// Phase 4D: M&A, Ledger and Screener explanations against their engines (D).
 // ============================================================
 import { readFileSync, readdirSync } from 'node:fs';
 import { createElement } from 'react';
@@ -17,7 +18,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createHarness, EXIT_ABORTED } from './verify/harness';
 import { assessProfitability, assessQuality, assessMultiples, reconcile, dupont, vfmt, SAMPLE_INPUT, type CompanyInput, type Metric } from '../src/lib/analysis';
 import { runSimulation, quantileSorted, mulberry32, inBasis, modelFor, DEFAULT_SIM_STATE } from '../src/lib/montecarlo';
-import { fmtMoney, fmtPct as pctOf } from '../src/lib/format';
+import { fmtMoney, fmtStatement, fmtPct as pctOf } from '../src/lib/format';
 import { CONCEPTS, RATING_NOTE } from '../src/lib/learn/concepts';
 import { explainAllocation, explainCorrelation, explainDrawdown, explainFrontier, explainGrowth, explainInflation, explainMedian, explainMonteCarlo, explainProbLoss, explainRebalancing, explainRetirement, explainStress, explainVolatility } from '../src/lib/learn/portfolio';
 import { computeFrontier, computeRiskProfile } from '../src/lib/risk';
@@ -43,7 +44,17 @@ import { ValuationTab } from '../src/modules/ValuationTab';
 import { LboTab } from '../src/modules/LboTab';
 import { SummaryTab } from '../src/modules/SummaryTab';
 
-const MIN_ASSERTIONS = 305;
+import * as D from '../src/lib/learn/decisions';
+import { runMna } from '../src/lib/mna';
+import { computeMonth, computeSeries, emptyMonth, runway, SAMPLE_BUDGET, SAMPLE_MONTH } from '../src/lib/budget';
+import { runRetirement, inPlanBasis } from '../src/lib/retirement';
+import { EMPTY_QUERY, METRIC_BY_KEY, markNotMeaningful, runQuery, type Query, type SectorComp } from '../src/lib/screener';
+import { Mna, DEFAULT_MNA } from '../src/modules/Mna';
+import { Ledger } from '../src/modules/Ledger';
+import { modelFor } from '../src/lib/montecarlo';
+
+const MIN_ASSERTIONS = 409;
+const DEFAULT_HOLDINGS_FOR_TEST: Holding[] = [{ assetId: 'us_stocks', dollars: 60000 }, { assetId: 'bonds', dollars: 40000 }];
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
 const say = (name: string, ok: boolean, detail = '') => console.log(`  ${h.check(name, ok)}  ${name}${ok || !detail ? '' : `   [${detail}]`}`);
@@ -490,6 +501,108 @@ h.section('V  Vantage');
 }
 
 // ------------------------------------------------------------------
+console.log('\nD  M&A, Ledger and Screener');
+h.section('D  decisions');
+{
+  // ---- M&A ----
+  const { acquirer: { company: a }, target: { company: t }, deal } = DEFAULT_MNA;
+  const r = runMna(a, t, deal);
+  const pr = D.explainPremium(r, deal.offerPricePerShare, t.sharePrice);
+  say('premium: offer value and premium are the engine’s', clean(pr) && text(pr).includes(fmtStatement(r.offerValue)) && text(pr).includes(`${pctOf(r.premium)} above`));
+  const noPrice = runMna(a, { ...t, sharePrice: 0 }, deal);
+  const np = D.explainPremium(noPrice, deal.offerPricePerShare, 0);
+  say('premium: a missing market price is not read as a 0% premium', np.status === 'withheld' && /No premium can be measured/.test(text(np)) && !/0\.0% (above|below)/.test(text(np)));
+  const fin = D.explainFinancing(r, deal);
+  say('financing: consideration, interest and ownership split are engine outputs', clean(fin)
+    && [r.cashConsideration, r.debtConsideration, r.stockConsideration, r.newInterest, r.forgoneInterest].every((x) => text(fin).includes(fmtStatement(x)))
+    && text(fin).includes(pctOf(r.newSharesIssued / r.proFormaShares)));
+  say('financing: all cash dilutes no one', /No new shares/.test(text(D.explainFinancing(runMna(a, t, { ...deal, pctStock: 0, pctCash: 1, pctDebt: 0 }), { ...deal, pctStock: 0, pctCash: 1, pctDebt: 0 }))));
+  say('financing: no method is called better', !/\b(best|better|superior|should|prefer)\b/i.test(text(fin) + CONCEPTS.mnaFinancing.highLow));
+  const bad = { ...deal, pctDebt: 0.9 };
+  say('financing: a mix over 100% is withheld with the engine’s message', D.explainFinancing(runMna(a, t, bad), bad).status === 'withheld');
+  const acc = D.explainAccretion(r, deal);
+  say('accretion: standalone and pro forma EPS match, and value creation is disclaimed', clean(acc)
+    && text(acc).includes(fmtPerShare(r.acquirerEps)) && text(acc).includes(fmtPerShare(r.proFormaEps)) && /does not show that value is created/.test(text(acc)));
+  const loss = D.explainAccretion(runMna({ ...a, netIncome: -1 }, t, deal), deal);
+  say('accretion: a loss-making acquirer gets no percentage, with the disclaimer kept', loss.status === 'withheld' && /zero or negative/.test(text(loss)) && /value is created/.test(text(loss)));
+  const allStock = { ...deal, pctStock: 1, pctCash: 0, pctDebt: 0 };
+  say('accretion: the P/E arithmetic is stated only for all stock with no synergies', /by arithmetic alone/.test(text(D.explainAccretion(runMna(a, t, allStock), allStock))) && !/by arithmetic alone/.test(text(acc)));
+  const syn = D.explainSynergies(r, deal);
+  say('synergies: per-share pieces are the bridge and the breakeven is the engine’s', clean(syn)
+    && text(syn).includes(fmtPerShare(r.bridge.financingCost)) && (r.breakevenSynergies! <= 0 || text(syn).includes(fmtStatement(r.breakevenSynergies!))));
+  say('limits: omitted items are listed', /target’s debt.*fees.*integration/.test(text(D.explainModelLimits(r))));
+
+  // ---- Ledger ----
+  const m = computeMonth(SAMPLE_MONTH);
+  const cf = D.explainCashFlow(m, false);
+  say('cash flow: totals and rate are the month’s', clean(cf) && text(cf).includes(fmtMoney(m.savings)) && text(cf).includes(pctOf(m.savingsRate!)));
+  say('cash flow: a what-if is labelled', /what-if figures/.test(text(D.explainCashFlow(m, true))));
+  const spendOnly = computeMonth({ month: '2026-01', income: {}, spend: { groceries: 100 } });
+  say('cash flow: no income gives no rate, not 0%', /no savings rate/.test(text(D.explainCashFlow(spendOnly, false))) && !/Savings rate: /.test(text(D.explainCashFlow(spendOnly, false))));
+  say('cash flow: an empty month is withheld', D.explainCashFlow(computeMonth(emptyMonth('2026-01')), false).status === 'withheld');
+  const fv = D.explainFixedVariable(m);
+  say('fixed and variable: both totals, stated without judgement', clean(fv) && text(fv).includes(fmtMoney(m.fixedTotal)) && text(fv).includes(fmtMoney(m.variableTotal))
+    && !/should|too much|overspend|waste/i.test(text(fv) + text(cf) + CONCEPTS.ledgerFixed.highLow));
+  const series = computeSeries(SAMPLE_BUDGET.months);
+  const months = runway(24000, series.avgExpenses);
+  const run = D.explainRunway(months, 24000, series.avgExpenses, 5);
+  say('runway: months are the engine’s and liquidity is kept apart from retirement', text(run).includes(`${months!.toFixed(1)} months`) && /projected separately/.test(text(run)));
+  say('runway: missing cash is withheld; zero cash is a real zero', D.explainRunway(null, null, 100, 1).status === 'withheld'
+    && /0\.0 months/.test(text(D.explainRunway(runway(0, 100), 0, 100, 1))));
+  const future = inPlanBasis(1000, 10, 0.02, 'nominal');
+  const comp = D.explainCompounding({ contribution: 500, years: 10, inflation: 0.02, need: 1000, futureNeed: future });
+  say('inflation: the active rate and the plan’s own conversion are used', clean(comp) && text(comp).includes(fmtMoney(future)) && text(comp).includes(pctOf(0.02)) && text(comp).includes(fmtMoney(5000)));
+  say('inflation: zero is stated as zero', /set to zero/.test(text(D.explainCompounding({ contribution: 0, years: 1, inflation: 0, need: 1, futureNeed: 1 }))));
+  const model = modelFor(DEFAULT_HOLDINGS_FOR_TEST, DEFAULT_ASSUMPTIONS).model;
+  const inp = { startingBalance: 100000, annualContribution: 10000, yearsToRetire: 10, yearsInRetirement: 20, annualSpending: 30000, otherIncome: 0, inflation: 0.02 };
+  const res = runRetirement(model, inp, { numPaths: 500, seed: 1, rebalancing: 'annual' });
+  const plan = D.explainPlan(res, 30000);
+  say('retirement: the success share and inputs are the simulation’s', clean(plan) && text(plan).includes(`${pctOf(res.successRate, 0)} of 500 paths`)
+    && /not the chance that your own plan/.test(text(plan)));
+  say('retirement: an empty portfolio is withheld', D.explainPlan(runRetirement(modelFor([], DEFAULT_ASSUMPTIONS).model, inp, { numPaths: 100, seed: 1, rebalancing: 'annual' }), 30000).status === 'withheld');
+
+  // ---- Screener ----
+  const mk = (ticker: string, o: Record<string, unknown>) => markNotMeaningful({
+    ticker, name: ticker, sector: 'Retail', industry: null, sic: null, negative_equity: false, not_meaningful: {},
+    pe: 10, roe: 0.2, net_margin: 0.1, ev_ebitda: 8, gross_margin: 0.3, ...o,
+  } as unknown as ScreenerRow);
+  const rows = [mk('A', {}), mk('B', { pe: null }), mk('BANK', { sic: '6021' }), mk('NEG', { negative_equity: true }), mk('LOW', { roe: 0.01 })];
+  const query: Query = { ...EMPTY_QUERY, filters: [{ metric: 'roe', min: 0.15, max: null }, { metric: 'ev_ebitda', min: null, max: 12 }, { metric: 'pe', min: null, max: 20 }] };
+  const shownRows = runQuery(rows, query);
+  const sc = D.explainScreen(rows, shownRows.length, query, METRIC_BY_KEY);
+  say('screen: the count is the query’s and blanks are counted apart from failures', clean(sc) && text(sc).includes(`${shownRows.length} of 5`) && /3 companies in the dataset cannot pass/.test(text(sc)), text(sc));
+  say('screen: passing is not suitability', /does not establish business quality or suitability/.test(text(sc)));
+  const cov = D.explainCoverage(rows, query, METRIC_BY_KEY, '2026-12-07');
+  say('coverage: bank and negative-equity exclusions are counted as not meaningful', /EV \/ EBITDA: 4 of 5 have a value; not meaningful for 1/.test(text(cov))
+    && /Return on equity: 4 of 5 have a value; not meaningful for 1/.test(text(cov)) && text(cov).includes('2026-12-07'), text(cov));
+  say('coverage: an undated dataset is said', /does not date/.test(text(D.explainCoverage(rows, EMPTY_QUERY, METRIC_BY_KEY, null))));
+  const crit = D.explainCriteria(query, METRIC_BY_KEY);
+  say('criteria: only the groups in use are described', /Profitability/.test(text(crit)) && /Valuation/.test(text(crit)) && !/Growth \(/.test(text(crit))
+    && D.explainCriteria(EMPTY_QUERY, METRIC_BY_KEY).status === 'withheld');
+  const comps = [{ sector: 'Retail', companies: 6, with_ev_ebitda: 5, ev_ebitda_median: 9, small_sample: ['ev_ebitda'] }] as unknown as SectorComp[];
+  const sv = D.explainSectorView({ ...EMPTY_QUERY, sectors: ['Retail'] }, comps);
+  say('peers: a small sector median is descriptive', /small sample/.test(text(sv)) && /from 5 of 6/.test(text(sv)));
+  say('peers: with no single sector the absolute limits are described', /same numbers across every sector/.test(text(D.explainSectorView(EMPTY_QUERY, comps))));
+  say('no decision explanation recommends an action', !/\b(you should|we recommend|is a buy|is a sell)\b/i.test([pr, fin, acc, syn, cf, fv, run, comp, plan, sc, cov, crit, sv].map(text).join(' ')));
+
+  // ---- Markup ----
+  const noop = () => {};
+  const mnaPage = renderToStaticMarkup(createElement(Mna, { state: DEFAULT_MNA, onState: noop, onReset: noop, presets: [], currentCompany: SAMPLE_INPUT }));
+  const ledgerPage = renderToStaticMarkup(createElement(Ledger, { data: SAMPLE_BUDGET, onChange: noop, onReset: noop, holdings: DEFAULT_HOLDINGS_FOR_TEST,
+    assumptions: DEFAULT_ASSUMPTIONS, plan: DEFAULT_PLAN, onPlan: noop, planLinks: { portfolioTotal: 0, annualSavings: 0, annualExpenses: 0 }, sample: { seed: 1, numPaths: 100 } }));
+  for (const [name, page, topics] of [
+    ['M&A', mnaPage, ['Premium and consideration', 'Paying with cash, debt or stock', 'Is accretive the same as good?', 'Synergies and financing costs', 'What this model leaves out']],
+    ['Ledger', ledgerPage, ['Income, spending and savings']],
+  ] as const) {
+    say(`${name}: topics are offered, all closed`, topics.every((x) => page.includes(x)) && !/aria-expanded="true"[^>]*class="lx-trigger"|class="lx-trigger"[^>]*aria-expanded="true"/.test(page)
+      && (page.match(/class="lx-trigger"/g) ?? []).length === topics.length);
+  }
+  const mnaBad = renderToStaticMarkup(createElement(Mna, { state: { ...DEFAULT_MNA, acquirer: { label: 'A', company: { ...a, netIncome: -1 } } }, onState: noop, onReset: noop, presets: [], currentCompany: SAMPLE_INPUT }));
+  say('M&A: a loss-making acquirer is told the real reason, not that figures are missing', /standalone EPS is zero or negative/.test(mnaBad));
+  say('M&A: the earnings sentence is net of financing costs', mnaPage.includes(`${fmtStatement(r.proFormaNetIncome - a.netIncome)} after financing costs`));
+}
+
+// ------------------------------------------------------------------
 console.log('\nA  accessible disclosure');
 h.section('A  accessibility');
 {
@@ -545,7 +658,8 @@ h.section('G  guarantees');
   const engines = ['assessProfitability', 'assessLiquidity', 'assessLeverage', 'assessEfficiency', 'assessMultiples', 'dupont(',
     'valueCompany', 'lboForCompany', 'runSimulation', 'simulateModel', 'computeRiskProfile', 'quantileSorted(',
     'computeFrontier', 'replayCrash', 'projectPlan', 'runRetirement', 'projectPath', 'correlationMatrix(',
-    'runDcf(', 'runLbo(', 'dcfSensitivity(', 'fcffFromStatements(', 'assessQuality', 'peerStats(', 'percentileIn('];
+    'runDcf(', 'runLbo(', 'dcfSensitivity(', 'fcffFromStatements(', 'assessQuality', 'peerStats(', 'percentileIn(',
+    'runMna(', 'computeMonth(', 'computeSeries(', 'runway(', 'rateSavings(', 'applyWhatIf(', 'runQuery('];
   const used = engines.filter((e) => code.includes(e));
   say('no calculation function is called from the learn layer (no second engine)', used.length === 0, used.join(', '));
   say('no network or model call in the learn layer (deterministic text only)', !/fetch\(|XMLHttpRequest|openai|anthropic/i.test(code));

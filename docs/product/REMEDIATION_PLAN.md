@@ -508,6 +508,13 @@ Issues found while doing a phase, outside that phase's scope. Each item names th
 - **Phone width, Stress Test layout (Phase 7; predates 4B):** at 375 px the grid sizes only three of its seven stacked rows, so cards overlap and the page is 216 px wider than the screen. It happens with the explanations hidden too, and makes open panels hard to read on phones. `grid-template-rows: none; grid-auto-rows: max-content; flex: none` in the mobile rule sized every row when tried in the browser.
 - **Page height (Phase 7):** the closed triggers add about 160 px to the Stress Test at 1440×900.
 
+**Found in Phase 4D (M&A, Ledger and Screener education):**
+- **Peer comparison methodology (from Phase 4C, to standardize):** the Health tab's sector net-margin median excludes the company itself (`peerContext.ts`), while the Valuation tab's sector and industry tables use published statistics that include it. Choose one method and label it in both places.
+- **M&A premium with no target price:** `runMna` returns a premium of 0 and the offer field reads "0.0% premium". The explanation says no premium can be measured; the engine and label are unchanged. It should be a missing value.
+- **M&A missing EPS:** standalone and pro forma EPS fall back to 0 when a share count is zero or less; accretion is correctly withheld.
+- **Screener provenance (§9):** rows carry no filing date or stale-input reason, so a blank cannot say why it is blank.
+- **Phone width, Ledger (Phase 7; layout predates 4D):** the entry panel leaves almost no room for the content at 375 px.
+
 **Found in Phase 4C (Vantage education):**
 - **Phone width, Vantage (Phase 7; layout predates 4C):** the input sidebar covers the content at 375 px until collapsed, and the content column is then about 200 px wide, so open panels are very long.
 - **Historical context:** only revenue growth is published by year; margin, return and leverage trends need multi-year inputs (CALCULATION_SPEC §3.7).

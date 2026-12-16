@@ -22,6 +22,9 @@ import { loadScreenerData } from '../lib/screenerData';
 import { NumericInput } from '../components/NumericInput';
 import { ageOf, localToday } from '../lib/dates';
 import { fmtPct } from '../lib/format';
+import { Explain } from '../components/learn/Explain';
+import { CONCEPTS } from '../lib/learn/concepts';
+import { explainCoverage, explainCriteria, explainScreen, explainSectorView } from '../lib/learn/decisions';
 import './Screener.css';
 
 // Columns the table shows. Deliberately short: a screener that shows
@@ -215,6 +218,14 @@ export function Screener({ onOpenCompany }: { onOpenCompany?: (t: string) => voi
                 </span>
               );
             })()}
+          </div>
+
+          <div className="lx-row">
+            <Explain trigger="What passing a screen shows" concept={CONCEPTS.screenBasics}
+              context={explainScreen(all, result.length, q, METRIC_BY_KEY)} />
+            <Explain trigger="What each kind of limit tells you" concept={CONCEPTS.screenCriteria} context={explainCriteria(q, METRIC_BY_KEY)} />
+            <Explain trigger="Blank and n/m figures" concept={CONCEPTS.screenGaps} context={explainCoverage(all, q, METRIC_BY_KEY, latestPrice)} />
+            <Explain trigger="Absolute or within a sector?" concept={CONCEPTS.screenPeers} context={explainSectorView(q, sectors)} />
           </div>
 
           <div className="scr-table-wrap">
