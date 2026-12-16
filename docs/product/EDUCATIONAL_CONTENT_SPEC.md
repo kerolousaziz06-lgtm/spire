@@ -332,8 +332,37 @@ Explainers are in `src/lib/learn/portfolio.ts`. Every panel starts closed; trigg
 
 Optional experiments ("Try this") use existing controls: allocation, correlation (by changing holdings), horizon, inflation, rebalancing, New sample and the retirement plan. No text prefers a mix or a strategy. Sequence-of-returns risk is explained in words; Spire does not measure it separately.
 
-### 11.5 Limitations
+### 11.5 Vantage (Phase 4C)
 
-- Vantage has the two pilot metrics only, and the other modules apart from Portfolio have none. The Assumptions panel (§7) and "Why it changed" notes (§6) are not built.
+Contextual explainers are in `src/lib/learn/vantage.ts`; peer context is built by `src/lib/peerContext.ts`. Every panel starts closed, one per question rather than one per ratio.
+
+| Place | Topics |
+|---|---|
+| Health headline | Six different questions; how the statements connect; when there is no number |
+| Profitability | Net margin and ROE rows (pilot); margins and returns; growth and sector peers |
+| Liquidity, Leverage, Efficiency | Near-term bills; debt and solvency; cash conversion |
+| Valuation | What a multiple leaves out; what the DCF value rests on; free cash flow and WACC; terminal value and sensitivity |
+| LBO | MOIC and IRR; leverage and repayment; where the gain comes from |
+| Summary | Good business or good price |
+
+Rules specific to Vantage:
+
+- Business quality, financial health, growth, capital efficiency, risk and valuation are named as separate questions.
+- Banks and insurers get no reading of liquidity, debt, cash-conversion or sector-margin measures, and no gross-margin or ROIC reading.
+- Sector margin statistics use `peers.ts`, exclude the company itself, and are descriptive only below 10 peers. A gap between the general rating and the sector position is stated, not resolved.
+- A difference between margins or between ROE and ROIC is arithmetic. It is never given as a cause.
+- WACC is described as the user's input. DCF and LBO results are model results on assumptions.
+
+Optional experiments use the existing sliders: WACC and growth, terminal growth, leverage and EBITDA growth, exit multiple.
+
+Pilot wording corrected in this phase: liabilities are no longer equated with borrowing, a loss is no longer described as costs exceeding revenue, and the ROE experiment says that net income is held fixed although real borrowing would add interest.
+
+### 11.6 Limitations
+
+- Accounting Lab, M&A, Ledger, Screener and Settings have no explanations. The Assumptions panel (§7) and "Why it changed" notes (§6) are not built.
+- Historical context is revenue growth only (one and three years); there is no multi-year margin, return or leverage history.
+- Sector statistics cover net margin only on the Health tab (multiples have their own sector table), and sectors are broad.
+- Peer and growth figures need a filled ticker.
+- Stale data is described in words; the explainers do not read filing dates.
 - Content has not had the finance review in §10.
-- An open panel in a narrow stat card makes its row tall; layout is deferred to Phase 7.
+- Panels are long on narrow screens; layout is deferred to Phase 7.

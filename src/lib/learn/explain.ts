@@ -56,7 +56,8 @@ export function valueStateExplanation(m: Metric): ContextualExplanation | null {
  *  rating rests on. Never restates the thresholds: they live in analysis.ts. */
 function ratingPart(m: Metric): ExplanationPart {
   if (m.health === null) {
-    return { kind: 'assumption', text: `No rating is given${m.reason ? `: ${m.reason}` : '.'}` };
+    const why = m.reason?.replace(/^Shown without a rating: /, '');
+    return { kind: 'assumption', text: why ? `No rating is given: ${why}` : 'No rating is given.' };
   }
   return { kind: 'assumption', text: `The “${m.verdict}” rating uses a general rule of thumb, not this company’s industry or its own history.` };
 }
@@ -80,7 +81,7 @@ export function explainNetMargin(m: Metric, c: CompanyInput): ContextualExplanat
   if (v > 0) {
     parts.push({ kind: 'result', text: `Net income of ${money(c.netIncome as number)} on revenue of ${money(c.revenue as number)}: each $1 of sales left about ${(v * 100).toFixed(1)}¢ of profit.` });
   } else if (v < 0) {
-    parts.push({ kind: 'result', text: `Net income of ${money(c.netIncome as number)} on revenue of ${money(c.revenue as number)}: costs, interest and taxes exceeded revenue, a loss of about ${(-v * 100).toFixed(1)}¢ per $1 of sales.` });
+    parts.push({ kind: 'result', text: `Net income of ${money(c.netIncome as number)} on revenue of ${money(c.revenue as number)}: expenses and losses outweighed revenue and any gains, a loss of about ${(-v * 100).toFixed(1)}¢ per $1 of sales.` });
     parts.push({ kind: 'interpretation', text: 'A loss in one period may come from one-off charges as well as from the business itself; the figures alone do not say which.' });
   } else {
     parts.push({ kind: 'result', text: `Net income is zero on revenue of ${money(c.revenue as number)}: the company broke even, so none of its sales became profit.` });
@@ -124,8 +125,8 @@ export function explainRoe(roe: Metric, roa: Metric, dp: DuPont | null): Context
     const share = added / r;
     parts.push({ kind: 'attribution', text: `Margin × turnover is the return on assets, ${roa.display}. Assets are ${mult(em)} equity, the rest financed by liabilities, which adds ${(added * 100).toFixed(1)} percentage points: ${fmtPct(share, 0)} of this ROE comes from the equity multiplier.` });
     parts.push({ kind: 'interpretation', text: share > 0.5
-      ? 'Most of this ROE comes from the multiplier, which can indicate returns that depend on financing as much as on the business: borrowing lifts returns in good years and deepens losses in bad ones.'
-      : 'Half or more of this ROE is the return on assets itself, which can indicate that it rests more on the business than on financing.' });
+      ? 'Most of this ROE comes from the multiplier, which can indicate returns that depend on financing as much as on the business. Liabilities include more than borrowing, and a high multiplier can magnify losses as well as gains.'
+      : 'Half or more of this ROE is the return on assets itself, which can indicate that the equity multiplier plays the smaller part.' });
   } else {
     parts.push({ kind: 'attribution', text: `Margin × turnover is a return on assets of ${roa.display}. Assets of ${mult(em)} equity turn that into ${roe.display} on equity: the multiplier deepens the loss.` });
   }

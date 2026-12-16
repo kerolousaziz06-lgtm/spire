@@ -122,7 +122,7 @@ export function Vantage({
         </div>
 
         <div className="vantage-content">
-          {tab === 'health' && <HealthTab input={input} group={group} />}
+          {tab === 'health' && <HealthTab input={input} group={group} ticker={profile?.ticker ?? null} />}
           {tab === 'valuation' && <ValuationTab input={input} ticker={profile?.ticker ?? null} group={group} assumptions={dcf} onAssumptions={onDcf} />}
           {tab === 'lbo' && <LboTab input={input} group={group} assumptions={lbo} onAssumptions={onLbo} />}
           {tab === 'summary' && <SummaryTab input={input} group={group} assumptions={dcf} />}

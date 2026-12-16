@@ -8,12 +8,14 @@
 // negative values (Z), the 5th-percentile explainer against the
 // simulation (P), accessible disclosure markup (A), and the guarantees
 // that explanations stay optional and never compute or mutate (G).
+// Phase 4C: Vantage explanations against the ratio, DCF and LBO engines,
+// industry context, financial companies and valuation limits (V).
 // ============================================================
 import { readFileSync, readdirSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createHarness, EXIT_ABORTED } from './verify/harness';
-import { assessProfitability, dupont, vfmt, SAMPLE_INPUT, type CompanyInput, type Metric } from '../src/lib/analysis';
+import { assessProfitability, assessQuality, assessMultiples, reconcile, dupont, vfmt, SAMPLE_INPUT, type CompanyInput, type Metric } from '../src/lib/analysis';
 import { runSimulation, quantileSorted, mulberry32, inBasis, modelFor, DEFAULT_SIM_STATE } from '../src/lib/montecarlo';
 import { fmtMoney, fmtPct as pctOf } from '../src/lib/format';
 import { CONCEPTS, RATING_NOTE } from '../src/lib/learn/concepts';
@@ -30,7 +32,18 @@ import { Disclosure, disclosureKey } from '../src/components/learn/Disclosure';
 import { Explain } from '../src/components/learn/Explain';
 import { HealthTab } from '../src/modules/HealthTab';
 
-const MIN_ASSERTIONS = 182;
+import * as V from '../src/lib/learn/vantage';
+import type { FinancialGroup } from '../src/lib/financialSector';
+import { valueCompany, dcfSensitivity, DEFAULT_DCF_ASSUMPTIONS } from '../src/lib/dcf';
+import { lboForCompany, DEFAULT_LBO_ASSUMPTIONS } from '../src/lib/lbo';
+import { peerContext } from '../src/lib/peerContext';
+import type { ScreenerRow } from '../src/lib/screener';
+import { fmtPerShare } from '../src/lib/format';
+import { ValuationTab } from '../src/modules/ValuationTab';
+import { LboTab } from '../src/modules/LboTab';
+import { SummaryTab } from '../src/modules/SummaryTab';
+
+const MIN_ASSERTIONS = 305;
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
 const say = (name: string, ok: boolean, detail = '') => console.log(`  ${h.check(name, ok)}  ${name}${ok || !detail ? '' : `   [${detail}]`}`);
@@ -350,6 +363,133 @@ h.section('Q  portfolio');
 }
 
 // ------------------------------------------------------------------
+console.log('\nV  Vantage explanations against the engines');
+h.section('V  Vantage');
+{
+  const all = (c: CompanyInput, g: FinancialGroup | null = null) => assessQuality(c, { group: g });
+  const profit = (c: CompanyInput, g: FinancialGroup | null = null) => assessProfitability(c, { group: g });
+  const s = SAMPLE_INPUT;
+
+  const st = V.explainStatements(s, reconcile(s));
+  say('statements: the balance-sheet identity and free cash flow use the entered figures', clean(st)
+    && text(st).includes(vfmt.money(365)) && text(st).includes(vfmt.money(308)) && text(st).includes(vfmt.money(118 - 10)));
+  const bad = { ...s, shareholdersEquity: 200 };
+  say('statements: an unbalanced sheet is withheld, not explained', V.explainStatements(bad, reconcile(bad)).status === 'withheld');
+  const blank = Object.fromEntries(Object.keys(s).map((k) => [k, null])) as CompanyInput;
+  say('statements: blanks give no figures and no zeros', V.explainStatements(blank, []).status === 'withheld');
+
+  const loss = { ...s, netIncome: -5, shareholdersEquity: -10, totalLiabilities: 375 };
+  const states = V.explainStates(all(loss));
+  say('states: not-meaningful ratios are named from the metrics', clean(states) && /Not meaningful here: .*Cash conversion/.test(text(states)));
+
+  const m = V.explainMargins(profit(s), null);
+  say('margins: the steps between margins equal the metric differences', clean(m)
+    && text(m).includes(`${((180 / 391 - 123 / 391) * 100).toFixed(1)} points`) && text(m).includes(`${((123 / 391 - 94 / 391) * 100).toFixed(1)} points between operating and net`));
+  say('margins: ROE above ROIC is hedged, not called all leverage', /can reflect/.test(text(m)) && /not all leverage/.test(text(m)));
+  const above = V.explainMargins(profit({ ...s, netIncome: 130 }), null);
+  say('margins: net above operating margin is stated, never a negative cost', /above operating margin/.test(text(above)) && !/-\d+\.\d points/.test(text(above)));
+  const bankM = V.explainMargins(profit(s, 'bank'), 'bank');
+  say('margins: a bank gets no gross margin or ROIC reading', clean(bankM) && !/Gross margin \d|ROIC\) \d/.test(text(bankM)) && /is a bank/.test(text(bankM)));
+
+  for (const [name, fn] of [['liquidity', () => V.explainLiquidity(all(s, 'bank'), 'bank')],
+    ['solvency', () => V.explainSolvency(all(s, 'insurer'), 'insurer')],
+    ['cash quality', () => V.explainCashQuality(all(s, 'bank'), s, 'bank')]] as const) {
+    const e = fn();
+    say(`${name}: banks and insurers are not read through industrial measures`, e.status === 'withheld' && !/\d/.test(text(e)));
+  }
+  const liq = V.explainLiquidity(all(s), null);
+  say('liquidity: figures are the metric displays; below 1 is not called distress', clean(liq)
+    && text(liq).includes(all(s).find((x) => x.key === 'currentRatio')!.display) && /or a business that is paid before/.test(text(liq)));
+  const sol = V.explainSolvency(all(loss), null);
+  say('solvency: negative equity is stated as not meaningful, coverage still shown', /Debt-to-equity: not meaningful/.test(text(sol)) && /Interest coverage \d/.test(text(sol)));
+  const cash = V.explainCashQuality(all(s), s, null);
+  say('cash quality: the difference is operating cash flow less net income', clean(cash) && text(cash).includes(vfmt.money(24)) && /not a pattern/.test(text(cash)));
+  say('cash quality: a loss leaves conversion without a ratio', /Cash conversion: not meaningful/.test(text(V.explainCashQuality(all(loss), loss, null))));
+
+  const mults = assessMultiples({ ...s, netIncome: -5 });
+  const mu = V.explainMultiples(mults, null);
+  say('multiples: a loss is not a cheap P/E; limits are stated', /Price \/ earnings: not meaningful/.test(text(mu)) && /can reflect risk/.test(text(mu)) && !/Price \/ earnings -/.test(text(mu)));
+
+  // Industry context.
+  const row = (ticker: string, margin: number | null, sector = 'Retail') =>
+    ({ ticker, sector, net_margin: margin, yoy_growth: 0.1, cagr_3y: null }) as unknown as ScreenerRow;
+  const rows = [row('ME', 0.03), ...Array.from({ length: 12 }, (_, i) => row(`P${i}`, 0.01 + i * 0.001)), row('X', 0.5, 'Software'), row('N', null)];
+  const low = { ...s, netIncome: s.revenue! * 0.03 };
+  const pc = peerContext(rows, 'ME', 0.03)!;
+  const gp = V.explainGrowthPeers(profit(low), null, pc);
+  say('peers: only same-sector companies with a value, without this company', pc.netMargin?.n === 12 && pc.netMargin.percentile === 100);
+  say('peers: a lower absolute margin can beat its sector', clean(gp) && /weak against the general rule of thumb, yet above its sector median/.test(text(gp)));
+  const small = V.explainGrowthPeers(profit(low), null, peerContext(rows.slice(0, 5), 'ME', 0.03));
+  say('peers: a small sample is descriptive, with no percentile or judgement', /small sample of 4/.test(text(small)) && !/percentile|rule of thumb/.test(text(small)));
+  say('peers: fewer than three peers give no comparison', /No sector comparison/.test(text(V.explainGrowthPeers(profit(low), null, peerContext(rows.slice(0, 3), 'ME', 0.03)))));
+  say('peers: no ticker on file is withheld', V.explainGrowthPeers(profit(s), null, peerContext(rows, null, 0.1)).status === 'withheld');
+  say('peers: missing growth is said, not shown as zero', /growth: not available/.test(text(V.explainGrowthPeers(profit(low), null, { ...pc, yoy: null }))));
+
+  // DCF, from the same valuation the page shows.
+  const a = DEFAULT_DCF_ASSUMPTIONS;
+  const v = valueCompany(s, a);
+  const d = V.explainDcf(v, s.sharePrice);
+  say('DCF: value, gap and terminal share are the engine outputs', clean(d) && text(d).includes(fmtPerShare(v.result!.intrinsicPerShare!))
+    && text(d).includes(pctOf(Math.abs(v.result!.upside!))) && text(d).includes(pctOf(v.result!.terminalShare!, 0)));
+  say('DCF: stated as a model on your assumptions, not a recommendation', /not a forecast or a recommendation/.test(text(d)) && /assumptions/.test(text(d)));
+  const fw = V.explainFcfWacc(v, a);
+  say('FCFF and WACC: the build-up matches the basis; WACC is the user’s input', clean(fw)
+    && text(fw).includes(vfmt.money(v.basis!.afterTaxInterest!)) && text(fw).includes(vfmt.money(v.baseFcf!)) && /does not estimate it/.test(text(fw)));
+  const sens = dcfSensitivity(v.input!);
+  const values = sens.grid.flat().flatMap((c) => (c.value === null ? [] : [c.value]));
+  const tv = V.explainTerminal(v, sens);
+  say('terminal: multiple and grid range come from the engine', clean(tv) && text(tv).includes(`${v.result!.terminalMultiple!.toFixed(1)} times`)
+    && text(tv).includes(fmtPerShare(Math.min(...values))) && text(tv).includes(fmtPerShare(Math.max(...values))));
+  const nd = valueCompany(s, { ...a, discountRate: 0.03, terminalGrowth: 0.04 });
+  say('terminal: WACC below growth is withheld with the engine’s reason', V.explainTerminal(nd, null).status === 'withheld'
+    && V.explainDcf(nd, s.sharePrice).status === 'withheld' && text(V.explainDcf(nd, s.sharePrice)).includes('Not defined'));
+  const neg = valueCompany({ ...s, operatingCashFlow: -20 }, a);
+  say('DCF: a negative starting cash flow is not meaningful', V.explainDcf(neg, 230).status === 'withheld' && /negative/.test(text(V.explainDcf(neg, 230))));
+  say('DCF: banks get no enterprise DCF reading', V.explainDcf(valueCompany(s, a, 'bank'), 230).status === 'withheld');
+
+  // LBO.
+  const la = DEFAULT_LBO_ASSUMPTIONS;
+  const deal = lboForCompany(s, la);
+  const r = deal.result!;
+  const ret = V.explainLboReturns(deal);
+  say('LBO returns: MOIC and IRR are the engine’s, labelled hypothetical', clean(ret)
+    && text(ret).includes(`${r.moic!.toFixed(2)}×`) && text(ret).includes(pctOf(r.irr!)) && /not an expected return/.test(text(ret)));
+  const fin = V.explainLboFinancing(deal);
+  say('LBO financing: debt share and fall in debt match sources and schedule', clean(fin)
+    && text(fin).includes(pctOf(r.sourcesUses!.newDebt / r.sourcesUses!.totalSources, 0)) && text(fin).includes(vfmt.money(r.entryDebt - r.exitDebt)) && /alike/.test(text(fin)));
+  const drv = V.explainLboDrivers(deal);
+  say('LBO drivers: parts and total are the attribution', clean(drv) && text(drv).includes(vfmt.money(r.attribution!.total))
+    && text(drv).includes(vfmt.money(r.attribution!.ebitdaGrowth)) && /not a cause/.test(text(drv)));
+  const up = V.explainLboDrivers(lboForCompany(s, { ...la, exitMultiple: 10 }));
+  say('LBO drivers: a higher exit multiple is flagged as an assumption', /may not happen/.test(text(up)));
+  const broke = lboForCompany(s, { ...la, leverage: 7, interestRate: 0.14, fcfConversion: 0.1 });
+  say('LBO: an infeasible deal shows no return and says why', broke.result!.returnsState === 'nm'
+    && V.explainLboReturns(broke).status === 'withheld' && /infeasible/i.test(text(V.explainLboFinancing(broke))));
+  say('LBO: missing D&A and banks are withheld', V.explainLboReturns(lboForCompany({ ...s, depreciationAmortization: null }, la)).status === 'withheld'
+    && V.explainLboDrivers(lboForCompany(s, la, 'bank')).status === 'withheld');
+
+  // Quality and price are separate.
+  const rated = all(s).filter((x) => x.health !== null);
+  say('summary: a strong business can be expensive', /can still be expensive/.test(text(V.explainSummary(rated, -0.4, 'good', null))));
+  say('summary: inside the fair band it is not called expensive', !/expensive/.test(text(V.explainSummary(rated, -0.05, 'good', null))));
+  say('summary: no valuation gives no price judgement', /Price: no judgement/.test(text(V.explainSummary(rated, null, 'good', 'Needs cash.'))));
+
+  // No recommendations or universal verdicts in any sample output.
+  const outputs = [st, states, m, liq, sol, cash, mu, gp, d, fw, tv, ret, fin, drv].map(text).join(' ');
+  say('no explanation recommends an action', !/\b(you should|we recommend|is a buy|is a sell|strong buy)\b/i.test(outputs));
+
+  const tabs = [
+    renderToStaticMarkup(createElement(ValuationTab, { input: s, assumptions: a, onAssumptions: () => {} })),
+    renderToStaticMarkup(createElement(LboTab, { input: s, assumptions: la, onAssumptions: () => {} })),
+    renderToStaticMarkup(createElement(SummaryTab, { input: s, assumptions: a })),
+  ];
+  const names = [['What this value rests on', 'Free cash flow and WACC', 'Terminal value and sensitivity', 'What a multiple leaves out'],
+    ['Reading MOIC and IRR', 'Leverage and repayment', 'What this split shows'], ['Good business, or good price?']];
+  tabs.forEach((page, i) => say(`${['Valuation', 'LBO', 'Summary'][i]} tab offers its topics, all closed`,
+    names[i].every((n) => page.includes(n)) && !/class="lx-trigger"[^>]*aria-expanded="true"|aria-expanded="true"[^>]*class="lx-trigger"/.test(page)));
+}
+
+// ------------------------------------------------------------------
 console.log('\nA  accessible disclosure');
 h.section('A  accessibility');
 {
@@ -378,8 +518,13 @@ h.section('G  guarantees');
 {
   const page = renderToStaticMarkup(createElement(HealthTab, { input: SAMPLE_INPUT }));
   const triggers = page.match(/aria-label="How this works: [^"]+"/g) ?? [];
+  const buttons = page.match(/<button[^>]*class="lx-trigger"[^>]*>/g) ?? [];
   say('Vantage Health shows exactly the two pilot triggers (net margin, ROE)',
     triggers.length === 2 && triggers.some((t) => /: Net margin"/.test(t)) && triggers.some((t) => /: Return on equity \(ROE\)"/.test(t)), triggers.join(' | '));
+  const topics = ['Six different questions', 'How the statements connect', 'Margins and returns', 'Growth and peers',
+    'Paying near-term bills', 'Debt and solvency', 'Is profit backed by cash?'];
+  say('Vantage Health adds one grouped topic per question, not one per ratio',
+    topics.every((t) => page.includes(t)) && /When there(’|&#x27;)s no number/.test(page) && buttons.length === 10, String(buttons.length));
   say('every trigger starts closed and no explanation text is rendered until asked',
     !/aria-expanded="true"/.test(page) && !page.includes(CONCEPTS.roe.limitations) && !page.includes('Arithmetic'));
   say('the existing metric rows, meanings and DuPont card are still rendered', /Net margin/.test(page) && /The bottom line/.test(page) && /DuPont Breakdown/.test(page));
@@ -399,7 +544,8 @@ h.section('G  guarantees');
   const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   const engines = ['assessProfitability', 'assessLiquidity', 'assessLeverage', 'assessEfficiency', 'assessMultiples', 'dupont(',
     'valueCompany', 'lboForCompany', 'runSimulation', 'simulateModel', 'computeRiskProfile', 'quantileSorted(',
-    'computeFrontier', 'replayCrash', 'projectPlan', 'runRetirement', 'projectPath', 'correlationMatrix('];
+    'computeFrontier', 'replayCrash', 'projectPlan', 'runRetirement', 'projectPath', 'correlationMatrix(',
+    'runDcf(', 'runLbo(', 'dcfSensitivity(', 'fcffFromStatements(', 'assessQuality', 'peerStats(', 'percentileIn('];
   const used = engines.filter((e) => code.includes(e));
   say('no calculation function is called from the learn layer (no second engine)', used.length === 0, used.join(', '));
   say('no network or model call in the learn layer (deterministic text only)', !/fetch\(|XMLHttpRequest|openai|anthropic/i.test(code));

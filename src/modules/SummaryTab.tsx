@@ -16,6 +16,9 @@ import { ReconNotice } from '../components/ReconNotice';
 import { valueCompany, describeAssumptions, FAIR_BAND, type DcfAssumptions, type ValuationClass } from '../lib/dcf';
 import { fmtPerShare } from '../lib/format';
 import { Card } from '../components/Card';
+import { Explain } from '../components/learn/Explain';
+import { CONCEPTS } from '../lib/learn/concepts';
+import { explainSummary } from '../lib/learn/vantage';
 import './SummaryTab.css';
 
 function overall(all: Metric[]): Health {
@@ -110,6 +113,8 @@ export function SummaryTab({ input, group = null, assumptions }: Props) {
             : <>. Valuation not available: {noValueReason}</>}
           {' '}Quality and value are separate questions — this combines both.
         </p>
+        <Explain trigger="Good business, or good price?" concept={CONCEPTS.summaryLens}
+          context={explainSummary(rated, verdict ? dcf?.upside ?? null : null, quality, noValueReason)} />
       </Card>
 
       <div className="summary-cols">

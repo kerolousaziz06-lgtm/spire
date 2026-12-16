@@ -15,6 +15,9 @@ import { NumericInput } from '../components/NumericInput';
 import { lboForCompany, LBO_RANGES, type LboAssumptions } from '../lib/lbo';
 import { fmtPct, fmtStatement } from '../lib/format';
 import { Card } from '../components/Card';
+import { Explain } from '../components/learn/Explain';
+import { CONCEPTS } from '../lib/learn/concepts';
+import { explainLboDrivers, explainLboFinancing, explainLboReturns } from '../lib/learn/vantage';
 import './LboTab.css';
 
 type Props = {
@@ -120,6 +123,7 @@ export function LboTab({ input, group = null, assumptions: a, onAssumptions }: P
           <div className="lbo-label">LBO</div>
           <div className="lbo-irr lbo-irr--none">{stateText(deal.state)}</div>
           <p className="lbo-state-note">{deal.reason}</p>
+          <Explain trigger="How a buyout works" concept={CONCEPTS.lboFinancing} context={explainLboFinancing(deal)} />
         </Card>
         {deal.state !== 'nm' || deal.entryEbitda !== null ? sliders : null}
       </div>
@@ -164,6 +168,7 @@ export function LboTab({ input, group = null, assumptions: a, onAssumptions }: P
             {' '}Bands (20%+ strong, 12%+ modest) are illustrative, not a hurdle any fund publishes.
           </p>
         )}
+        <Explain trigger="Reading MOIC and IRR" concept={CONCEPTS.lboReturns} context={explainLboReturns(deal)} />
       </Card>
 
       {sliders}
@@ -201,6 +206,7 @@ export function LboTab({ input, group = null, assumptions: a, onAssumptions }: P
             : `Acquisition equity value = EV − existing debt + existing cash = ${money1(equityPurchase)}: what the shareholders are paid plus the ${money1(deal.existingCash as number)} of cash they keep. `}
           Fees are paid once, at closing; they are not deducted from tax or spread over the hold.
         </p>
+        <Explain trigger="Leverage and repayment" concept={CONCEPTS.lboFinancing} context={explainLboFinancing(deal)} />
       </Card>
 
       {/* Value creation bridge */}
@@ -235,6 +241,7 @@ export function LboTab({ input, group = null, assumptions: a, onAssumptions }: P
         ) : (
           <p className="lbo-state-note">{r.attributionReason}</p>
         )}
+        <Explain trigger="What this split shows" concept={CONCEPTS.lboDrivers} context={explainLboDrivers(deal)} />
       </Card>
 
       {/* Debt and cash schedule */}

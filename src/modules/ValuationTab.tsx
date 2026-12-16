@@ -24,6 +24,9 @@ import {
 } from '../lib/dcf';
 import { currencySymbol, fieldUnitLabel, fmtFieldValue, fmtPct, fmtPerShare, fmtStatement } from '../lib/format';
 import { Card } from '../components/Card';
+import { Explain } from '../components/learn/Explain';
+import { CONCEPTS } from '../lib/learn/concepts';
+import { explainDcf, explainFcfWacc, explainMultiples, explainTerminal } from '../lib/learn/vantage';
 import './ValuationTab.css';
 
 const VERDICT_WORD: Record<ValuationClass, string> = {
@@ -96,6 +99,7 @@ export function ValuationTab({ input, ticker = null, group = null, assumptions: 
             </p>
           )}
           <SectorComps input={input} ticker={ticker} group={group} />
+          <Explain trigger="What a multiple leaves out" concept={CONCEPTS.multiples} context={explainMultiples(mult, group)} />
         </Card>
       )}
 
@@ -105,6 +109,7 @@ export function ValuationTab({ input, ticker = null, group = null, assumptions: 
           <div className="val-label">DCF VALUATION</div>
           <div className="val-intrinsic">{STATE_LABEL.nm}</div>
           <p className="val-state-note">{v.reason}</p>
+          <Explain trigger="What a DCF value means" concept={CONCEPTS.dcfValue} context={explainDcf(v, sharePrice)} />
         </Card>
       )}
 
@@ -142,6 +147,7 @@ export function ValuationTab({ input, ticker = null, group = null, assumptions: 
                 </p>
               )}
               {!r.verdict && r.priceReason && <p className="val-state-note">{r.priceReason}</p>}
+              <Explain trigger="What this value rests on" concept={CONCEPTS.dcfValue} context={explainDcf(v, sharePrice)} />
             </Card>
           )}
 
@@ -184,6 +190,7 @@ export function ValuationTab({ input, ticker = null, group = null, assumptions: 
               </label>
             </div>
             <StartingCashFlow v={v} />
+            <Explain trigger="Free cash flow and WACC" concept={CONCEPTS.fcfWacc} context={explainFcfWacc(v, a)} />
           </Card>
 
           {v.reason && !r && v.missing.length === 0 && (
@@ -296,6 +303,7 @@ export function ValuationTab({ input, ticker = null, group = null, assumptions: 
                 <span><span className="val-sens-swatch is-over" /> more than {(FAIR_BAND * 100).toFixed(0)}% below</span>
                 <span>n/d: not defined (WACC ≤ g)</span>
               </div>
+              <Explain trigger="Terminal value and sensitivity" concept={CONCEPTS.terminal} context={explainTerminal(v, sens)} />
             </Card>
           )}
         </>

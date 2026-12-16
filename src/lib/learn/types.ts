@@ -65,3 +65,12 @@ export type ContextualExplanation =
  *  result is the calculation's own output, never recomputed here. */
 export type FormulaTerm = { label: string; display: string };
 export type FilledFormula = { terms: FormulaTerm[]; operator: '÷' | '×'; result: FormulaTerm };
+
+/** Published history and sector statistics for the company on screen,
+ *  computed by the caller with the shared peer rules (peers.ts). */
+export type PeerContext = {
+  sector: string | null;
+  yoy: number | null;
+  cagr3y: number | null;
+  netMargin: { median: number; n: number; smallSample: boolean; percentile: number | null } | null;
+};
