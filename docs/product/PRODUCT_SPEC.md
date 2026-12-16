@@ -110,7 +110,7 @@ These are the working decisions. Each lists the technical implication and anythi
 
 **Decision:** propose an interactive accounting environment where transactions flow through the three statements, with the accounting equation and transaction-level explanations.
 
-**Implications:** see [ACCOUNTING_LAB_SPEC.md](ACCOUNTING_LAB_SPEC.md). It is a new module with its own pure engine in `src/lib/`, following the existing architecture. Not implemented in Phase 2. **Phase 5A:** the pure engine is implemented (`src/lib/accounting/`, ACCOUNTING_LAB_SPEC §10). **Phase 5B:** the full transaction catalogue with linked records (§11). **Phase 5C:** the interactive Lab screen (§12). **Phase 5D:** optional explanations and experiments (§13).
+**Implications:** see [ACCOUNTING_LAB_SPEC.md](ACCOUNTING_LAB_SPEC.md). It is a new module with its own pure engine in `src/lib/`, following the existing architecture. Not implemented in Phase 2. **Phase 5A:** the pure engine is implemented (`src/lib/accounting/`, ACCOUNTING_LAB_SPEC §10). **Phase 5B:** the full transaction catalogue with linked records (§11). **Phase 5C:** the interactive Lab screen (§12). **Phase 5D:** optional explanations and experiments (§13). **Phase 5E.1:** expansion proposals around three pillars (Business Sandbox, Accounting Experiments, Financial Analysis), not implemented: [ACCOUNTING_LAB_EXPANSION_SPEC.md](ACCOUNTING_LAB_EXPANSION_SPEC.md) and the documents it lists.
 
 ### 2.8 Module naming
 
@@ -222,6 +222,6 @@ An approved Phase 7 design concept for showing how financial values change (REME
 | P4 | Whether to show percentiles for sectors with fewer than, say, 5 peers (current pipeline minimum is 3; 3–9 flagged as small samples since Phase 3B) | Vantage, Screener |
 | P5 | Historical data source and licence for crash scenarios and the historical risk mode | Portfolio |
 | P6 | Whether scenario sharing (URLs) is wanted, which requires routing | All |
-| P7 | Whether the Accounting Lab should connect to Vantage (e.g. load a real company's statements) or stay self-contained at first | Accounting Lab |
+| P7 | Whether the Accounting Lab should connect to Vantage (e.g. load a real company's statements) or stay self-contained at first. *Phase 5E.1 proposal: self-contained; later a one-way export of a fictional Lab business into Vantage, not an import of real statements (ACCOUNTING_LAB_ANALYSIS_SPEC §4).* | Accounting Lab |
 
 The calculation-level open questions are listed in CALCULATION_SPEC §10.

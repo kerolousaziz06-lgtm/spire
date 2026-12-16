@@ -1,6 +1,6 @@
 # Accounting Lab proposal
 
-**Status:** Phase 2 proposal, approved. **Phase 5A: the core engine is implemented** (`src/lib/accounting/`, tests `npm run verify:accounting`); the as-built rules are in §10. **Phase 5B: the transaction catalogue (§5) is implemented** with linked asset, loan, prepayment and dividend records, under the approved decisions in §11.2; §11 records what was built and where it amends §§2–9. **Phase 5C: the interactive Lab is implemented** (`src/modules/AccountingLab.tsx`, `src/components/accounting/`, `src/lib/accountingLab/`; tests `npm run verify:accounting-lab`), with the approved C2, C5 and C6 policies recorded as sandbox policies; §12 records what was built. **Phase 5D: optional explanations, optional experiments and browser checks in CI are implemented**; §13 records them.
+**Status:** Phase 2 proposal, approved. **Phase 5A: the core engine is implemented** (`src/lib/accounting/`, tests `npm run verify:accounting`); the as-built rules are in §10. **Phase 5B: the transaction catalogue (§5) is implemented** with linked asset, loan, prepayment and dividend records, under the approved decisions in §11.2; §11 records what was built and where it amends §§2–9. **Phase 5C: the interactive Lab is implemented** (`src/modules/AccountingLab.tsx`, `src/components/accounting/`, `src/lib/accountingLab/`; tests `npm run verify:accounting-lab`), with the approved C2, C5 and C6 policies recorded as sandbox policies; §12 records what was built. **Phase 5D: optional explanations, optional experiments and browser checks in CI are implemented**; §13 records them. **Phase 5E.1 (proposal, not implemented):** the expansion is specified in separate documents listed in §14; this document stays the record of what is built.
 
 **Goal.** A playground where a student changes an individual transaction and immediately sees its effect on the income statement, balance sheet and cash flow statement, with the accounting equation visibly holding after every change.
 
@@ -694,4 +694,23 @@ A suggestion only fills the ordinary form. Amounts can be changed, steps skipped
 - The explanations have not had the finance review in EDUCATIONAL_CONTENT_SPEC §10.
 - The browser job covers the Accounting Lab only, in Chrome only.
 - Layout at phone width and bundle size are deferred to Phase 7.
+
+---
+
+## 14. Expansion proposals (Phase 5E.1)
+
+Proposals for approval, not implemented. They do not change any rule above. When a proposed phase is built, its as-built rules are recorded here in a new section, and that is the source of truth.
+
+| Document | Covers |
+|---|---|
+| [ACCOUNTING_LAB_EXPANSION_SPEC.md](ACCOUNTING_LAB_EXPANSION_SPEC.md) | Vision and pillars, research with sources, architecture assessment, templates, Phase 7 design direction, decisions D1–D19 |
+| [ACCOUNTING_LAB_ACCOUNTS_SPEC.md](../finance/ACCOUNTING_LAB_ACCOUNTS_SPEC.md) | Proposed chart of accounts, transaction mechanics, concept classification, line-level cash flow classification |
+| [ACCOUNTING_LAB_PERIODS_SPEC.md](../finance/ACCOUNTING_LAB_PERIODS_SPEC.md) | Multi-period architecture, period invariants, persistence migration |
+| [ACCOUNTING_LAB_ANALYSIS_SPEC.md](ACCOUNTING_LAB_ANALYSIS_SPEC.md) | Experiment framework and financial analysis |
+| [ACCOUNTING_LAB_ROADMAP.md](ACCOUNTING_LAB_ROADMAP.md) | Phases 5E.2 onward, acceptance criteria, verification |
+
+Findings about the current build, recorded in Phase 5E.1 (no code changed):
+
+- The indirect cash flow is derived from balance changes with one role per account (§10.1, `statements.ts`). Disposals, acquisitions and closing entries cannot be classified correctly that way; line-level classification is proposed before disposals (ACCOUNTS_SPEC §3.2).
+- The global storage version in `persist.ts` discards every module's data when bumped; Lab migrations must use `LAB_SCHEMA_VERSION` with a permanent v1 reader (PERIODS_SPEC §8). Scenarios with another `schemaVersion` are refused today, so a v2 writer needs the v1 reader in the same release.
 

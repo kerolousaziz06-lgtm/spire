@@ -381,7 +381,7 @@ Optional experiments use existing controls: offer price, consideration mix, syne
 
 ### 11.7 Accounting Lab (Phase 5D)
 
-Eleven concept entries (`lab*` in `concepts.ts`) with their own field labels (`fieldLabels`, since the Lab's ideas are relationships rather than ratios), and two added explanation kinds, "What drove it" and "Why it matters". Explainers are in `src/lib/learn/accounting.ts`; placement and the optional experiments are in ACCOUNTING_LAB_SPEC §13.
+Eleven concept entries (`lab*` in `concepts.ts`) with their own field labels (`fieldLabels`, since the Lab's ideas are relationships rather than ratios), and two added explanation kinds, "What drove it" and "Why it matters". Explainers are in `src/lib/learn/accounting.ts`; placement and the optional experiments are in ACCOUNTING_LAB_SPEC §13. Proposed expansion (Phase 5E.1, not implemented): each new transaction kind gets a concept entry and an explainer under the same rules, and analysis text adds the rules of ACCOUNTING_LAB_ANALYSIS_SPEC §3.9–3.10 (no ratings, benchmarks or predictions).
 
 ### 11.8 Limitations
 

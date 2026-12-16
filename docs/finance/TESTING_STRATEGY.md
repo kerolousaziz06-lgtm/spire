@@ -273,6 +273,10 @@ Browser testing: `scripts/browser-accounting-lab.mjs` (35 checks in 5C) drives t
 
 **Phase 5D:** 241 assertions (minimum 241) adding explanations and experiments (ACCOUNTING_LAB_SPEC §13.4); the browser script has 72 checks and runs in CI.
 
+### 4.10 Accounting Lab expansion (Phase 5E.1, proposed)
+
+Not implemented. Verification requirements for the proposed phases 5E.2 onward (independent oracle per new kind, hand benchmarks, mutation checks, a migration corpus for stored shapes, browser checks in CI, a Codification check per GAAP rule) are in [ACCOUNTING_LAB_ROADMAP.md](../product/ACCOUNTING_LAB_ROADMAP.md) §3, with phase-specific criteria in §2 and analysis tests in ACCOUNTING_LAB_ANALYSIS_SPEC §5. Phase 5E.1 changed documentation only.
+
 ## 5. Test catalogue for confirmed findings
 
 Each test must fail on the current code and pass after the fix. "Fixture" means a synthetic `CompanyInput` or holdings object in the test.

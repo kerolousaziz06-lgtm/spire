@@ -388,6 +388,7 @@ Split into independent pieces:
 - **Status (Phase 5A): core engine done.** Journal-driven engine in `src/lib/accounting/` with the foundational transaction set, all three statements, retained earnings reconciliation, invariants after every accepted transaction, rejection without side effects, and replay (`verify:accounting`, 249 assertions, in CI). As built: ACCOUNTING_LAB_SPEC §10. - **Status (Phase 5B): transaction mechanics done.** The full transaction catalogue with linked asset, loan, prepayment and dividend records that reconcile to the ledger (a twelfth invariant), current and noncurrent debt, interest with its disclosed basis, prepaid recognition, dividend declaration and payment, tax payment with the recoverable excess, explicit opening equity adjustments, strictly validated raw entries, and available-balance rules that reject over-collection, overselling, overpayment and excess depreciation (`verify:accounting`, 388 assertions, in CI). As built, with the approved decisions, the conflicts reported and the remaining limitations: ACCOUNTING_LAB_SPEC §11.
 - **Status (Phase 5C): interactive Lab done.** The Accounting Lab module (sidebar and landing page): sample and editable opening positions, plain-language forms for all 19 transaction kinds with linked records, refusals that leave the business unchanged, live statements with before/change/after columns and both cash flow methods, journal and records with reconciliation, the 12 checks, undo/redo, reset, saved scenarios (E5 envelope, validated on load) and an advanced manual entry; the engine remains the only source of figures (`verify:accounting-lab`, 204 assertions, in CI; a local browser script). C2, C5/C6 and the interest-principal basis are shown as sandbox policies. As built: ACCOUNTING_LAB_SPEC §12. Explanations and experiments followed in Phase 5D.
 - **Status (Phase 5D): education and verification done.** Optional explanations for eleven accounting ideas, five optional editable experiments, and browser checks in CI (ACCOUNTING_LAB_SPEC §13).
+- **Status (Phase 5E.1): expansion specified, not implemented.** Research, architecture assessment, proposed accounts and mechanics, multi-period architecture, experiments and analysis, and a phased roadmap (5E.2 onward) with acceptance criteria and decisions D1–D19 for approval: [ACCOUNTING_LAB_ROADMAP.md](ACCOUNTING_LAB_ROADMAP.md) and the documents it references.
 
 ### Phase 6: Cross-module experiences
 
@@ -401,6 +402,18 @@ Split into independent pieces:
 - **Why last:** layout should be designed around corrected content and complete functionality.
 - **Dependencies:** Phases 1–6.
 - **Done when:** defined by the redesign brief (not in scope here). Browser tests from earlier phases must keep passing.
+
+#### Approved design direction (recorded in Phase 5E.1)
+
+- Guide attention without restricting exploration.
+- Keep the financial depth while reducing visual overload.
+- A clear visual hierarchy and a natural reading order.
+- Progressive disclosure and meaningful feedback after each interaction.
+- Financial Motion (below).
+- Direction of change distinguished from financial desirability.
+- Accessibility, including reduced motion.
+
+User feedback recorded with it: the Accounting Lab has substantial useful content but too little visual hierarchy, and the user had difficulty knowing where to look next. Whether a narrow hierarchy pass should come before the Lab expansion adds more controls is decision D14 (ACCOUNTING_LAB_EXPANSION_SPEC §8).
 
 #### Financial Motion (approved design concept, not implemented)
 
