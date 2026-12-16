@@ -111,14 +111,23 @@ export function explainRoe(roe: Metric, roa: Metric, dp: DuPont | null): Context
   const a = roa.value;
   const em = dp.equityMultiplier;
   parts.push({ kind: 'result', text: `ROE ${roe.display} = net margin ${pct(dp.netMargin)} × asset turnover ${mult(dp.assetTurnover)} × equity multiplier ${mult(em)}.` });
-  if (a > 0) {
-    const added = r - a;
-    parts.push({ kind: 'attribution', text: `Margin × turnover is the return on assets, ${roa.display}. Assets are ${mult(em)} equity, the rest financed by liabilities, which adds ${(added * 100).toFixed(1)} percentage points: ${fmtPct(added / r, 0)} of this ROE comes from the equity multiplier.` });
-    parts.push({ kind: 'interpretation', text: 'A large share from the multiplier can indicate returns that depend on financing as much as on the business, which lifts returns in good years and deepens losses in bad ones.' });
-  } else if (a < 0) {
-    parts.push({ kind: 'attribution', text: `Margin × turnover is a return on assets of ${roa.display}. Assets of ${mult(em)} equity turn that into ${roe.display} on equity: the multiplier deepens the loss.` });
-  } else {
+  // The multiplier only adds to (or deepens) a return when assets exceed
+  // equity. Which reading applies depends on the size of its share, which
+  // is arithmetic: (ROE − ROA) / ROE, above half exactly when assets are
+  // more than twice equity.
+  if (a === 0) {
     parts.push({ kind: 'attribution', text: 'Net income is zero, so there is no return on assets for the equity multiplier to scale.' });
+  } else if (em <= 1) {
+    parts.push({ kind: 'attribution', text: `Margin × turnover is the return on assets, ${roa.display}. Equity is not smaller than assets, so the equity multiplier (${mult(em)}) adds nothing to it.` });
+  } else if (a > 0) {
+    const added = r - a;
+    const share = added / r;
+    parts.push({ kind: 'attribution', text: `Margin × turnover is the return on assets, ${roa.display}. Assets are ${mult(em)} equity, the rest financed by liabilities, which adds ${(added * 100).toFixed(1)} percentage points: ${fmtPct(share, 0)} of this ROE comes from the equity multiplier.` });
+    parts.push({ kind: 'interpretation', text: share > 0.5
+      ? 'Most of this ROE comes from the multiplier, which can indicate returns that depend on financing as much as on the business: borrowing lifts returns in good years and deepens losses in bad ones.'
+      : 'Half or more of this ROE is the return on assets itself, which can indicate that it rests more on the business than on financing.' });
+  } else {
+    parts.push({ kind: 'attribution', text: `Margin × turnover is a return on assets of ${roa.display}. Assets of ${mult(em)} equity turn that into ${roe.display} on equity: the multiplier deepens the loss.` });
   }
   parts.push({ kind: 'assumption', text: 'This split is an accounting identity: it shows how the number is built, not why the company is financed or run this way.' });
   parts.push(ratingPart(roe));

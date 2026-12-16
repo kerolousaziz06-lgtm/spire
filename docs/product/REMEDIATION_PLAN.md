@@ -490,3 +490,16 @@ Issues found while doing a phase, outside that phase's scope. Each item names th
   - off-repository distribution.
 - **Exporter skip message.** Superseded by C9: the only remaining skip is for a missing balance sheet, and its message says the gate will refuse the dataset.
 - **Screener at 500 rows.** 793 KB raw, 153 KB gzip, parse 1.7 ms. Fine now; at ~3,000 rows, virtualised rendering and a split file are UI and distribution work (DATA_COVERAGE_SPEC §6.6).
+
+**Found in Phase 4A (educational framework):**
+- **Stat card layout (Phase 7):** an open explanation in the narrow 5th-percentile card makes the cards beside it tall.
+- **Content review:** the pilot wording still needs the finance review in EDUCATIONAL_CONTENT_SPEC §10.
+
+**Approved future ideas (recorded in Phase 4A; for consideration, not requirements):**
+- **Home screen philosophy (Phase 7):** encouraging, curiosity-driven messaging. Keep the phrase "Spire should teach through curiosity, not curriculum."
+- **Portfolio presentation:** show nominal projected wealth beside its equivalent in today's dollars, with the inflation assumption visible. Keep the existing nominal/real switch.
+- **Asset-specific explanations:** why each asset class behaves as modelled. Examples: zero-interest checking keeps its nominal balance but loses purchasing power under positive inflation; REITs in a financial crisis can be affected by property valuations, financing conditions, leverage and economic activity. Keep REIT performance distinct from residential home prices.
+- **Contribution and diversification:** which assets contribute to gains, losses and risk. Keep return attribution separate from risk attribution, and reconcile both to the actual portfolio method, including rebalancing.
+- **Cross-module insights:** portfolio return and risk drivers; Vantage performance and peer differences; DCF sensitivities; LBO return drivers; M&A accretion and dilution; Ledger spending and savings outcomes; Accounting Lab transaction effects.
+- **"What changed?":** compare results before and after a changed assumption (builds on EDUCATIONAL_CONTENT_SPEC §6).
+- **Advanced valuation environment (separate product idea):** integrated operating models, several valuation methods, scenario and sensitivity analysis, football field charts.

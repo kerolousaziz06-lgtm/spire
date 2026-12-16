@@ -23,7 +23,7 @@ import { Disclosure, disclosureKey } from '../src/components/learn/Disclosure';
 import { Explain } from '../src/components/learn/Explain';
 import { HealthTab } from '../src/modules/HealthTab';
 
-const MIN_ASSERTIONS = 60;
+const MIN_ASSERTIONS = 71;
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
 const say = (name: string, ok: boolean, detail = '') => console.log(`  ${h.check(name, ok)}  ${name}${ok || !detail ? '' : `   [${detail}]`}`);
@@ -101,6 +101,19 @@ h.section('X  consistency');
   const share2 = ((p2.roe.value as number) - (p2.roa.value as number)) / (p2.roe.value as number);
   say('ROE: less equity (same assets) raises ROE and the multiplier’s share, in the engine and the text alike',
     (p2.roe.value as number) > (p.roe.value as number) && share2 > share && text(r2).includes(`${Math.round(share2 * 100)}% of this ROE`) && text(r2) !== text(r));
+  // The interpretation follows the multiplier's actual share.
+  const at = (equity: number) => { const c = { ...SAMPLE_INPUT, shareholdersEquity: equity, totalLiabilities: 365 - equity };
+    const q = prof(c); return explainRoe(q.roe, q.roa, dupont(c)); };
+  const interp = (e: ContextualExplanation) => e.parts.filter((x) => x.kind === 'interpretation').map((x) => x.text).join(' ');
+  say('ROE: a large share (equity 57 of 365) is read as mostly the multiplier', /Most of this ROE comes from the multiplier/.test(interp(r)));
+  const low = at(300);
+  say('ROE: a small share (equity 300 of 365) is not called leverage-driven', /return on assets itself/.test(interp(low))
+    && !/depend on financing|Most of this ROE/.test(text(low)) && /18% of this ROE/.test(text(low)), text(low));
+  say('ROE: the boundary is exactly half (assets twice equity is not "most")',
+    /return on assets itself/.test(interp(at(182.5))) && /Most of this ROE/.test(interp(at(182))));
+  const none = at(365);
+  say('ROE: assets equal to equity: the multiplier adds nothing, and no leverage reading is offered',
+    /adds nothing/.test(text(none)) && interp(none) === '' && !/% of this ROE/.test(text(none)), text(none));
   // Parts that do not reproduce the metric: nothing is attributed.
   const forged = explainRoe(p.roe, p.roa, { ...d!, roe: (d!.roe as number) * 1.01 });
   say('ROE: a breakdown that does not reproduce the metric is withheld, with no attribution or interpretation',

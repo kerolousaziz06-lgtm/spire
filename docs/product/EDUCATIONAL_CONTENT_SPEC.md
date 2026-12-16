@@ -1,6 +1,6 @@
 # Spire educational content specification
 
-**Status:** Phase 2. Defines how every financial figure in Spire is explained. Nothing here is implemented yet. Explanations must describe the **corrected** methods in [CALCULATION_SPEC.md](../finance/CALCULATION_SPEC.md); content for a calculation ships only after its correction (see REMEDIATION_PLAN §B).
+**Status:** Phase 2 standard. The shared framework and a three-metric pilot are implemented (Phase 4A, §11); module-wide content is not. Explanations must describe the **corrected** methods in [CALCULATION_SPEC.md](../finance/CALCULATION_SPEC.md); content for a calculation ships only after its correction (see REMEDIATION_PLAN §B).
 
 ---
 
@@ -279,3 +279,44 @@ Before content for a metric ships:
 - [ ] Layer 1 sentence uses the live value and reads correctly for negative, zero and extreme values.
 - [ ] Works with keyboard and screen reader.
 - [ ] Reviewed by someone with finance training.
+
+---
+
+## 11. Shared framework (implemented, Phase 4A)
+
+Guiding phrase: "Spire should teach through curiosity, not curriculum." Every explanation is optional; nothing opens by itself, blocks a workflow or tracks what was read.
+
+### 11.1 Architecture
+
+| Piece | File | Role |
+|---|---|---|
+| Content types | `src/lib/learn/types.ts` | `ConceptContent` (static: the §3 fields, summary, formula, optional "Try this") and `ContextualExplanation` (dynamic) |
+| Concept content | `src/lib/learn/concepts.ts` | Static entries and the §5.15 rating note |
+| Explainers | `src/lib/learn/explain.ts` | Deterministic text from `Metric`, `DuPont` and `SimulationResult` outputs |
+| Disclosure | `src/components/learn/Disclosure.tsx` | A button with `aria-expanded` and `aria-controls`; closed by default; Escape closes and keeps focus |
+| Panel | `src/components/learn/Explain.tsx` | "How this works": contextual lines, filled formula, the six fields, rating note, "Try this" |
+
+To add a metric: add a `ConceptContent` entry, write an explainer that only reads calculation outputs, pass `<Explain>` to the existing row or card (`MetricRow learn`, `StatCard extra`), and extend `npm run verify:learn`.
+
+### 11.2 Rules for dynamic explanations
+
+- **One source of numbers.** Explainers read results; they call no calculation function. The only arithmetic re-expresses outputs (a difference, a share). There is no model or network call.
+- **Kinds are labelled apart:** result, *Arithmetic* (an exact identity), *What it can indicate* (hedged), *Keep in mind* (assumption or limitation), and value state. An identity is never presented as an economic cause.
+- **Interpretation follows the number.** ROE is read as mostly from the multiplier only when its share exceeds half (assets more than twice equity); otherwise as resting more on return on assets. When assets do not exceed equity, no leverage reading is offered.
+- **Value states (§4).** Not available, not meaningful and not defined give the state and reason only. Zero and negative values are real values and are explained.
+- **Parts that do not reproduce the result** (DuPont against ROE) withhold the breakdown.
+
+### 11.3 Pilot
+
+| Example | Where |
+|---|---|
+| Static definition and filled formula | Vantage Health, net margin |
+| Dynamic attribution (DuPont) | Vantage Health, ROE |
+| Assumption and limitation disclosure tied to path count and value basis | Portfolio, 5th percentile |
+| Unavailable / not meaningful / not defined | Net margin and ROE value states |
+
+### 11.4 Limitations
+
+- Three metrics only. Other modules, the Assumptions panel (§7) and "Why it changed" notes (§6) are not built.
+- Content has not had the finance review in §10.
+- An open panel in a narrow stat card makes its row tall; layout is deferred to Phase 7.
