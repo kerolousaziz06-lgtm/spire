@@ -503,3 +503,8 @@ Issues found while doing a phase, outside that phase's scope. Each item names th
 - **Cross-module insights:** portfolio return and risk drivers; Vantage performance and peer differences; DCF sensitivities; LBO return drivers; M&A accretion and dilution; Ledger spending and savings outcomes; Accounting Lab transaction effects.
 - **"What changed?":** compare results before and after a changed assumption (builds on EDUCATIONAL_CONTENT_SPEC §6).
 - **Advanced valuation environment (separate product idea):** integrated operating models, several valuation methods, scenario and sensitivity analysis, football field charts.
+
+**Found in Phase 4B (Portfolio education):**
+- **Phone width, Stress Test layout (Phase 7; predates 4B):** at 375 px the grid sizes only three of its seven stacked rows, so cards overlap and the page is 216 px wider than the screen. It happens with the explanations hidden too, and makes open panels hard to read on phones. `grid-template-rows: none; grid-auto-rows: max-content; flex: none` in the mobile rule sized every row when tried in the browser.
+- **Page height (Phase 7):** the closed triggers add about 160 px to the Stress Test at 1440×900.
+- **Content review:** the Portfolio wording has not had the finance review in EDUCATIONAL_CONTENT_SPEC §10.

@@ -79,9 +79,11 @@ export function ExplainBody({ concept, context, formula }:
   );
 }
 
-export function Explain(props: { concept: ConceptContent; context?: ContextualExplanation | null; formula?: FilledFormula | null; defaultOpen?: boolean }) {
+/** `trigger` names the topic where several explanations sit close together;
+ *  it is then also the accessible name. */
+export function Explain(props: { concept: ConceptContent; context?: ContextualExplanation | null; formula?: FilledFormula | null; defaultOpen?: boolean; trigger?: string }) {
   return (
-    <Disclosure label="How this works" about={props.concept.label} defaultOpen={props.defaultOpen}>
+    <Disclosure label={props.trigger ?? 'How this works'} about={props.trigger ? undefined : props.concept.label} defaultOpen={props.defaultOpen}>
       <ExplainBody concept={props.concept} context={props.context} formula={props.formula} />
     </Disclosure>
   );

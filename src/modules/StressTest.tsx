@@ -34,6 +34,11 @@ import { BASIS_LABEL, DEFAULT_ASSUMPTIONS, DISTRIBUTION_NOTE, REBALANCING_LABEL,
 import { Explain } from '../components/learn/Explain';
 import { CONCEPTS } from '../lib/learn/concepts';
 import { explainPercentile5 } from '../lib/learn/explain';
+import {
+  explainAllocation, explainCorrelation, explainDrawdown, explainFrontier, explainGrowth, explainInflation,
+  explainMedian, explainMonteCarlo, explainProbLoss, explainRebalancing, explainStress, explainVolatility,
+} from '../lib/learn/portfolio';
+import { correlationMatrix } from '../lib/assets';
 import './StressTest.css';
 
 
@@ -118,6 +123,12 @@ export function StressTest({ holdings, onHoldings, onResetHoldings, assumptions 
   const [pulseKey, setPulseKey] = useState(0);
   useEffect(() => { setPulseKey((k) => k + 1); }, [result.median]);
 
+  // For the optional explanations: the same simulation in today's dollars,
+  // and the correlations the simulation uses.
+  const realResult = useMemo(() => inBasis(nominal, 'real'), [nominal]);
+  const corrMatrix = useMemo(() => correlationMatrix(corrInfo.ids), [corrInfo]);
+  const overridden = corrInfo.ids.filter((id) => assumptions.assetOverrides?.[id]);
+
   const gained = result.median >= result.startValue;
   const ok = result.state === 'available';
 
@@ -135,7 +146,8 @@ export function StressTest({ holdings, onHoldings, onResetHoldings, assumptions 
       <div className="cockpit">
         {/* Read-only summary that opens the editor modal */}
         <aside className="area-portfolio">
-          <PortfolioSummary holdings={holdings} onOpen={() => setEditorOpen(true)} />
+          <PortfolioSummary holdings={holdings} onOpen={() => setEditorOpen(true)}
+            extra={<Explain trigger="Why the mix matters" concept={CONCEPTS.allocation} context={explainAllocation(holdings)} />} />
         </aside>
 
         {/* Hero + the three stat cards beneath it */}
@@ -195,20 +207,27 @@ export function StressTest({ holdings, onHoldings, onResetHoldings, assumptions 
                 )}
               </span>
             </div>
+            <div className="lx-row">
+              <Explain trigger="Why the median?" concept={CONCEPTS.medianValue} context={explainMedian(result, basis)} />
+              <Explain trigger="Average vs compound growth" concept={CONCEPTS.growth}
+                context={explainGrowth(nominal, risk, basis === 'real' && inflation !== 0 ? result.cagrMedian : null)} />
+              <Explain trigger="Inflation" concept={CONCEPTS.inflation} context={explainInflation(nominal, realResult)} />
+            </div>
           </Card>
 
           <div className="stat-row">
             <StatCard label="5th percentile" value={fmtMoney(result.p5)}
               delta={result.startValue > 0 ? Math.round(((result.p5 - result.startValue) / result.startValue) * 100) : undefined}
               hint="1 in 20 paths ended below" delay={2}
-              extra={<Explain concept={CONCEPTS.percentile5} context={explainPercentile5(result, inflation !== 0 ? basis : 'nominal')} />} />
+              extra={<Explain trigger="Reading percentiles" concept={CONCEPTS.percentile5} context={explainPercentile5(result, inflation !== 0 ? basis : 'nominal')} />} />
             <StatCard label="95th percentile" value={fmtMoney(result.p95)}
               delta={result.startValue > 0 ? Math.round(((result.p95 - result.startValue) / result.startValue) * 100) : undefined}
               hint="1 in 20 paths ended above" delay={3} />
             <StatCard label="Chance of a nominal loss" value={fmtPct(result.probLoss)}
               hint={inflation !== 0 && ok
                 ? `paths ending below today's value. Losing purchasing power (${fmtPct(inflation, 1)} inflation): ${fmtPct(result.probRealLoss)}. Before fees and taxes`
-                : "paths ending below today's value, before inflation, fees and taxes"} delay={4} />
+                : "paths ending below today's value, before inflation, fees and taxes"} delay={4}
+              extra={<Explain trigger="What counts as a loss?" concept={CONCEPTS.probLoss} context={explainProbLoss(nominal)} />} />
           </div>
         </section>
 
@@ -226,6 +245,8 @@ export function StressTest({ holdings, onHoldings, onResetHoldings, assumptions 
                   Percentiles taken year by year: no single path follows a band; faint lines are real paths.
                   Model ranges, not guarantees. Normal markets only: see the stress scenarios for extremes.
                 </p>
+                <Explain trigger="How the simulation works" concept={CONCEPTS.monteCarlo}
+                  context={explainMonteCarlo(nominal, { overridden, repaired: corrInfo.repaired })} />
               </>
             ) : (
               <>
@@ -272,6 +293,8 @@ export function StressTest({ holdings, onHoldings, onResetHoldings, assumptions 
               ))}
             </div>
             <p className="replay-note">Hypothetical shocks loosely modelled on past crises, not historical data. Click one to see your portfolio's path.</p>
+            <Explain trigger="What these can't tell you" concept={CONCEPTS.stress}
+              context={explainStress(crashResults, activeCrash?.event.id ?? null)} />
           </Card>
         </aside>
 
@@ -295,6 +318,11 @@ export function StressTest({ holdings, onHoldings, onResetHoldings, assumptions 
               {drift && ASSET_BY_ID[drift.id] ? ` (median drift: ${ASSET_BY_ID[drift.id].short} ${fmtPct(drift.from, 0)} → ${fmtPct(drift.to, 0)})` : ''}.
               {' '}Drawdown between year-ends; falls within a year are not simulated and would be deeper.
             </p>
+            <div className="lx-row">
+              <Explain trigger="Volatility" concept={CONCEPTS.volatility} context={explainVolatility(holdings, risk)} />
+              <Explain trigger="Drawdown" concept={CONCEPTS.drawdown} context={explainDrawdown(nominal)} />
+              <Explain trigger="Rebalancing" concept={CONCEPTS.rebalancing} context={explainRebalancing(nominal, corrInfo.ids, rebalancing)} />
+            </div>
           </Card>
 
         </aside>
@@ -318,6 +346,7 @@ export function StressTest({ holdings, onHoldings, onResetHoldings, assumptions 
             <p className="risk-note" title="Each asset alone, every pair in 10% steps and random long-only mixes. The line joins the sampled mixes no other sampled mix beats on both risk and return; an optimiser could find slightly better ones.">
               Best of {frontier.sampleCount.toLocaleString()} sampled long-only mixes; approximate, not optimised.
             </p>
+            <Explain trigger="Reading the trade-off" concept={CONCEPTS.frontier} context={explainFrontier(frontier)} />
           </Card>
         </section>
 
@@ -337,6 +366,8 @@ export function StressTest({ holdings, onHoldings, onResetHoldings, assumptions 
                 ? `The table's values for this mix were not mutually consistent, so they were adjusted to the nearest valid set (largest change ${corrInfo.maxCorrelationChange.toFixed(2)}); the grid shows what is used.`
                 : 'The table\'s values are used as they are.'}
             </p>
+            <Explain trigger="Why correlation matters" concept={CONCEPTS.correlation}
+              context={explainCorrelation(corrInfo.ids, corrMatrix, corrInfo.repaired)} />
           </Card>
         </section>
       </div>

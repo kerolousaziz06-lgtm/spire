@@ -60,6 +60,10 @@
 .lx-note, .lx-try { color: var(--text-secondary); }
 .lx-note { font-style: italic; }
 
+/* Several topics side by side; an opened one takes the full width. */
+.lx-row { display: flex; flex-wrap: wrap; column-gap: 16px; align-items: flex-start; }
+.lx-row > .lx:has(> .lx-trigger[aria-expanded='true']) { flex-basis: 100%; }
+
 /* A stat card's explanation sits inside a narrow tile. */
 .statcard .lx-body { max-width: none; }
 

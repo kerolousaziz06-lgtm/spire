@@ -1,6 +1,6 @@
 # Spire educational content specification
 
-**Status:** Phase 2 standard. The shared framework and a three-metric pilot are implemented (Phase 4A, §11); module-wide content is not. Explanations must describe the **corrected** methods in [CALCULATION_SPEC.md](../finance/CALCULATION_SPEC.md); content for a calculation ships only after its correction (see REMEDIATION_PLAN §B).
+**Status:** Phase 2 standard. The shared framework with a Vantage pilot (Phase 4A) and Portfolio Stress Test coverage (Phase 4B) are implemented (§11); other modules are not. Explanations must describe the **corrected** methods in [CALCULATION_SPEC.md](../finance/CALCULATION_SPEC.md); content for a calculation ships only after its correction (see REMEDIATION_PLAN §B).
 
 ---
 
@@ -282,7 +282,7 @@ Before content for a metric ships:
 
 ---
 
-## 11. Shared framework (implemented, Phase 4A)
+## 11. Shared framework (implemented, Phases 4A and 4B)
 
 Guiding phrase: "Spire should teach through curiosity, not curriculum." Every explanation is optional; nothing opens by itself, blocks a workflow or tracks what was read.
 
@@ -315,8 +315,25 @@ To add a metric: add a `ConceptContent` entry, write an explainer that only read
 | Assumption and limitation disclosure tied to path count and value basis | Portfolio, 5th percentile |
 | Unavailable / not meaningful / not defined | Net margin and ROE value states |
 
-### 11.4 Limitations
+### 11.4 Portfolio Stress Test (Phase 4B)
 
-- Three metrics only. Other modules, the Assumptions panel (§7) and "Why it changed" notes (§6) are not built.
+Explainers are in `src/lib/learn/portfolio.ts`. Every panel starts closed; triggers name their topic.
+
+| Card | Topics |
+|---|---|
+| Your Portfolio | Allocation and diversification |
+| Median projected value | Median; arithmetic against compound growth; inflation |
+| Percentile and loss cards | Percentiles; probability of loss |
+| Fan of Possible Futures | Monte Carlo and its assumptions (forecast view only) |
+| Risk Profile | Volatility; maximum drawdown; rebalancing |
+| Stress scenarios | What the illustrative shocks cannot show |
+| Will My Money Last? | Success share and order of returns |
+| Frontier; correlation grid | Risk and return trade-off; correlation |
+
+Optional experiments ("Try this") use existing controls: allocation, correlation (by changing holdings), horizon, inflation, rebalancing, New sample and the retirement plan. No text prefers a mix or a strategy. Sequence-of-returns risk is explained in words; Spire does not measure it separately.
+
+### 11.5 Limitations
+
+- Vantage has the two pilot metrics only, and the other modules apart from Portfolio have none. The Assumptions panel (§7) and "Why it changed" notes (§6) are not built.
 - Content has not had the finance review in §10.
 - An open panel in a narrow stat card makes its row tall; layout is deferred to Phase 7.

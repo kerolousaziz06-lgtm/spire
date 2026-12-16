@@ -17,6 +17,9 @@ import { Card } from './Card';
 import { fmtMoneyShort, fmtPct } from '../lib/format';
 import { NumericInput } from './NumericInput';
 import { nonNegative } from '../lib/numberInput';
+import { Explain } from './learn/Explain';
+import { CONCEPTS } from '../lib/learn/concepts';
+import { explainRetirement } from '../lib/learn/portfolio';
 import './RetirementCard.css';
 
 type Props = {
@@ -78,6 +81,8 @@ export function RetirementCard({ holdings, assumptions, plan, onPlan, links, sam
           </div>
         </>
       )}
+
+      <Explain trigger="Why order of returns matters" concept={CONCEPTS.retirement} context={explainRetirement(res)} />
 
       {open && (
         <div className="ret-controls">

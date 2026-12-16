@@ -6,7 +6,7 @@
 // amount). The toggle is a real control, so it must NOT open the
 // editor — only the list/total area does that.
 // ============================================================
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ASSET_BY_ID, type Holding } from '../lib/assets';
 import { fmtMoney, fmtPct } from '../lib/format';
 import { Card } from './Card';
@@ -15,6 +15,8 @@ import './PortfolioSummary.css';
 type Props = {
   holdings: Holding[];
   onOpen: () => void;
+  /** An optional explanation, outside the clickable area. */
+  extra?: ReactNode;
 };
 
 // The card is sized for exactly this many rows and never grows past them, so
@@ -69,7 +71,7 @@ function toDisplayRows(holdings: Holding[], total: number): DisplayRow[] {
   ];
 }
 
-export function PortfolioSummary({ holdings, onOpen }: Props) {
+export function PortfolioSummary({ holdings, onOpen, extra }: Props) {
   // Display mode for the weights shown on the card.
   const [mode, setMode] = useState<'percent' | 'dollar'>('percent');
   const total = holdings.reduce((s, h) => s + h.dollars, 0);
@@ -142,6 +144,7 @@ export function PortfolioSummary({ holdings, onOpen }: Props) {
 
         <div className="ps-edit-hint">Click to edit ›</div>
       </button>
+      {extra}
     </Card>
   );
 }
