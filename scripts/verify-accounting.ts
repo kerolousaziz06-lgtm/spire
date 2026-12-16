@@ -21,6 +21,9 @@
 //   E  per-transaction benchmarks (spec §5 examples)
 //   F  integrated hand-calculated year, tax on and off
 //   G  seeded random sequences against the independent oracle
+//   P  line-level cash flow classification (5E.2)
+//   Q  Tier 1 seeded sequences against an independent oracle (5E.2)
+//   R  Tier 1 hand benchmarks and tamper detection (5E.2)
 //   H  immutability of accepted and rejected states
 //   I  rounding in transactions and tax
 //   J  zero values
@@ -51,8 +54,8 @@ import {
 } from '../src/lib/accounting';
 
 // 5A: 249. 5B: 388 (sections A–N updated, section O added; no check removed).
-// 5D: 388. 5E.2: + legacy fingerprint (1), Tier 1 chart (8), line-level classification (8).
-const MIN_ASSERTIONS = 405;
+// 5D: 388. 5E.2: + legacy fingerprint (1), Tier 1 chart (8), line-level classification (8), Tier 1 oracle (9), Tier 1 benchmarks and tamper checks (62).
+const MIN_ASSERTIONS = 476;
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
 const say = (name: string, ok: boolean) => console.log(`  ${h.check(name, ok)}  ${name}`);
@@ -1510,6 +1513,473 @@ console.log('P. line-level cash flow classification');
   const before = ledger();
   const r = postTransaction(before, j('tag1', [{ account: 'cash', side: 'debit', amount: 100, cashFlow: 'receiptsFromCustomers' }, { account: 'revenue', side: 'credit', amount: 100, activity: 'investing' }]));
   say('posting a tagged raw entry is rejected and leaves the state unchanged', r.status === 'rejected' && r.state === before && codes(r).includes('ACTIVITY_OVERRIDE_NOT_ALLOWED'));
+}
+
+// ---- Q. Tier 1 seeded sequences against an independent oracle (Phase 5E.2) ------------------------
+h.section('Q. Tier 1 seeded sequences (independent oracle, Phase 5E.2)');
+console.log('Q. Tier 1 seeded random sequences against an independent oracle');
+{
+  // Separate from section G so its random stream, and the pinned fingerprint, are untouched. The oracle tracks balances
+  // and records straight from ACCOUNTS_SPEC §4.1–4.5 and the approved D8 corrections; it never builds a journal entry.
+  interface QAsset { cost: number; ad: number; base: number; n: number; taken: number; period: number; disposed: boolean; gl: number }
+  interface QSched { base: number; n: number; done: number; rem: number }
+  interface Q {
+    cash: number; ar: number; allow: number; inv: number; ppe: number; ad: number; ap: number; accrued: { wages: number; other: number };
+    deferred: number; deposits: number; stock: number; apicT: number; ts: number; re0: number; reCharged: number;
+    rev: number; cogs: number; wages: number; dep: number; opex: number; cle: number; gl: number; taxPaid: number;
+    opCash: number; invCash: number; finCash: number; receipts: number; toEmployees: number; refunds: number; saleProceeds: number; repurchased: number; reissued: number;
+    writtenOff: number; recovered: number; tCost: number; tGains: number;
+    assets: Map<string, QAsset>; contracts: Map<string, QSched>; depositsBy: Map<string, number>;
+  }
+  // Assets 80,000 + 20,000 − 1,000 + 15,000 + 40,000 − 10,000 = 144,000
+  //   = liabilities (accrued 3,000 + deferred 6,000 + deposits 2,500 + payables 4,000 = 15,500)
+  //   + equity (paid-in 120,000 + treasury paid-in 1,500 − treasury stock 8,000 + retained earnings 15,000 = 128,500).
+  const OPEN1: OpeningPosition = {
+    balances: {
+      cash: usd(80000), accountsReceivable: usd(20000), allowanceForCreditLosses: usd(1000), inventory: usd(15000),
+      propertyPlantEquipment: usd(40000), accumulatedDepreciation: usd(10000),
+      accruedLiabilities: usd(3000), deferredRevenue: usd(6000), customerDeposits: usd(2500), accountsPayable: usd(4000),
+      commonStockAndApic: usd(120000), paidInCapitalTreasury: usd(1500), treasuryStock: usd(8000), retainedEarnings: usd(15000),
+    },
+    assets: [{ id: 'qa1', cost: usd(40000), accumulatedDepreciation: usd(10000), salvage: usd(4000), remainingLifeMonths: 36 }],
+    contracts: [{ id: 'qc1', remaining: usd(6000), remainingMonths: 6 }],
+    deposits: [{ id: 'qd1', unapplied: usd(2500) }],
+    accrued: { wages: usd(2000), other: usd(1000) },
+  };
+  function fresh(rich: boolean): Q {
+    const q: Q = {
+      cash: usd(100000), ar: 0, allow: 0, inv: 0, ppe: 0, ad: 0, ap: 0, accrued: { wages: 0, other: 0 }, deferred: 0, deposits: 0,
+      stock: usd(100000), apicT: 0, ts: 0, re0: 0, reCharged: 0, rev: 0, cogs: 0, wages: 0, dep: 0, opex: 0, cle: 0, gl: 0, taxPaid: 0,
+      opCash: 0, invCash: 0, finCash: 0, receipts: 0, toEmployees: 0, refunds: 0, saleProceeds: 0, repurchased: 0, reissued: 0,
+      writtenOff: 0, recovered: 0, tCost: 0, tGains: 0, assets: new Map(), contracts: new Map(), depositsBy: new Map(),
+    };
+    if (!rich) return q;
+    Object.assign(q, { cash: usd(80000), ar: usd(20000), allow: usd(1000), inv: usd(15000), ppe: usd(40000), ad: usd(10000), ap: usd(4000),
+      accrued: { wages: usd(2000), other: usd(1000) }, deferred: usd(6000), deposits: usd(2500), stock: usd(120000), apicT: usd(1500), ts: usd(8000),
+      re0: usd(15000), tCost: usd(8000), tGains: usd(1500) });
+    q.assets.set('qa1', { cost: usd(40000), ad: usd(10000), base: usd(26000), n: 36, taken: 0, period: 0, disposed: false, gl: 0 });
+    q.contracts.set('qc1', { base: usd(6000), n: 6, done: 0, rem: usd(6000) });
+    q.depositsBy.set('qd1', usd(2500));
+    return q;
+  }
+  const share = (base: number, done: number, m: number, n: number) => Math.round((base * (done + m)) / n) - Math.round((base * done) / n);
+  const pti = (q: Q) => q.rev - q.cogs - q.wages - q.dep - q.opex - q.cle + q.gl;
+  const taxOf = (q: Q, on: boolean, ppm: number) => (on ? Math.round((Math.max(0, pti(q)) * ppm) / 1e6) : 0);
+
+  function oracle(q: Q, t: Transaction, taxOn: boolean, ppm: number): boolean {
+    switch (t.kind) {
+      case 'issueEquity': q.cash += t.amount; q.stock += t.amount; q.finCash += t.amount; return true;
+      case 'purchaseInventory': q.inv += t.cost; if (t.payment === 'cash') { q.cash -= t.cost; q.opCash -= t.cost; } else q.ap += t.cost; return true;
+      case 'sale':
+        if (t.costOfGoods > q.inv) return false;
+        q.rev += t.price; q.cogs += t.costOfGoods; q.inv -= t.costOfGoods;
+        if (t.payment === 'cash') { q.cash += t.price; q.opCash += t.price; q.receipts += t.price; } else q.ar += t.price;
+        return true;
+      case 'purchaseEquipment':
+        if (t.cost === 0) return true;
+        q.ppe += t.cost; q.cash -= t.cost; q.invCash -= t.cost;
+        q.assets.set(t.id, { cost: t.cost, ad: 0, base: t.cost - t.salvage, n: t.usefulLifeYears * 12, taken: 0, period: 0, disposed: false, gl: 0 });
+        return true;
+      case 'depreciate': {
+        const a = q.assets.get(t.assetId);
+        if (!a || a.disposed || a.taken + t.months > a.n || a.period + t.months > 12) return false;
+        if (t.months === 0) return true;
+        const d = share(a.base, a.taken, t.months, a.n);
+        a.taken += t.months; a.period += t.months; a.ad += d; q.ad += d; q.dep += d; return true;
+      }
+      case 'collectReceivable': {
+        const rel = t.allowanceRelease ?? 0;
+        if (t.amount > q.ar || rel > q.allow || q.allow - rel > q.ar - t.amount) return false;
+        q.cash += t.amount; q.ar -= t.amount; q.opCash += t.amount; q.receipts += t.amount; q.allow -= rel; q.cle -= rel; return true;
+      }
+      case 'accrueExpense': q.accrued[t.nature] += t.amount; if (t.nature === 'wages') q.wages += t.amount; else q.opex += t.amount; return true;
+      case 'payAccrued':
+        if (t.amount > q.accrued[t.nature]) return false;
+        q.accrued[t.nature] -= t.amount; q.cash -= t.amount; q.opCash -= t.amount; if (t.nature === 'wages') q.toEmployees += t.amount; return true;
+      case 'payWages': q.wages += t.amount; q.cash -= t.amount; q.opCash -= t.amount; q.toEmployees += t.amount; return true;
+      case 'receiveAdvance':
+        if (t.amount === 0) return true;
+        q.cash += t.amount; q.opCash += t.amount; q.receipts += t.amount; q.deferred += t.amount;
+        q.contracts.set(t.id, { base: t.amount, n: t.coverageMonths, done: 0, rem: t.amount }); return true;
+      case 'recognizeDeferred': {
+        const c = q.contracts.get(t.contractId);
+        if (!c || c.done + t.months > c.n) return false;
+        if (t.months === 0) return true;
+        const x = share(c.base, c.done, t.months, c.n);
+        c.done += t.months; c.rem -= x; q.deferred -= x; q.rev += x; return true;
+      }
+      case 'receiveDeposit':
+        if (t.amount === 0) return true;
+        q.cash += t.amount; q.opCash += t.amount; q.receipts += t.amount; q.deposits += t.amount; q.depositsBy.set(t.id, t.amount); return true;
+      case 'applyDeposit': {
+        const u = q.depositsBy.get(t.depositId);
+        if (u === undefined || t.amount > u || t.costOfGoods > q.inv) return false;
+        q.depositsBy.set(t.depositId, u - t.amount); q.deposits -= t.amount; q.rev += t.amount; q.cogs += t.costOfGoods; q.inv -= t.costOfGoods; return true;
+      }
+      case 'refundDeposit': {
+        const u = q.depositsBy.get(t.depositId);
+        if (u === undefined || t.amount > u) return false;
+        q.depositsBy.set(t.depositId, u - t.amount); q.deposits -= t.amount; q.cash -= t.amount; q.opCash -= t.amount; q.refunds += t.amount; return true;
+      }
+      case 'estimateCreditLosses': {
+        const target = Math.round((q.ar * Math.round(t.expectedLossRate * 1e6)) / 1e6);
+        q.cle += target - q.allow; q.allow = target; return true;
+      }
+      case 'writeOffReceivable':
+        if (t.amount > q.ar || t.amount > q.allow) return false;
+        q.ar -= t.amount; q.allow -= t.amount; q.writtenOff += t.amount; return true;
+      case 'recoverReceivable': {
+        const rel = t.allowanceRelease ?? 0;
+        if (t.amount > q.writtenOff - q.recovered || rel > q.allow + t.amount || q.allow + t.amount - rel > q.ar) return false;
+        q.allow += t.amount - rel; q.cle -= rel; q.cash += t.amount; q.opCash += t.amount; q.receipts += t.amount; q.recovered += t.amount; return true;
+      }
+      case 'disposeAsset': {
+        const a = q.assets.get(t.assetId);
+        if (!a || a.disposed) return false;
+        const g = t.proceeds - (a.cost - a.ad);
+        q.cash += t.proceeds; q.invCash += t.proceeds; q.saleProceeds += t.proceeds; q.ppe -= a.cost; q.ad -= a.ad; q.gl += g;
+        a.disposed = true; a.gl = g; a.cost = 0; a.ad = 0; return true;
+      }
+      case 'repurchaseShares': q.ts += t.amount; q.tCost += t.amount; q.cash -= t.amount; q.finCash -= t.amount; q.repurchased += t.amount; return true;
+      case 'reissueTreasuryShares': {
+        if (t.cost > q.tCost || (t.cost === 0 && t.proceeds > 0)) return false;
+        const short = Math.max(0, t.cost - t.proceeds);
+        const gain = Math.max(0, t.proceeds - t.cost);
+        const fromGains = Math.min(short, q.tGains);
+        q.tCost -= t.cost; q.ts -= t.cost; q.tGains += gain - fromGains; q.apicT += gain - fromGains; q.reCharged += short - fromGains;
+        q.cash += t.proceeds; q.finCash += t.proceeds; q.reissued += t.proceeds; return true;
+      }
+      case 'payIncomeTax':
+        if (t.amount > Math.max(0, taxOf(q, taxOn, ppm) - q.taxPaid)) return false;
+        q.taxPaid += t.amount; q.cash -= t.amount; q.opCash -= t.amount; return true;
+      default: throw new Error(`Q oracle: unexpected kind ${t.kind}`);
+    }
+  }
+
+  const rand = mulberry32(5202);
+  const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)];
+  const amt = () => (rand() < 0.08 ? 0 : Math.floor(rand() * usd(40000)) + (rand() < 0.3 ? 0 : 1));
+  const upTo = (x: number) => { const r = rand(); return r < 0.25 ? x : r < 0.6 ? Math.floor(rand() * (x + 1)) : r < 0.75 ? x + 1 : amt(); };
+  const months = () => Math.floor(rand() * 13);
+  const RATES = [0, 0.21, 0.25, 0.333333];
+  const LOSS_RATES = [0, 0.01, 0.05, 0.1, 0.333333, 1];
+  const idOf = <T,>(m: Map<string, T>) => (m.size === 0 || rand() < 0.05 ? 'nope' : pick([...m.keys()]));
+  /** A release choice: none, exactly what is needed, 1¢ short of it, or a random part of the allowance. */
+  const releaseFor = (needed: number, allowance: number): number | undefined => {
+    const r = rand();
+    return r < 0.4 ? undefined : r < 0.7 ? needed : r < 0.8 ? Math.max(0, needed - 1) : r < 0.9 ? upTo(allowance) : allowance + 1;
+  };
+  function randomTx(id: string, q: Q, taxOn: boolean, ppm: number): Transaction {
+    switch (Math.floor(rand() * 21)) {
+      case 0: return { id, kind: 'sale', price: amt(), costOfGoods: upTo(q.inv), payment: pick(['cash', 'credit'] as const) };
+      case 1: return { id, kind: 'purchaseInventory', cost: amt(), payment: pick(['cash', 'account'] as const) };
+      case 2: {
+        const amount = upTo(q.ar);
+        const rel = releaseFor(Math.max(0, q.allow - Math.max(0, q.ar - amount)), q.allow);
+        return rel === undefined ? { id, kind: 'collectReceivable', amount } : { id, kind: 'collectReceivable', amount, allowanceRelease: rel };
+      }
+      case 3: { const cost = amt(); return { id, kind: 'purchaseEquipment', cost, salvage: Math.floor(rand() * (cost + 1) * 0.2), usefulLifeYears: 1 + Math.floor(rand() * 8), payment: 'cash' }; }
+      case 4: return { id, kind: 'depreciate', assetId: idOf(q.assets), months: months() };
+      case 5: return { id, kind: 'accrueExpense', nature: pick(['wages', 'other'] as const), amount: amt() };
+      case 6: { const nature = pick(['wages', 'other'] as const); return { id, kind: 'payAccrued', nature, amount: upTo(q.accrued[nature]) }; }
+      case 7: return { id, kind: 'payWages', amount: amt() };
+      case 8: return { id, kind: 'receiveAdvance', amount: amt(), coverageMonths: 1 + Math.floor(rand() * 12) };
+      case 9: return { id, kind: 'recognizeDeferred', contractId: idOf(q.contracts), months: months() };
+      case 10: return { id, kind: 'receiveDeposit', amount: amt() };
+      case 11: { const d = idOf(q.depositsBy); return { id, kind: 'applyDeposit', depositId: d, amount: upTo(q.depositsBy.get(d) ?? 0), costOfGoods: upTo(q.inv) }; }
+      case 12: { const d = idOf(q.depositsBy); return { id, kind: 'refundDeposit', depositId: d, amount: upTo(q.depositsBy.get(d) ?? 0) }; }
+      case 13: return { id, kind: 'estimateCreditLosses', expectedLossRate: pick(LOSS_RATES) };
+      case 14: return { id, kind: 'writeOffReceivable', amount: rand() < 0.1 ? upTo(q.ar) : upTo(Math.min(q.ar, q.allow)) };
+      case 15: {
+        const amount = upTo(q.writtenOff - q.recovered);
+        const rel = releaseFor(Math.max(0, q.allow + amount - q.ar), q.allow + amount);
+        return rel === undefined ? { id, kind: 'recoverReceivable', amount } : { id, kind: 'recoverReceivable', amount, allowanceRelease: rel };
+      }
+      case 16: {
+        const a = idOf(q.assets); const x = q.assets.get(a);
+        return { id, kind: 'disposeAsset', assetId: a, proceeds: rand() < 0.15 ? 0 : x && rand() < 0.3 ? x.cost - x.ad : upTo(x ? x.cost : 0) };
+      }
+      case 17: return { id, kind: 'repurchaseShares', amount: amt() };
+      case 18: {
+        const cost = upTo(q.tCost); const r = rand();
+        return { id, kind: 'reissueTreasuryShares', cost, proceeds: r < 0.25 ? cost : r < 0.35 ? 0 : Math.floor(cost * (0.4 + rand() * 1.2)) };
+      }
+      case 19: return { id, kind: 'issueEquity', amount: amt() };
+      default: return { id, kind: 'payIncomeTax', amount: upTo(Math.max(0, taxOf(q, taxOn, ppm) - q.taxPaid)) };
+    }
+  }
+  function invalidTx(id: string): Transaction {
+    return pick<Transaction>([
+      { id, kind: 'writeOffReceivable', amount: -1 },
+      { id, kind: 'estimateCreditLosses', expectedLossRate: 1.5 },
+      { id, kind: 'estimateCreditLosses', expectedLossRate: -0.01 },
+      { id, kind: 'recognizeDeferred', contractId: 'no-such-contract', months: 1 },
+      { id, kind: 'reissueTreasuryShares', cost: 0, proceeds: 100 },
+      { id, kind: 'accrueExpense', nature: 'bonus' as 'wages', amount: 100 },
+      { id, kind: 'receiveAdvance', amount: 100, coverageMonths: 13 },
+      { id, kind: 'disposeAsset', assetId: 'qa1', proceeds: -5 },
+      { id, kind: 'collectReceivable', amount: 0, allowanceRelease: -1 },
+      { id, kind: 'recoverReceivable', amount: 0.5 },
+      { id, kind: 'applyDeposit', depositId: 'no-such-deposit', amount: 1, costOfGoods: 0 },
+      // Raw entries cannot reach the Tier 1 mechanics: retained earnings, treasury stock or an activity tag.
+      j(id, [{ account: 'retainedEarnings', side: 'debit', amount: 500 }, { account: 'cash', side: 'credit', amount: 500, cashFlow: 'repurchaseOfShares' }]),
+      j(id, [{ account: 'treasuryStock', side: 'debit', amount: 500 }, { account: 'cash', side: 'credit', amount: 500, cashFlow: 'repurchaseOfShares' }]),
+      j(id, [{ account: 'cash', side: 'debit', amount: 500, cashFlow: 'proceedsFromSaleOfAssets' }, { account: 'gainLossOnDisposal', side: 'credit', amount: 500 }]),
+      j(id, [{ account: 'creditLossExpense', side: 'debit', amount: 500, activity: 'investing' }, { account: 'allowanceForCreditLosses', side: 'credit', amount: 500 }]),
+    ]);
+  }
+
+  const SEQUENCES = 300;
+  const LENGTH = 30;
+  let states = 0, accepted = 0, rejectedValid = 0, invalidRejected = 0, invalidTried = 0, richSeqs = 0;
+  let invariantFailures = 0, oracleMismatch = 0, rejectionMutated = 0, disagree = 0, replayMismatch = 0, noRevenueFromEquity = 0;
+  const ruleCodes = new Set<string>();
+  const kindsAccepted = new Set<string>();
+  const examples: string[] = [];
+  const line = (r: Report, k: string) => [...r.cashFlow.operatingDirect.lines, ...r.cashFlow.investing.lines, ...r.cashFlow.financing.lines].find((l) => l.key === k)?.amount ?? 0;
+  for (let s = 0; s < SEQUENCES; s++) {
+    const taxOn = s % 2 === 1;
+    const rich = s % 3 !== 0;
+    if (rich) richSeqs++;
+    const rate = pick(RATES);
+    const ppm = Math.round(rate * 1e6);
+    const settings = taxOn ? TAX(rate) : DEFAULT_SETTINGS;
+    const opening = rich ? OPEN1 : DEFAULT_OPENING;
+    let state = ledger(opening, settings);
+    const q = fresh(rich);
+    const posted: Transaction[] = [];
+    for (let k = 0; k < LENGTH; k++) {
+      const bad = rand() < 0.1;
+      const tx = bad ? invalidTx(`q${s}k${k}`) : randomTx(`q${s}k${k}`, q, taxOn, ppm);
+      posted.push(tx);
+      const before = json(state);
+      const r = postTransaction(state, tx);
+      if (bad) {
+        invalidTried++;
+        if (r.status === 'rejected') invalidRejected++;
+        else if (examples.length < 3) examples.push(`invalid accepted: ${json(tx)}`);
+        if (r.state !== state || json(r.state) !== before) rejectionMutated++;
+        continue;
+      }
+      const revBefore = q.rev, niBefore = pti(q);
+      const expectOk = oracle(q, tx, taxOn, ppm);
+      if ((r.status === 'accepted') !== expectOk) { disagree++; if (examples.length < 3) examples.push(`${tx.id} ${tx.kind} oracle ${expectOk} ${json(codes(r))}`); }
+      if (r.status === 'rejected') { rejectedValid++; codes(r).forEach((c) => ruleCodes.add(c)); if (r.state !== state || json(r.state) !== before) rejectionMutated++; continue; }
+      accepted++;
+      kindsAccepted.add(tx.kind);
+      if ((tx.kind === 'repurchaseShares' || tx.kind === 'reissueTreasuryShares') && (q.rev !== revBefore || pti(q) !== niBefore)) noRevenueFromEquity++;
+      state = r.state;
+      states++;
+      const rep = state.report;
+      if (!allOk(rep)) invariantFailures++;
+      const tax = taxOf(q, taxOn, ppm);
+      const ni = pti(q) - tax;
+      const taxPay = Math.max(0, tax - q.taxPaid);
+      const taxRecv = Math.max(0, q.taxPaid - tax);
+      const b = rep.balances;
+      const re = q.re0 + ni - q.reCharged;
+      const checks: [string, number, number][] = [
+        ['cash', b.cash, q.cash], ['ar', b.accountsReceivable, q.ar], ['allowance', b.allowanceForCreditLosses, q.allow], ['inventory', b.inventory, q.inv],
+        ['prepaid', b.prepaidExpenses, 0], ['taxRecv', b.incomeTaxReceivable, taxRecv], ['ppe', b.propertyPlantEquipment, q.ppe], ['ad', b.accumulatedDepreciation, q.ad],
+        ['ap', b.accountsPayable, q.ap], ['accrued', b.accruedLiabilities, q.accrued.wages + q.accrued.other], ['intPay', b.interestPayable, 0],
+        ['taxPay', b.incomeTaxPayable, taxPay], ['deferred', b.deferredRevenue, q.deferred], ['deposits', b.customerDeposits, q.deposits],
+        ['divPay', b.dividendsPayable, 0], ['notesC', b.notesPayableCurrent, 0], ['notesN', b.notesPayableNoncurrent, 0],
+        ['stock', b.commonStockAndApic, q.stock], ['apicT', b.paidInCapitalTreasury, q.apicT], ['reLedger', b.retainedEarnings, q.re0 - q.reCharged],
+        ['treasury', b.treasuryStock, q.ts], ['rev', b.revenue, q.rev], ['cogs', b.costOfGoodsSold, q.cogs], ['wages', b.wagesExpense, q.wages],
+        ['dep', b.depreciationExpense, q.dep], ['opex', b.operatingExpense, q.opex], ['cle', b.creditLossExpense, q.cle], ['gl', b.gainLossOnDisposal, q.gl],
+        ['int', b.interestExpense, 0], ['taxExp', b.incomeTaxExpense, tax],
+        ['revenue line', rep.incomeStatement.totalRevenue, q.rev], ['other operating', rep.incomeStatement.totalOtherOperating, q.gl],
+        ['operating income', rep.incomeStatement.operatingIncome, pti(q)], ['pti', rep.incomeStatement.pretaxIncome, pti(q)], ['ni', rep.incomeStatement.netIncome, ni],
+        ['ncA', rep.balanceSheet.totalNoncurrentAssets, q.ppe - q.ad],
+        ['equity', rep.balanceSheet.totalEquity, q.stock + q.apicT + re - q.ts], ['re', bs(rep, 'retainedEarnings'), re],
+        ['re charge', rep.retainedEarnings.treasuryReissuanceCharges, q.reCharged], ['re closing', rep.retainedEarnings.closing, re],
+        ['opCash', rep.cashFlow.operatingDirect.total, q.opCash], ['opIndirect', rep.cashFlow.operatingIndirect.total, q.opCash],
+        ['invCash', rep.cashFlow.investing.total, q.invCash], ['finCash', rep.cashFlow.financing.total, q.finCash], ['closingCash', rep.cashFlow.closingCash, q.cash],
+        ['receipts', line(rep, 'receiptsFromCustomers'), q.receipts], ['to employees', line(rep, 'paymentsToEmployees'), -q.toEmployees],
+        ['refunds', line(rep, 'refundsToCustomers'), -q.refunds], ['sale proceeds', line(rep, 'proceedsFromSaleOfAssets'), q.saleProceeds],
+        ['repurchases', line(rep, 'repurchaseOfShares'), -q.repurchased], ['reissues', line(rep, 'proceedsFromReissuingShares'), q.reissued],
+      ];
+      const sl = rep.subledgers;
+      checks.push(['accrued record', sl.accrued.wages * 1e9 + sl.accrued.other, q.accrued.wages * 1e9 + q.accrued.other]);
+      checks.push(['credit loss record', sl.creditLosses.writtenOff * 1e9 + sl.creditLosses.recovered, q.writtenOff * 1e9 + q.recovered]);
+      checks.push(['treasury record', json([sl.treasury.cost, sl.treasury.gains, sl.treasury.retainedEarningsCharged]) === json([q.tCost, q.tGains, q.reCharged]) ? 1 : 0, 1]);
+      for (const c of sl.contracts) { const x = q.contracts.get(c.id); checks.push([`contract ${c.id}`, c.remaining * 100 + c.monthsRecognized, x ? x.rem * 100 + x.done : NaN]); }
+      for (const d of sl.deposits) checks.push([`deposit ${d.id}`, d.unapplied, q.depositsBy.get(d.id) ?? NaN]);
+      for (const a of sl.assets) {
+        const x = q.assets.get(a.id);
+        checks.push([`asset ${a.id}`, json([a.cost, a.accumulatedDepreciation, a.monthsTaken, a.disposal?.gainLoss ?? null]) === json(x ? [x.cost, x.ad, x.taken, x.disposed ? x.gl : null] : []) ? 1 : 0, 1]);
+      }
+      checks.push(['record counts', sl.assets.length * 1e6 + sl.contracts.length * 1e3 + sl.deposits.length, q.assets.size * 1e6 + q.contracts.size * 1e3 + q.depositsBy.size]);
+      for (const [name, got, want] of checks) {
+        if (got !== want) { oracleMismatch++; if (examples.length < 3) examples.push(`${tx.id} ${tx.kind} ${name}: engine ${got}, oracle ${want}`); }
+      }
+    }
+    const rr = replay({ opening, settings, transactions: posted });
+    if (!rr.ok || json(rr.final) !== json(state)) replayMismatch++;
+  }
+  if (examples.length) console.log('    examples:', examples.join(' | '));
+  console.log(`    ${SEQUENCES} sequences × ${LENGTH} (${richSeqs} from a Tier 1 opening position): ${accepted} accepted, ${rejectedValid} rejected by rule, ${invalidRejected}/${invalidTried} invalid rejected`);
+  console.log(`    rule rejections seen: ${[...ruleCodes].sort().join(', ')}`);
+  const TIER1_KINDS = ['accrueExpense', 'payAccrued', 'payWages', 'receiveAdvance', 'recognizeDeferred', 'receiveDeposit', 'applyDeposit', 'refundDeposit',
+    'estimateCreditLosses', 'writeOffReceivable', 'recoverReceivable', 'disposeAsset', 'repurchaseShares', 'reissueTreasuryShares'];
+  say(`Tier 1 property: every invariant (15) holds in all ${states} accepted states`, states > 4000 && invariantFailures === 0);
+  say('Tier 1 property: all 30 balances, income statement and equity subtotals, every cash flow total and Tier 1 line, and every record equal the oracle', oracleMismatch === 0);
+  say('Tier 1 property: the engine accepts and rejects exactly where the oracle does', disagree === 0 && rejectedValid > 500);
+  say('Tier 1 property: each of the 14 Tier 1 kinds was accepted in the sequences', TIER1_KINDS.every((k) => kindsAccepted.has(k)));
+  const EXPECTED = ['ACCRUAL_OVERPAID', 'ALLOWANCE_EXCEEDS_RECEIVABLES', 'ALLOWANCE_RELEASE_EXCEEDS_ALLOWANCE', 'ASSET_DISPOSED', 'DEFERRAL_EXCEEDS_REMAINING',
+    'DEPOSIT_EXCEEDS_UNAPPLIED', 'RECOVERY_EXCEEDS_WRITTEN_OFF', 'TREASURY_REISSUE_EXCEEDS_HELD', 'UNKNOWN_RECORD', 'WRITE_OFF_EXCEEDS_ALLOWANCE', 'WRITE_OFF_EXCEEDS_RECEIVABLE'];
+  say('Tier 1 property: the sequences exercised every Tier 1 rejection rule', EXPECTED.every((c) => ruleCodes.has(c)), );
+  say(`Tier 1 property: all ${invalidTried} injected invalid Tier 1 transactions (including raw entries on retained earnings, treasury stock and disposal accounts) are rejected`, invalidTried > 500 && invalidRejected === invalidTried);
+  say('Tier 1 property: no rejection changed the state', rejectionMutated === 0);
+  say('Tier 1 property: replaying each sequence reconstructs the identical final state', replayMismatch === 0);
+  say('Tier 1 property: share repurchases and reissues never changed revenue or income in the oracle', noRevenueFromEquity === 0);
+}
+
+// ---- R. Tier 1 hand benchmarks and tamper detection (Phase 5E.2) -----------------------------------
+h.section('R. Tier 1 hand benchmarks (Phase 5E.2)');
+console.log('R. Tier 1 hand-calculated benchmarks and tamper detection');
+{
+  const post = (opening: OpeningPosition | OpeningBalances, txs: Transaction[], settings: LedgerSettings = DEFAULT_SETTINGS) => postAll(ledger(opening, settings), txs);
+  const lineOr0 = (r: Report, k: string) => [...r.cashFlow.operatingDirect.lines, ...r.cashFlow.investing.lines, ...r.cashFlow.financing.lines].find((l) => l.key === k)?.amount ?? 0;
+  const adj = (r: Report, k: AccountId) => r.cashFlow.operatingIndirect.noncashAdjustments.find((l) => l.key === k)?.amount ?? 0;
+  const wcl = (r: Report, k: AccountId) => r.cashFlow.operatingIndirect.workingCapital.find((l) => l.key === k)?.amount ?? 0;
+
+  // 4.1 Accrued wages 8,000, then 5,000 paid: expense 8,000, cash −5,000, accrued 3,000; indirect +3,000 working capital.
+  {
+    const r = post(DEFAULT_OPENING, [{ id: 'a1', kind: 'accrueExpense', nature: 'wages', amount: usd(8000) }, { id: 'a2', kind: 'payAccrued', nature: 'wages', amount: usd(5000) }]).report;
+    say('accrued wages 8,000 then paid 5,000: wages expense 8,000, net income −8,000, cash −5,000, accrued 3,000',
+      r.balances.wagesExpense === usd(8000) && r.incomeStatement.netIncome === -usd(8000) && r.cashFlow.netChange === -usd(5000) && r.balances.accruedLiabilities === usd(3000) && allOk(r));
+    say('…direct: paid to employees −5,000; indirect: −8,000 + increase in accrued liabilities 3,000 = −5,000',
+      lineOr0(r, 'paymentsToEmployees') === -usd(5000) && wcl(r, 'accruedLiabilities') === usd(3000) && r.cashFlow.operatingIndirect.total === -usd(5000));
+    const s = post(DEFAULT_OPENING, [{ id: 'a1', kind: 'accrueExpense', nature: 'wages', amount: usd(100) }]);
+    rejects('paying 1¢ more than the accrued wages', s, { id: 'a2', kind: 'payAccrued', nature: 'wages', amount: usd(100) + 1 }, 'ACCRUAL_OVERPAID');
+    rejects('paying accrued expenses of the other nature', s, { id: 'a3', kind: 'payAccrued', nature: 'other', amount: 1 }, 'ACCRUAL_OVERPAID');
+  }
+  // 4.2 Advance 12,000 for 12 months, 3 recognised: revenue 3,000, deferred 9,000, operating cash +12,000.
+  {
+    const r = post(DEFAULT_OPENING, [{ id: 'd1', kind: 'receiveAdvance', amount: usd(12000), coverageMonths: 12 }, { id: 'd2', kind: 'recognizeDeferred', contractId: 'd1', months: 3 }]).report;
+    say('advance 12,000 over 12 months, 3 provided: revenue 3,000, deferred revenue 9,000, operating cash +12,000',
+      r.balances.revenue === usd(3000) && r.balances.deferredRevenue === usd(9000) && r.cashFlow.operatingDirect.total === usd(12000) && allOk(r));
+    say('…indirect: net income 3,000 + increase in deferred revenue 9,000 = 12,000', wcl(r, 'deferredRevenue') === usd(9000) && r.cashFlow.operatingIndirect.total === usd(12000));
+    const odd = post(DEFAULT_OPENING, [{ id: 'd1', kind: 'receiveAdvance', amount: 1000, coverageMonths: 3 }, { id: 'd2', kind: 'recognizeDeferred', contractId: 'd1', months: 1 },
+      { id: 'd3', kind: 'recognizeDeferred', contractId: 'd1', months: 1 }, { id: 'd4', kind: 'recognizeDeferred', contractId: 'd1', months: 1 }]);
+    say('10.00 over 3 months recognises 3.33, 3.34, 3.33 and ends at exactly zero', json(odd.report.journal.map((e) => e.lines[0].amount)) === json([1000, 333, 334, 333]) && odd.report.balances.deferredRevenue === 0);
+    rejects('a fourth month of a three-month plan', odd, { id: 'd5', kind: 'recognizeDeferred', contractId: 'd1', months: 1 }, 'DEFERRAL_EXCEEDS_REMAINING');
+    // Deposits: 5,000 received, 3,000 applied with cost 1,800, 2,000 refunded.
+    const p = post({ cash: usd(10000), inventory: usd(5000), commonStockAndApic: usd(15000) }, [
+      { id: 'p1', kind: 'receiveDeposit', amount: usd(5000) },
+      { id: 'p2', kind: 'applyDeposit', depositId: 'p1', amount: usd(3000), costOfGoods: usd(1800) },
+      { id: 'p3', kind: 'refundDeposit', depositId: 'p1', amount: usd(2000) },
+    ]).report;
+    say('deposit 5,000, 3,000 applied (cost 1,800), 2,000 refunded: revenue 3,000, deposits 0, cash +3,000, refund −2,000 in operating',
+      p.balances.revenue === usd(3000) && p.balances.customerDeposits === 0 && p.cashFlow.netChange === usd(3000) && lineOr0(p, 'refundsToCustomers') === -usd(2000) && p.subledgers.deposits[0].applied === usd(3000) && p.subledgers.deposits[0].refunded === usd(2000) && allOk(p));
+    say('receiving a deposit or an advance is not revenue', post(DEFAULT_OPENING, [{ id: 'x', kind: 'receiveDeposit', amount: 500 }, { id: 'y', kind: 'receiveAdvance', amount: 500, coverageMonths: 2 }]).report.balances.revenue === 0);
+  }
+  // 4.3 Credit losses: AR 40,000 × 5% → allowance 2,000; write off 1,500 → gross 38,500, allowance 500, net 38,000.
+  {
+    const base = { cash: usd(10000), accountsReceivable: usd(40000), commonStockAndApic: usd(50000) };
+    const s1 = post(base, [{ id: 'c1', kind: 'estimateCreditLosses', expectedLossRate: 0.05 }]);
+    say('receivables 40,000 at 5%: allowance 2,000 and credit loss expense 2,000; no cash moves',
+      s1.report.balances.allowanceForCreditLosses === usd(2000) && s1.report.balances.creditLossExpense === usd(2000) && s1.report.cashFlow.netChange === 0 && allOk(s1.report));
+    const s2 = postAll(s1, [{ id: 'c2', kind: 'writeOffReceivable', amount: usd(1500) }]);
+    say('writing off 1,500: gross 38,500, allowance 500, net 38,000; no expense and no cash',
+      s2.report.balances.accountsReceivable === usd(38500) && s2.report.balances.allowanceForCreditLosses === usd(500) && bs(s2.report, 'accountsReceivable') + bs(s2.report, 'allowanceForCreditLosses') === usd(38000)
+      && s2.report.balances.creditLossExpense === usd(2000) && s2.report.cashFlow.netChange === 0 && allOk(s2.report));
+    say('…the indirect view: expense 2,000 is in net income and the net receivable change is shown on one line', wcl(s2.report, 'accountsReceivable') === usd(2000) && s2.report.cashFlow.operatingIndirect.total === 0);
+    rejects('a write-off larger than the allowance', s2, { id: 'c3', kind: 'writeOffReceivable', amount: usd(500) + 1 }, 'WRITE_OFF_EXCEEDS_ALLOWANCE');
+    const full = postAll(s2, [{ id: 'c3', kind: 'writeOffReceivable', amount: usd(500) }]);
+    say('a complete write-off of the remaining allowance leaves it at zero, gross 38,000', full.report.balances.allowanceForCreditLosses === 0 && full.report.balances.accountsReceivable === usd(38000) && allOk(full.report));
+    // Partial and repeated recoveries: 1,500 + 500 written off; recover 600, then 900.
+    const r1 = postAll(full, [{ id: 'c4', kind: 'recoverReceivable', amount: usd(600) }]);
+    say('recovering 600: the receivable is reinstated and collected, cash +600 in operating receipts, allowance 600, gross unchanged',
+      r1.report.cashFlow.netChange === usd(600) && lineOr0(r1.report, 'receiptsFromCustomers') === usd(600) && r1.report.balances.allowanceForCreditLosses === usd(600)
+      && r1.report.balances.accountsReceivable === usd(38000) && r1.report.journal.filter((e) => e.transactionId === 'c4').length === 2 && allOk(r1.report));
+    const r2 = postAll(r1, [{ id: 'c5', kind: 'recoverReceivable', amount: usd(900) }]);
+    say('a second, repeated recovery of 900 is accepted; 1,500 of 2,000 written off is now recovered', r2.report.subledgers.creditLosses.recovered === usd(1500) && r2.report.subledgers.creditLosses.writtenOff === usd(2000) && allOk(r2.report));
+    rejects('recovering more than is left written off (500 + 1¢)', r2, { id: 'c6', kind: 'recoverReceivable', amount: usd(500) + 1 }, 'RECOVERY_EXCEEDS_WRITTEN_OFF');
+    say('a recovery is recorded only when cash arrives: its entries move cash by exactly the amount recovered', r2.report.journal.filter((e) => e.transactionId === 'c5').flatMap((e) => e.lines).filter((l) => l.account === 'cash').reduce((t, l) => t + (l.side === 'debit' ? l.amount : -l.amount), 0) === usd(900));
+    // Collection after an estimate: AR 1,000, allowance 300; collecting 900 needs 200 released.
+    const c = post({ cash: usd(1000), accountsReceivable: usd(1000), commonStockAndApic: usd(2000) }, [{ id: 'e1', kind: 'estimateCreditLosses', expectedLossRate: 0.3 }]);
+    rejects('collecting 900 without releasing the allowance it leaves above receivables', c, { id: 'e2', kind: 'collectReceivable', amount: usd(900) }, 'ALLOWANCE_EXCEEDS_RECEIVABLES');
+    rejects('releasing more than the allowance', c, { id: 'e2', kind: 'collectReceivable', amount: usd(900), allowanceRelease: usd(300) + 1 }, 'ALLOWANCE_RELEASE_EXCEEDS_ALLOWANCE');
+    const c2 = postAll(c, [{ id: 'e2', kind: 'collectReceivable', amount: usd(900), allowanceRelease: usd(200) }]);
+    say('collecting 900 with an explicit 200 release: allowance 100, credit loss expense 300 − 200 = 100, a separate re-estimate entry, cash +900',
+      c2.report.balances.allowanceForCreditLosses === usd(100) && c2.report.balances.creditLossExpense === usd(100) && c2.report.cashFlow.netChange === usd(900)
+      && c2.report.journal.filter((e) => e.transactionId === 'e2').length === 2 && allOk(c2.report));
+    // An opening allowance, then an estimate that reduces it: a legitimate reversal, no invented income beyond the release.
+    const o = post({ cash: usd(1000), accountsReceivable: usd(10000), allowanceForCreditLosses: usd(800), commonStockAndApic: usd(10200) }, [{ id: 'f1', kind: 'estimateCreditLosses', expectedLossRate: 0.05 }]);
+    say('an opening allowance of 800 re-estimated at 5% of 10,000: reduced to 500, a credit loss expense reversal of −300', o.report.balances.allowanceForCreditLosses === usd(500) && o.report.balances.creditLossExpense === -usd(300) && allOk(o.report));
+    say('an estimate that matches the allowance posts nothing', postAll(o, [{ id: 'f2', kind: 'estimateCreditLosses', expectedLossRate: 0.05 }]).report.journal.length === o.report.journal.length);
+    const bad = createLedger({ balances: { accountsReceivable: 100, allowanceForCreditLosses: 101, commonStockAndApic: -1 } }, DEFAULT_SETTINGS);
+    say('an opening allowance larger than receivables is refused, not clamped', !bad.ok);
+    const zeroRec = postAll(r1, [{ id: 'c7', kind: 'recoverReceivable', amount: 0, allowanceRelease: usd(100) }]);
+    say('a zero recovery with an explicit release posts just the release (not silently dropped)', zeroRec.report.balances.allowanceForCreditLosses === usd(500) && zeroRec.report.journal.filter((e) => e.transactionId === 'c7').length === 1);
+  }
+  // 4.4 Disposal: cost 36,000, salvage 6,000, 5 years, 12 months depreciated = 6,000; proceeds 27,000 → loss 3,000.
+  {
+    const s = post(DEFAULT_OPENING, [equip('e1', usd(36000), 5, usd(6000)), { id: 'e2', kind: 'depreciate', assetId: 'e1', months: 12 }]);
+    const sell = (proceeds: number) => postAll(s, [{ id: 'e3', kind: 'disposeAsset', assetId: 'e1', proceeds }]);
+    const loss = sell(usd(27000)).report;
+    say('cost 36,000, depreciation 6,000, proceeds 27,000: loss 3,000; PPE and accumulated depreciation removed',
+      loss.balances.gainLossOnDisposal === -usd(3000) && loss.balances.propertyPlantEquipment === 0 && loss.balances.accumulatedDepreciation === 0 && loss.subledgers.assets[0].disposal?.carryingAmount === usd(30000) && allOk(loss));
+    say('…proceeds +27,000 in investing (with the −36,000 purchase), nothing in operating; loss added back in the indirect view',
+      lineOr0(loss, 'proceedsFromSaleOfAssets') === usd(27000) && loss.cashFlow.investing.total === -usd(9000) && loss.cashFlow.operatingDirect.total === 0
+      && adj(loss, 'gainLossOnDisposal') === usd(3000) && adj(loss, 'accumulatedDepreciation') === usd(6000) && loss.cashFlow.operatingIndirect.total === 0);
+    say('…the loss is in other operating items, apart from revenue: revenue 0, operating income −9,000', loss.incomeStatement.totalRevenue === 0 && loss.incomeStatement.totalOtherOperating === -usd(3000) && loss.incomeStatement.operatingIncome === -usd(9000));
+    const gain = sell(usd(32000)).report;
+    say('proceeds 32,000: gain 2,000, subtracted in the indirect view, never counted as revenue', gain.balances.gainLossOnDisposal === usd(2000) && adj(gain, 'gainLossOnDisposal') === -usd(2000) && gain.incomeStatement.totalRevenue === 0 && allOk(gain));
+    const even = sell(usd(30000)).report;
+    say('proceeds 30,000: break-even, no gain or loss line, investing +30,000', even.balances.gainLossOnDisposal === 0 && lineOr0(even, 'proceedsFromSaleOfAssets') === usd(30000) && allOk(even));
+    const scrap = sell(0);
+    say('scrapped for nothing: loss 30,000, no cash and no proceeds line', scrap.report.balances.gainLossOnDisposal === -usd(30000) && scrap.report.cashFlow.netChange === -usd(36000) && lineOr0(scrap.report, 'proceedsFromSaleOfAssets') === 0 && allOk(scrap.report));
+    rejects('disposing of the same asset twice', scrap, { id: 'e4', kind: 'disposeAsset', assetId: 'e1', proceeds: 1 }, 'ASSET_DISPOSED');
+    rejects('depreciating a disposed asset', scrap, { id: 'e5', kind: 'depreciate', assetId: 'e1', months: 1 }, 'ASSET_DISPOSED');
+  }
+  // 4.5 Treasury stock: repurchase 10,000; reissue cost 6,000 for 8,000 (APIC-T 2,000); cost 4,000 for 1,000 (2,000 from APIC-T, 1,000 RE).
+  {
+    const s = post(DEFAULT_OPENING, [{ id: 't1', kind: 'repurchaseShares', amount: usd(10000) }]);
+    say('repurchase 10,000: treasury stock 10,000, equity −10,000, financing −10,000, no expense', s.report.balances.treasuryStock === usd(10000) && s.report.balanceSheet.totalEquity === usd(90000) && s.report.cashFlow.financing.total === -usd(10000) && s.report.incomeStatement.netIncome === 0 && allOk(s.report));
+    const a = postAll(s, [{ id: 't2', kind: 'reissueTreasuryShares', cost: usd(6000), proceeds: usd(8000) }]);
+    say('reissue cost 6,000 for 8,000: paid-in capital, treasury stock 2,000; no income', a.report.balances.paidInCapitalTreasury === usd(2000) && a.report.balances.treasuryStock === usd(4000) && a.report.incomeStatement.netIncome === 0 && a.report.incomeStatement.totalRevenue === 0 && allOk(a.report));
+    const b = postAll(a, [{ id: 't3', kind: 'reissueTreasuryShares', cost: usd(4000), proceeds: usd(1000) }]);
+    say('reissue cost 4,000 for 1,000: 2,000 from treasury paid-in capital, the other 1,000 charged to retained earnings',
+      b.report.balances.paidInCapitalTreasury === 0 && b.report.balances.treasuryStock === 0 && b.report.retainedEarnings.treasuryReissuanceCharges === usd(1000) && b.report.retainedEarnings.closing === -usd(1000) && b.report.subledgers.treasury.retainedEarningsCharged === usd(1000) && allOk(b.report));
+    say('…general paid-in capital is never used to absorb the shortfall', b.report.balances.commonStockAndApic === usd(100000));
+    say('…net income stays 0 and the retained earnings reconciliation names the charge', b.report.incomeStatement.netIncome === 0 && b.report.retainedEarnings.closing === b.report.retainedEarnings.opening + b.report.retainedEarnings.netIncome - b.report.retainedEarnings.dividendsDeclared - b.report.retainedEarnings.treasuryReissuanceCharges);
+    say('…financing shows the buyback −10,000 and the two reissues +9,000', lineOr0(b.report, 'repurchaseOfShares') === -usd(10000) && lineOr0(b.report, 'proceedsFromReissuingShares') === usd(9000));
+    rejects('reissuing more treasury cost than is held', a, { id: 't4', kind: 'reissueTreasuryShares', cost: usd(4000) + 1, proceeds: usd(4000) }, 'TREASURY_REISSUE_EXCEEDS_HELD');
+    rejects('reissuing with no stated cost', a, { id: 't4', kind: 'reissueTreasuryShares', cost: 0, proceeds: usd(1) }, 'TREASURY_COST_REQUIRED');
+    const atCost = postAll(a, [{ id: 't4', kind: 'reissueTreasuryShares', cost: usd(1000), proceeds: usd(1000) }]);
+    say('reissue at cost: no paid-in capital change and no retained earnings charge', atCost.report.balances.paidInCapitalTreasury === usd(2000) && atCost.report.retainedEarnings.treasuryReissuanceCharges === 0);
+    const raw = postTransaction(a, j('t9', [{ account: 'retainedEarnings', side: 'debit', amount: 100 }, { account: 'treasuryStock', side: 'credit', amount: 100 }]));
+    say('a raw entry cannot charge retained earnings for a reissue', raw.status === 'rejected' && raw.state === a);
+  }
+  // Tamper detection for the three new invariants.
+  {
+    const run = replay({ opening: { cash: usd(10000), accountsReceivable: usd(4000), commonStockAndApic: usd(14000) }, settings: DEFAULT_SETTINGS, transactions: [
+      { id: 'm1', kind: 'estimateCreditLosses', expectedLossRate: 0.1 }, equip('m2', usd(3000), 3), { id: 'm3', kind: 'depreciate', assetId: 'm2', months: 6 },
+      { id: 'm4', kind: 'disposeAsset', assetId: 'm2', proceeds: usd(2000) }, { id: 'm5', kind: 'repurchaseShares', amount: usd(500) },
+      { id: 'm6', kind: 'reissueTreasuryShares', cost: usd(200), proceeds: usd(300) },
+    ] });
+    if (!run.ok) throw new Error('R: tamper run failed');
+    const r = run.final.report; const s = run.final.settings;
+    const tamper = (f: (x: Report) => void) => { const c = JSON.parse(json(r)) as Report; f(c); return checkInvariants(c, s).filter((i) => !i.ok).map((i) => i.id); };
+    say('the untampered Tier 1 report passes all 15 invariants', checkInvariants(r, s).every((i) => i.ok));
+    say('an allowance above gross receivables breaks allowance-bounds', tamper((x) => { x.balances.allowanceForCreditLosses = x.balances.accountsReceivable + 1; }).includes('allowance-bounds'));
+    say('a negative allowance breaks allowance-bounds', tamper((x) => { x.balances.allowanceForCreditLosses = -1; }).includes('allowance-bounds'));
+    say('negative treasury stock or treasury paid-in capital breaks treasury-bounds', tamper((x) => { x.balances.treasuryStock = -1; }).includes('treasury-bounds') && tamper((x) => { x.balances.paidInCapitalTreasury = -1; }).includes('treasury-bounds'));
+    say('a disposal gain left in operating cash (adjustment removed) breaks gain-loss-neutrality',
+      tamper((x) => { const l = x.cashFlow.operatingIndirect.noncashAdjustments.find((y) => y.key === 'gainLossOnDisposal'); if (l) l.amount = 0; }).includes('gain-loss-neutrality'));
+    say('the depreciation removed by a disposal counted as an add-back breaks gain-loss-neutrality',
+      tamper((x) => { const l = x.cashFlow.operatingIndirect.noncashAdjustments.find((y) => y.key === 'accumulatedDepreciation'); if (l) l.amount += 50000; }).includes('gain-loss-neutrality'));
+    say('a treasury charge left out of the retained earnings reconciliation breaks the earnings link', (() => {
+      const run2 = replay({ settings: DEFAULT_SETTINGS, transactions: [{ id: 'n1', kind: 'repurchaseShares', amount: usd(500) }, { id: 'n2', kind: 'reissueTreasuryShares', cost: usd(500), proceeds: usd(100) }] });
+      if (!run2.ok) return false;
+      const c = JSON.parse(json(run2.final.report)) as Report;
+      c.retainedEarnings.treasuryReissuanceCharges = 0;
+      return checkInvariants(c, run2.final.settings).some((i) => i.id === 'earnings-link' && !i.ok);
+    })());
+  }
 }
 
 // ----------------------------------------------------------------------------------------------

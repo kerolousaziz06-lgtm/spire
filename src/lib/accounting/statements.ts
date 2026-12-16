@@ -517,7 +517,11 @@ export function checkInvariants(r: Report, s: ResolvedSettings): InvariantResult
     `assets ${bs.totalAssets} = liabilities ${bs.totalLiabilities} + equity ${bs.totalEquity}`);
 
   const bsRe = bs.equity.find((l) => l.key === 'retainedEarnings')?.amount;
-  add('earnings-link', bsRe === r.retainedEarnings.closing && r.retainedEarnings.netIncome === is.netIncome,
+  // Phase 5E.2: the reconciliation's own arithmetic is checked too, so a treasury reissuance charge (or a dividend)
+  // cannot be dropped from it while the closing figure is left in place.
+  const reStmt = r.retainedEarnings;
+  const reArithmetic = reStmt.closing === reStmt.opening + reStmt.netIncome - reStmt.dividendsDeclared - reStmt.treasuryReissuanceCharges;
+  add('earnings-link', bsRe === reStmt.closing && reStmt.netIncome === is.netIncome && reArithmetic,
     `retained earnings ${r.retainedEarnings.opening} + net income ${is.netIncome} − dividends declared ${r.retainedEarnings.dividendsDeclared}${r.retainedEarnings.treasuryReissuanceCharges ? ` − treasury reissuance charges ${r.retainedEarnings.treasuryReissuanceCharges}` : ''} = ${r.retainedEarnings.closing}; balance sheet ${bsRe}`);
 
   const bsCash = bs.assets.find((l) => l.key === 'cash')?.amount;

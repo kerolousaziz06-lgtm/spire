@@ -654,7 +654,7 @@ export function buildEntries(tx: Transaction, ctx: BuildContext): BuildResult {
       // Reinstating the receivable raises the allowance by the same amount; gross receivables end where they were.
       checkAllowance(b.accountsReceivable, b.allowanceForCreditLosses + tx.amount, release, `Recovering ${formatCents(tx.amount)}`);
       if (errors.length) return done([]);
-      if (tx.amount === 0) return done([]);
+      // A zero recovery posts nothing of its own; an explicit release with it still posts (zero lines are dropped).
       records.creditLosses.recovered += tx.amount;
       return done([
         makeEntry(tx, 1, 'Reinstate the receivable written off earlier', [
