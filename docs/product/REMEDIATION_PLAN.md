@@ -462,3 +462,21 @@ Issues found while doing a phase, outside that phase's scope. Each item names th
 - **Linked contribution** assumes the whole savings run rate goes to retirement until the user types a lower amount; the Goals tab says so and shows the remainder.
 - **Hero label wrap.** At 1440 px the Stress Test hero label wraps after "REBALANCE" (same text as the 3G build).
 - **Default plan reads alarmingly.** With the sample budget the linked spending is $102,787 a year against a $100,000 portfolio, so the default success rate is 4%. It is the honest result of the sample data; Phase 4 content may want a gentler sample.
+
+**Found in Phase 3I (company universe and data coverage):** evidence and counts are in DATA_COVERAGE_SPEC §9.
+- **Exporter inclusion rule (C9): blocks Stage A publication.**
+  - `export_static` skips a company with neither current revenue nor current net income (CLX, FERG).
+  - The Screener drops a row with neither revenue nor market cap (CHTR).
+  - The gate correctly requires published = processed. The two filters must become one rule: publish with blanks, or hold back upstream. Needs a decision.
+- **Successors and spin-offs (C8).** The 3-year history guard held back XOM (holding-company successor CIK), FDXF, HONA, Q, SKYD, SN and VYLR. At Stage B scale it would exceed the 2% ceiling. Proposal: successor linking with filing evidence, and a spin-off rule.
+- **Split-tag series (review queue Q2).** Quarters filed under one tag and the year under another (PPG interest), so no fourth quarter and no TTM. Affects 11 concepts, up to 26 companies each.
+- **CHTR revenue (Q1).** The priority revenue tag holds a component; needs the income-statement presentation.
+- **Filed effective tax rate as the DCF default (C10)**, and as the ROIC rate (§3.3): a method change. Valuation only offers it today.
+- **Per-class market cap (C6).** Vantage uses price × the filer's total common shares for 18 single-listed companies whose vendor cap disagreed. Verifying equal economic rights per class needs the cover-page class data planned for Stage B.
+- **Stage B prerequisites:**
+  - share-class classification from `dei:Security12bTitle`;
+  - a licensed size ranking;
+  - ~11 GB of raw SEC documents, or a streaming parse of the bulk zip;
+  - off-repository distribution.
+- **Exporter skip message.** It no longer asserts "shell or successor CIK" when the cause can also be a broken series or a fiscal-year change. A per-company cause in the log would be better.
+- **Screener at 500 rows.** 793 KB raw, 153 KB gzip, parse 1.7 ms. Fine now; at ~3,000 rows, virtualised rendering and a split file are UI and distribution work (DATA_COVERAGE_SPEC §6.6).

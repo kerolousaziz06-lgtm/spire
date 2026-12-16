@@ -3,7 +3,7 @@
     python ingest/test_pipeline.py                     # resolver + SQL
     TEST_DATABASE_URL=postgres://... python ingest/test_pipeline.py
 
-Three parts, deterministic, no network:
+Four parts, deterministic, no network:
 
   1. Resolver (ingest/resolver.py) on synthetic SEC companyfacts.
   2. The SQL views (schema.sql, analytics.sql) on synthetic facts, in a
@@ -15,6 +15,8 @@ Three parts, deterministic, no network:
      TEST_DATABASE_URL must be set. There is no skip -- a run without the
      database fails, because a test that silently did not run is how the
      old verification passed while broken.
+  4. Phase 3I: share classes, eligibility, the universe builder, the tax
+     concepts, quote dates and multi-class market cap.
 
 Exit 0 all pass, 1 any failure, 2 could not run.
 """
@@ -709,6 +711,242 @@ def test_universe(dsn: str) -> None:
         base.close()
 
 
+# ---------------------------------------------------------------------------
+# 4. Phase 3I: share classes, eligibility, universe building, tax concepts,
+#    quote dates and multi-class market cap
+# ---------------------------------------------------------------------------
+def _subs(forms, dates, sic="3571"):
+    return {"sic": sic, "sicDescription": "x", "filings": {"recent": {"form": forms, "filingDate": dates}}}
+
+
+def test_phase3i(dsn: str) -> None:
+    global section
+    import csv, io, json, tempfile
+    import psycopg2
+    section = "phase3i"
+    print("\n4. Phase 3I: identity, eligibility, universe building, tax concepts, market data")
+    os.environ.setdefault("SEC_CONTACT", "fixture-only")
+    import universe as U
+    import build_universe as B
+
+    # --- registry: share classes ------------------------------------------
+    head9 = "cik,ticker,status,since,reason,evidence,former_tickers,other_tickers,sources\n"
+    def reg(body, head=head9):
+        try:
+            return U.parse_registry([head, *body]), None
+        except U.RegistryError as e:
+            return None, str(e)
+    e, err = reg(["0001652044,GOOGL,active,,,,,GOOG,sp500:test\n"])
+    check("registry: other share classes and sources parse onto one company",
+          err is None and e[0].other_tickers == ("GOOG",) and e[0].sources == ("sp500:test",), str(err))
+    _, err = reg(["0000000001,AAA,active,,,,,BBB,\n", "0000000002,BBB,active,,,,,,\n"])
+    check("registry: a share class that is another company's primary ticker is refused", bool(err), str(err))
+    _, err = reg(["0000000001,AAA,active,,,,,ZZZ,\n", "0000000002,BBB,active,,,,,ZZZ,\n"])
+    check("registry: a share class claimed by two companies is refused", bool(err), str(err))
+    _, err = reg(["0000000001,AAA,active,,,,,AAA,\n"])
+    check("registry: the primary ticker repeated as a share class is refused", bool(err), str(err))
+    e, err = reg(["0000000001,AAA,active,,,,\n"], head="cik,ticker,status,since,reason,evidence,former_tickers\n")
+    check("registry: a pre-3I registry (no share-class columns) still parses",
+          err is None and e[0].other_tickers == () and e[0].sources == (), str(err))
+
+    # --- identity: a share class that moved to another CIK ----------------
+    p = U.plan([U.Entry("0000000001", "AAA", other_tickers=("AAB",))],
+               {"AAA": "0000000001", "AAB": "0000000009"})
+    check("plan: a share class SEC now maps to another CIK quarantines the company (identity_conflict)",
+          [o.reason for o in p.settled] == ["identity_conflict"] and not p.fetch, str(p.settled))
+    p = U.plan([U.Entry("0000000001", "AAA", other_tickers=("AAB",))],
+               {"AAA": "0000000001", "AAB": "0000000001"})
+    check("plan: share classes on the same CIK are one company, fetched once", len(p.fetch) == 1 and not p.settled)
+
+    # --- eligibility ---------------------------------------------------------
+    T = "2026-12-15"
+    cases = [
+        ("10-K filer", _subs(["10-Q", "10-K"], ["2026-11-01", "2026-02-01"]), (True, "")),
+        ("20-F filer", _subs(["20-F", "6-K"], ["2026-04-01", "2026-06-01"]), (False, "foreign_private_issuer")),
+        ("SPAC (SIC 6770)", _subs(["10-K"], ["2026-03-01"], sic="6770"), (False, "blank_check")),
+        ("fund reports", _subs(["N-CSR", "10-K"], ["2026-03-01", "2026-03-01"], sic="6799"), (False, "investment_vehicle")),
+        ("commodity pool (SIC 6221)", _subs(["10-K"], ["2026-03-01"], sic="6221"), (False, "investment_vehicle")),
+        ("no periodic report in 550 days", _subs(["10-K", "8-K"], ["2024-01-15", "2026-10-01"]), (False, "not_periodic_filer")),
+        ("no submissions record", None, (False, "no_submissions")),
+    ]
+    for name, sub, want in cases:
+        got = U.eligibility(sub, T)
+        check(f"eligibility: {name} -> {want[1] or 'eligible'}", (got.eligible, got.reason) == want, f"{got}")
+    check("eligibility: a late filer's 10-K/A counts as periodic",
+          U.eligibility(_subs(["10-K/A"], ["2026-01-10"]), T).eligible)
+
+    # --- build_universe: securities grouped into companies --------------------
+    registry = [U.Entry("0000000001", "OLD"), U.Entry("0000000002", "KEEP"),
+                U.Entry("0000000003", "GONE", "inactive", "2026-01-01", "acquired", "Form 25")]
+    source = [
+        {"symbol": "OLD", "cik": "0000000001", "name": "Old Co"},
+        {"symbol": "NEWA", "cik": "0000000010", "name": "New Co"},
+        {"symbol": "NEW.B", "cik": "0000000010", "name": "New Co"},
+        {"symbol": "BAD", "cik": "0000000011", "name": "Mismatch Co"},
+        {"symbol": "FPI", "cik": "0000000012", "name": "Foreign Co"},
+    ]
+    tmap = {"OLD": "0000000001", "KEEP": "0000000002", "NEWA": "0000000010", "NEW-B": "0000000010",
+            "BAD": "0000000099", "FPI": "0000000012"}
+    with tempfile.TemporaryDirectory() as d:
+        json.dump(_subs(["10-K"], ["2026-03-01"]), open(f"{d}/sub_0000000010.json", "w"))
+        json.dump(_subs(["20-F"], ["2026-03-01"]), open(f"{d}/sub_0000000012.json", "w"))
+        rows, excl = B.build(registry, [("src@1", source)], tmap, d, T)
+        by = {r["cik"]: r for r in rows}
+        check("build: two listed classes of one CIK become ONE company, primary first, the other a class",
+              by["0000000010"]["ticker"] == "NEWA" and by["0000000010"]["other_tickers"] == "NEW-B",
+              str(by.get("0000000010")))
+        check("build: every existing registry row is kept, in order, including non-source and inactive ones",
+              [r["ticker"] for r in rows[:3]] == ["OLD", "KEEP", "GONE"] and by["0000000003"]["status"] == "inactive"
+              and by["0000000003"]["evidence"] == "Form 25")
+        check("build: an existing company in the source gains the source tag, one outside it does not",
+              by["0000000001"]["sources"] == "src@1" and by["0000000002"]["sources"] == "")
+        check("build: a source CIK that SEC's map contradicts is written as investigate with both CIKs",
+              by["0000000011"]["status"] == "investigate" and "0000000099" in by["0000000011"]["evidence"],
+              str(by.get("0000000011")))
+        check("build: an ineligible company is excluded with its reason, never silently dropped",
+              [(x["cik"], x["reason"]) for x in excl] == [("0000000012", "foreign_private_issuer")], str(excl))
+        out = io.StringIO()
+        w = csv.DictWriter(out, B.COLUMNS, lineterminator="\n"); w.writeheader(); w.writerows(rows)
+        parsed = U.parse_registry(out.getvalue().splitlines(keepends=True))
+        check("build: the candidate registry passes the registry rules", len(parsed) == len(rows))
+
+    # --- the committed S&P 500 snapshot ---------------------------------------
+    snap = HERE / "universe_sources" / "sp500_wikipedia_r1390039731.csv"
+    srows = B.read_source(str(snap))
+    ciks = {r["cik"] for r in srows}
+    check("S&P 500 snapshot: 503 listed securities, 500 companies, dated revision recorded in the header",
+          len(srows) == 503 and len(ciks) == 500
+          and any("revision 1390039731" in l for l in snap.read_text().splitlines() if l.startswith("#")),
+          f"{len(srows)} / {len(ciks)}")
+    check("S&P 500 snapshot: the multi-class companies are GOOGL/GOOG, FOXA/FOX, NWSA/NWS",
+          sorted(sorted(r["symbol"] for r in srows if r["cik"] == c) for c in ciks
+                 if sum(r["cik"] == c for r in srows) > 1) == [["FOX", "FOXA"], ["GOOG", "GOOGL"], ["NWS", "NWSA"]])
+
+    # --- tax concepts -----------------------------------------------------------
+    f = facts(IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest=quarters(2020, 2026),
+              IncomeTaxExpenseBenefit=quarters(2020, 2026, scale=0.2),
+              IncomeTaxesPaidNet=quarters(2020, 2026, scale=0.3),
+              IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic=quarters(2020, 2026, scale=0.6))
+    r1, r2 = R.resolve(f, "pretax_income"), R.resolve(f, "income_tax_expense")
+    check("tax concepts: pre-tax income from the consolidated continuing-operations tag",
+          r1.tag == "us-gaap:IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest", str(r1.tag))
+    check("tax concepts: income tax expense from IncomeTaxExpenseBenefit, never taxes PAID",
+          r2.tag == "us-gaap:IncomeTaxExpenseBenefit", str(r2.tag))
+    f = facts(IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic=quarters(2020, 2026),
+              IncomeTaxesPaid=quarters(2020, 2026), CurrentIncomeTaxExpenseBenefit=quarters(2020, 2026))
+    check("tax concepts: the domestic part, taxes paid and current tax alone resolve nothing",
+          R.resolve(f, "pretax_income").tag is None and R.resolve(f, "income_tax_expense").tag is None)
+
+    # --- the mapping registry is the resolver's contract ------------------------
+    with open(HERE / "mappings" / "registry.csv") as fh:
+        mrows = list(csv.DictReader(l for l in fh if not l.startswith("#")))
+    used = {(t, c, "component" if t in spec.components else f"priority {spec.tags.index(t) + 1}")
+            for c, spec in R.CONCEPT_SPECS.items() for t in (*spec.tags, *spec.components)}
+    listed = {(r["source_concept"], r["standardized_metric"], r["role"]) for r in mrows if r["status"] != "rejected"}
+    check("mapping registry: lists exactly the resolver's tags, in priority order, with their roles",
+          used == listed, f"missing {sorted(used - listed)[:3]} extra {sorted(listed - used)[:3]}")
+    rejected = {(r["source_concept"], r["standardized_metric"]) for r in mrows if r["status"] == "rejected"}
+    check("mapping registry: no rejected near-miss is mapped by the resolver",
+          not {(t, c) for t, c, _ in used} & rejected)
+    check("mapping registry: every row has evidence, a rationale, a known status and a version",
+          all(r["evidence"] and r["rationale"] and r["version"] and r["status"] in
+              {"filing_verified", "automated_only", "rejected", "unresolved"} for r in mrows))
+    check("mapping registry: no company-specific mapping is active without filing verification",
+          all(r["scope"] == "global" or r["status"] in {"filing_verified", "rejected", "unresolved"} for r in mrows))
+
+    # --- market data: observation date and a missing market cap ---------------
+    import market as M
+    import datetime as _dt
+    class FakeTicker:
+        info: dict = {}
+        def __init__(self, t): pass
+    saved = M.yf.Ticker
+    M.yf.Ticker = FakeTicker
+    try:
+        today = _dt.datetime.now(_dt.timezone.utc).date()
+        friday = _dt.datetime.combine(today - _dt.timedelta(days=3), _dt.time(21), _dt.timezone.utc)
+        FakeTicker.info = {"quoteType": "EQUITY", "currentPrice": 10.0, "marketCap": 1000.0,
+                           "sharesOutstanding": 100.0, "currency": "USD", "regularMarketTime": friday.timestamp()}
+        q, _ = M.fetch("AAA")
+        check("market: the quote is dated by its own market time, not the fetch date",
+              q is not None and q.as_of == friday.date(), str(q and q.as_of))
+        FakeTicker.info = {**FakeTicker.info, "regularMarketTime": (friday + _dt.timedelta(days=30)).timestamp()}
+        q, _ = M.fetch("AAA")
+        check("market: a market time in the future is not believed (fetch date kept)", q is not None and q.as_of == today)
+        FakeTicker.info = {"quoteType": "EQUITY", "currentPrice": 10.0, "sharesOutstanding": 100.0, "currency": "USD"}
+        try:
+            q, why = M.fetch("AAA")
+            ok = q is not None and q.market_cap is None and q.price == 10.0
+        except Exception as ex:     # the pre-3I code divided by a missing cap
+            ok, why = False, repr(ex)
+        check("market: a share count without a market cap keeps the price and invents no cap", ok, str(why))
+    finally:
+        M.yf.Ticker = saved
+
+    # --- SQL: one company, several classes --------------------------------------
+    conn = psycopg2.connect(dsn); conn.autocommit = True; cur = conn.cursor()
+    try:
+        cur.execute("DROP SCHEMA IF EXISTS phase3i_test CASCADE; CREATE SCHEMA phase3i_test;")
+        cur.execute("SET search_path TO phase3i_test")
+        cur.execute((HERE / "schema.sql").read_text())
+        cur.execute("SET search_path TO phase3i_test")
+        cur.execute("INSERT INTO company (cik, ticker, name, sic, other_tickers) VALUES "
+                    "('0000000001','ONE','One','3571','{}'), ('0000000002','TWOA','Two','3571','{TWOB}')")
+        cur.execute("INSERT INTO market_data (ticker, as_of, price, market_cap, shares_outstanding, currency) VALUES "
+                    "('ONE', CURRENT_DATE, 10, 1000, 100, 'USD'), ('TWOA', CURRENT_DATE, 10, 5000, 100, 'USD')")
+        cur.execute("SELECT ticker, price, market_cap FROM market_latest ORDER BY ticker")
+        got = {t: (float(p), c) for t, p, c in cur.fetchall()}
+        check("SQL: a single-class company keeps its market cap", got.get("ONE") == (10.0, 1000))
+        check("SQL: a company listed in several classes keeps its price and has NO market cap",
+              got.get("TWOA") == (10.0, None), str(got.get("TWOA")))
+        cur.execute("SELECT column_name FROM information_schema.columns WHERE table_schema='phase3i_test' "
+                    "AND table_name='universe_status' AND column_name IN ('other_tickers','sources')")
+        check("SQL: universe_status records share classes and sources", len(cur.fetchall()) == 2)
+        # schema.sql is re-runnable on a pre-3I database: the columns are added.
+        cur.execute("ALTER TABLE company DROP COLUMN other_tickers CASCADE")
+        cur.execute((HERE / "schema.sql").read_text())
+        cur.execute("SET search_path TO phase3i_test")
+        cur.execute("SELECT other_tickers FROM company WHERE ticker='TWOA'")
+        check("SQL: schema.sql adds other_tickers to an existing database (defaults to none)",
+              cur.fetchone()[0] == [])
+    finally:
+        cur.execute("SET search_path TO public")
+        cur.execute("DROP SCHEMA IF EXISTS phase3i_test CASCADE")
+        conn.close()
+
+    # fetch_sec: `--kinds <list>` takes a value, which is not a positional
+    # argument (it was, so the documented form always printed usage); a
+    # cached document is never fetched again, so this runs offline.
+    import fetch_sec as F, gzip
+    with tempfile.TemporaryDirectory() as tmp:
+        cache = os.path.join(tmp, "cache"); os.makedirs(cache)
+        with gzip.open(os.path.join(cache, "facts_0000320193.json.gz"), "wt") as fh:
+            fh.write("{}")
+        lst = os.path.join(tmp, "ciks.txt")
+        with open(lst, "w") as fh:
+            fh.write("320193\n")
+        check("fetch_sec: `--kinds facts` with everything cached resumes without a request",
+              F.main([cache, lst, "--kinds", "facts"]) == 0)
+        check("fetch_sec: a missing or unknown --kinds value is a usage error, not a fetch",
+              F.main([cache, lst, "--kinds"]) == 2 and F.main([cache, lst, "--kinds", "bogus"]) == 2)
+
+    # The export date is UTC, the calendar market_latest.age_days uses. In a
+    # zone fourteen hours ahead, the local date differs from UTC's from
+    # 10:00 to 24:00 UTC; date.today() there failed every price age by one.
+    import time
+    from datetime import datetime, timezone
+    import export_analytics as X
+    old = os.environ.get("TZ")
+    try:
+        os.environ["TZ"] = "Pacific/Kiritimati"; time.tzset()
+        check("export: `generated` is the UTC date, whatever the machine's zone",
+              X.utc_today() == datetime.now(timezone.utc).date().isoformat(), X.utc_today())
+    finally:
+        if old is None: os.environ.pop("TZ", None)
+        else: os.environ["TZ"] = old
+        time.tzset()
+
+
 def main() -> int:
     test_resolver()
     dsn = os.environ.get("TEST_DATABASE_URL")
@@ -718,6 +956,7 @@ def main() -> int:
     else:
         test_sql(dsn)
         test_universe(dsn)
+        test_phase3i(dsn)
     failed = [r for r in results if not r[2]]
     print(f"\nassertions  {len(results)}   passed {len(results) - len(failed)}   failed {len(failed)}")
     for s, n, _ in failed:

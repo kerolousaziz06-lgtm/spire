@@ -75,6 +75,8 @@ export const allowedHeldBack = (expected: number) => Math.floor(expected * QUARA
 export type RegistryEntry = {
   cik?: string; ticker: string; status: 'active' | 'inactive' | 'investigate';
   since?: string; reason?: string; evidence?: string; former?: string[];
+  /** Other listed common-share classes of the company (Phase 3I). */
+  others?: string[];
 };
 /** universe.json: what the run did with each registry company. */
 export type UniverseRow = {
@@ -105,7 +107,8 @@ export function parseRegistry(text: string): RegistryEntry[] {
     const v = Object.fromEntries(split(l).map((x, i) => [head[i], x]));
     return { cik: v.cik, ticker: v.ticker.toUpperCase(), status: v.status as RegistryEntry['status'],
       since: v.since || undefined, reason: v.reason || undefined, evidence: v.evidence || undefined,
-      former: (v.former_tickers || '').split(';').map((t: string) => t.trim()).filter(Boolean) };
+      former: (v.former_tickers || '').split(';').map((t: string) => t.trim()).filter(Boolean),
+      others: (v.other_tickers || '').split(';').map((t: string) => t.trim().toUpperCase()).filter(Boolean) };
   });
 }
 
@@ -113,6 +116,8 @@ type Num = number | null | undefined;
 export type Row = Record<string, any>;
 export type Company = {
   ticker: string;
+  /** Other listed share classes of the same company (Phase 3I). */
+  otherTickers?: string[];
   input: Record<string, number | null>;
   meta: {
     asOf: Record<string, string>;
@@ -135,6 +140,8 @@ export type Dataset = {
   archive?: Map<string, any>;
   /** companies/index.json tickers, when present. */
   index?: string[] | null;
+  /** companies/index.json share-class aliases: primary ticker -> other classes. */
+  aliases?: Record<string, string[]> | null;
 };
 export type Options = {
   /** The registry (ingest/universe.csv), or a plain list of active tickers. */
@@ -339,7 +346,7 @@ export function validate(d: Dataset, opt: Options = {}) {
     return bad.length ? `${r.ticker}: ${bad.map((k) => `${k} ${r[k]}`).join(', ')} ref ${r.reference_date}` : null;
   }));
   rule(`balance dates within ${STALE_DAYS} days of the reference date`, each((r) => {
-    const bad = ['balance_as_of', 'debt_as_of', 'cash_as_of', 'debt_equity_as_of', 'ev_balance_as_of']
+    const bad = ['balance_as_of', 'assets_as_of', 'debt_as_of', 'cash_as_of', 'debt_equity_as_of', 'ev_balance_as_of']
       .filter((k) => r[k] && r.reference_date && days(r.reference_date, r[k]) > STALE_DAYS);
     return bad.length ? `${r.ticker}: ${bad.map((k) => `${k} ${r[k]}`).join(', ')}` : null;
   }));
@@ -441,7 +448,12 @@ export function validate(d: Dataset, opt: Options = {}) {
     const niNearBalance = !!r.balance_as_of && !!r.net_income_as_of
       && Math.abs(days(r.net_income_as_of, r.balance_as_of)) <= FLOW_BALANCE_DAYS;
     want('roe', r.net_income / r.equity, r.equity > 0 && niNearBalance);
-    want('roa', r.net_income / r.total_assets, r.total_assets > 0 && niNearBalance);
+    // ROA pairs net income with TOTAL ASSETS, whose date is exported as
+    // assets_as_of (Phase 3I); older datasets carry only balance_as_of.
+    const assetsDate = r.assets_as_of ?? r.balance_as_of;
+    const niNearAssets = !!assetsDate && !!r.net_income_as_of
+      && Math.abs(days(r.net_income_as_of, assetsDate)) <= FLOW_BALANCE_DAYS;
+    want('roa', r.net_income / r.total_assets, r.total_assets > 0 && niNearAssets);
     want('free_cash_flow', r.ocf - r.capex);
     want('pe', r.market_cap / r.net_income, r.net_income > 0);
     want('ps', r.market_cap / r.revenue, r.revenue > 0);
@@ -636,6 +648,27 @@ export function validate(d: Dataset, opt: Options = {}) {
       ...(d.index ?? processed).filter((t) => !processed.includes(t)).map((t) => `index lists ${t}`),
       ...(d.index ? processed.filter((t) => !d.index!.includes(t)).map((t) => `index misses ${t}`) : []),
     ]);
+  // Share classes (Phase 3I): a company listed in several classes is ONE
+  // company with one statement file. Its other classes are aliases in the
+  // index, never files of their own and never another company's primary,
+  // and with no reconciled per-class price its market cap is withheld.
+  const files = [...d.companies.values()];
+  const aliasOwners = new Map<string, string[]>();
+  for (const c of files) for (const t of c.otherTickers ?? []) aliasOwners.set(t, [...(aliasOwners.get(t) ?? []), c.ticker]);
+  // Only a registry file declares share classes; a plain ticker list (dev use) cannot.
+  const regOthers = new Map((opt.universe ?? []).filter((e): e is RegistryEntry => typeof e !== 'string')
+    .map((e) => [e.ticker, e.others ?? []]));
+  const same = (a: string[] = [], b: string[] = []) => [...a].sort().join(';') === [...b].sort().join(';');
+  rule('share classes: one company file each, aliases unique and indexed, no multi-class market cap',
+    [
+      ...[...aliasOwners].filter(([, o]) => o.length > 1).map(([t, o]) => `${t} is a class of ${o.join(' and ')}`),
+      ...[...aliasOwners.keys()].filter((t) => d.companies.has(t)).map((t) => `${t} has its own company file and is a share class of ${aliasOwners.get(t)}`),
+      ...files.filter((c) => regOthers.has(c.ticker) && !same(regOthers.get(c.ticker), c.otherTickers))
+        .map((c) => `${c.ticker}: classes ${(c.otherTickers ?? []).join(';') || 'none'}, registry ${(regOthers.get(c.ticker) ?? []).join(';') || 'none'}`),
+      ...(d.aliases ? files.filter((c) => !same(d.aliases![c.ticker], c.otherTickers)).map((c) => `${c.ticker}: index aliases disagree with the company file`) : []),
+      ...rows.filter((r) => (d.companies.get(r.ticker)?.otherTickers ?? []).length > 0 && r.market_cap !== null && r.market_cap !== undefined)
+        .map((r) => `${r.ticker}: market cap ${r.market_cap} for a multi-class company`),
+    ]);
   const held = uni.filter((u) => u.outcome === 'quarantined' || u.outcome === 'investigate');
   const expected = uni.filter((u) => u.registry_status !== 'inactive').length;
   rule(`held-back companies within ${QUARANTINE_CEILING * 100}% of the expected universe, each with its reason`,
@@ -713,4 +746,4 @@ export function validate(d: Dataset, opt: Options = {}) {
 
 /** Assertions validate() records: 42, plus one with a baseline. A run that
  *  records fewer fails (a rule was skipped or deleted). */
-export const expectedChecks = (opt: Options) => 46 + (opt.baseline ? 1 : 0);
+export const expectedChecks = (opt: Options) => 47 + (opt.baseline ? 1 : 0);

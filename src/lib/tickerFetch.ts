@@ -41,6 +41,10 @@ export type FetchedCompany = {
    *  (dates.ts, ageOf). */
   price: { value: number; asOf: string } | null;
   priceNote?: string;
+  /** The filed effective tax rate (income tax expense / pre-tax income on
+   *  one period), when the export has one (Phase 3I). Offered to the user
+   *  in Valuation; never applied without their choice. */
+  filedTax?: { rate: number; asOf: string; basis: string } | null;
 };
 
 const FIELDS = Object.keys(SAMPLE_INPUT) as CompanyField[];
@@ -98,7 +102,14 @@ export function reviveFetched(raw: unknown): FetchedCompany | null {
   const sic = typeof r.sic === 'string' && /^\d{3,4}$/.test(r.sic) ? r.sic
     : typeof r.sic === 'number' && Number.isInteger(r.sic) ? String(r.sic) : null;
 
-  return { ticker: r.ticker, name: r.name, sic, input, asOf, blanked, price, priceNote };
+  let filedTax: FetchedCompany['filedTax'] = null;
+  const tx = meta.tax as Record<string, unknown> | null | undefined;
+  if (tx && typeof tx.effectiveRate === 'number' && tx.effectiveRate >= 0 && tx.effectiveRate < 1
+    && parseIsoDate(tx.asOf) && (tx.basis === 'ttm' || tx.basis === 'annual')) {
+    filedTax = { rate: tx.effectiveRate, asOf: tx.asOf as string, basis: tx.basis };
+  }
+
+  return { ticker: r.ticker, name: r.name, sic, input, asOf, blanked, price, priceNote, filedTax };
 }
 
 /** Where the frozen figures live. Emitted by ingest/export_static.mjs. */
@@ -109,10 +120,15 @@ export type FetchResult =
   | { ok: false; error: string };
 
 export async function fetchTicker(ticker: string): Promise<FetchResult> {
-  const t = ticker.trim().toUpperCase();
-  if (!/^[A-Z][A-Z0-9.\-]{0,9}$/.test(t)) {
+  const typed = ticker.trim().toUpperCase();
+  if (!/^[A-Z][A-Z0-9.\-]{0,9}$/.test(typed)) {
     return { ok: false, error: 'That does not look like a ticker.' };
   }
+  // Another share class of a loaded company (GOOG for Alphabet, filed as
+  // GOOGL) loads that company's one file: share classes are securities,
+  // not companies, and never get statements of their own (Phase 3I).
+  const owner = (await loadIndex()).alias.get(typed);
+  const t = owner ?? typed;
   let res: Response;
   try {
     res = await fetch(`${DATA_ROOT}/${encodeURIComponent(t)}.json`);
@@ -142,6 +158,9 @@ export async function fetchTicker(ticker: string): Promise<FetchResult> {
   const company = reviveFetched(body);
   if (!company) {
     return { ok: false, error: 'The data service returned an unexpected shape.' };
+  }
+  if (owner && company.price) {
+    company.priceNote = `${typed} is another share class of ${company.name}; the price shown is ${owner}'s, and market cap is not computed for a company with several listed classes.`;
   }
   return { ok: true, company };
 }
@@ -173,7 +192,47 @@ export function scaleToDisplayUnits(input: CompanyInput): CompanyInput {
   return out;
 }
 
-export type LoadedTicker = { ticker: string; name: string };
+export type LoadedTicker = { ticker: string; name: string; /** set for another share class */ aliasOf?: string };
+
+type Index = { list: LoadedTicker[]; alias: Map<string, string> };
+let indexOnce: Promise<Index> | null = null;
+
+/** companies/index.json, fetched once. A failed fetch is not remembered,
+ *  so the next lookup tries again. */
+function loadIndex(): Promise<Index> {
+  indexOnce ??= (async (): Promise<Index> => {
+    const empty: Index = { list: [], alias: new Map() };
+    try {
+      const res = await fetch(`${DATA_ROOT}/index.json`);
+      if (!res.ok) { indexOnce = null; return empty; }
+      const body = (await res.json()) as unknown;
+      const raw = body && typeof body === 'object' ? (body as { tickers?: unknown }).tickers : null;
+      if (!Array.isArray(raw)) { indexOnce = null; return empty; }
+      const list: LoadedTicker[] = [];
+      const alias = new Map<string, string>();
+      const primaries = new Set(raw.map((r) => (r as Record<string, unknown>)?.ticker));
+      for (const r of raw) {
+        const o = r as Record<string, unknown>;
+        if (typeof o?.ticker !== 'string' || typeof o?.name !== 'string') continue;
+        list.push({ ticker: o.ticker, name: o.name });
+        for (const a of Array.isArray(o.aliases) ? o.aliases : []) {
+          // An alias that is someone's primary ticker, or claimed twice, is
+          // ambiguous: it resolves to nothing rather than to a guess.
+          if (typeof a !== 'string' || primaries.has(a)) continue;
+          if (alias.has(a)) { alias.set(a, ''); continue; }
+          alias.set(a, o.ticker);
+          list.push({ ticker: a, name: `${o.name} (another share class of ${o.ticker})`, aliasOf: o.ticker });
+        }
+      }
+      for (const [a, owner] of alias) if (!owner) alias.delete(a);
+      return { list: list.filter((l) => !l.aliasOf || alias.get(l.ticker) === l.aliasOf), alias };
+    } catch {
+      indexOnce = null;
+      return empty;
+    }
+  })();
+  return indexOnce;
+}
 
 /**
  * What the database actually holds. Used to populate the field's
@@ -184,20 +243,5 @@ export type LoadedTicker = { ticker: string; name: string };
  * an error banner about a list nobody asked for, and typing still works.
  */
 export async function fetchLoadedTickers(): Promise<LoadedTicker[]> {
-  try {
-    const res = await fetch(`${DATA_ROOT}/index.json`);
-    if (!res.ok) return [];
-    const body = (await res.json()) as unknown;
-    if (!body || typeof body !== 'object') return [];
-    const list = (body as { tickers?: unknown }).tickers;
-    if (!Array.isArray(list)) return [];
-    return list.flatMap((r) => {
-      const o = r as Record<string, unknown>;
-      return typeof o?.ticker === 'string' && typeof o?.name === 'string'
-        ? [{ ticker: o.ticker, name: o.name }]
-        : [];
-    });
-  } catch {
-    return [];
-  }
+  return (await loadIndex()).list;
 }

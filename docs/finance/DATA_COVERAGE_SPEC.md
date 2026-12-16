@@ -312,6 +312,8 @@ It applies only while the company's latest balance date equals the registry date
 
 ## 8. Open decisions for Phase 3I
 
+Status after Phase 3I is in §9.9.
+
 | # | Decision |
 |---|---|
 | C1 | Constituent source for S&P 500 and later stages, and its licence |
@@ -321,3 +323,225 @@ It applies only while the company's latest balance date equals the registry date
 | C5 | Cash definition for EV (§9.5 of CALCULATION_SPEC), which decides R5 |
 | C6 | Market cap across share classes (R6) |
 | C7 | Who reviews proposed mappings, and the evidence threshold (proposed: two independent pieces) |
+
+---
+
+## 9. Phase 3I results (December 2026)
+
+Measured with `npm run coverage:report` on two isolated builds from the same SEC caches, report date 2026-12-15. Neither build was published, and nothing under `public/data` changed.
+
+- **Baseline:** the 189-company registry on the pre-3I code.
+- **Candidate (Stage A):** the S&P 500 registry on the Phase 3I code.
+
+Denominators are the companies for which a field is meaningful. Banks and insurers are "not applicable" for operating-company fields, never "missing".
+
+### 9.1 Sources and licences
+
+| Source | Use | Licence / terms | Stored in git |
+|---|---|---|---|
+| S&P 500 constituents: Wikipedia "List of S&P 500 companies", revision 1390039731 (2026-12-07T04:48:17Z), retrieved 2026-12-15 | Symbols, names, CIKs, date added | CC BY-SA 4.0; GICS classifications are S&P/MSCI's and were **not** copied | `ingest/universe_sources/sp500_wikipedia_r1390039731.csv` (503 symbols, 500 CIKs), with its revision in the header |
+| SEC `company_tickers.json`, `company_tickers_exchange.json` | Ticker ↔ CIK check, Stage B sizing | Public; SEC fair-access policy | No (scratch) |
+| SEC `companyfacts`, `submissions` | Statements, eligibility, lifecycle | Public; declared User-Agent with contact (`SEC_CONTACT`), at most 8 requests/s here | No (gzip cache outside the repo) |
+| Yahoo Finance via `yfinance` | Price, market cap, sector/industry | Unofficial, no licence for redistribution (C1/C3) | No |
+
+The source CSV records its revision and retrieval date. Every CIK in it was checked against SEC's map, and none disagreed. Every registry row added from it carries the source tag in `sources`.
+
+### 9.2 Stages: executed or prepared
+
+| Stage | Universe | Status |
+|---|---|---|
+| A | S&P 500 + the 9 existing non-members (LNG, LPLA, MKTX, SF, TFX, THC, TW, VIRT, XRAY), AES kept inactive | **Executed** as an isolated candidate. **Does not pass the publication gate** (§9.7), so it is not publishable as built. |
+| B | ~3,000 US-listed operating companies | **Prepared only:** sizing, eligibility rules and tooling exist, nothing was ingested. The disk budget was set to S&P 500 only, and Stage A has not passed its gate. |
+| C | ~6,000 companies, international | **Requirements only** (§9.8) |
+
+**Stage A registry:** 510 companies, 509 active.
+- 512 listed securities: 3 companies have two classes (GOOGL/GOOG, FOXA/FOX, NWSA/NWS).
+- 500 from the source: 179 already in the registry, 321 new.
+- 0 excluded by eligibility, 0 sent to investigate.
+
+**SEC retrieval:** 642 documents (companyfacts and submissions) for 321 new CIKs.
+- 211 s at 8 requests/s, no failures.
+- 1.2 GB raw, 85 MB gzip, kept outside git.
+
+### 9.3 Identity: share classes, aliases and eligibility
+
+- **One company per CIK.** Additional classes are `other_tickers` on the company's registry row, never rows of their own. `parse_registry` refuses:
+  - a malformed class ticker;
+  - a class equal to the company's primary;
+  - a class listed twice;
+  - a class that is another company's primary.
+- **A class SEC maps to a different CIK** is quarantined as `identity_conflict`.
+- **One statement file per company.** The index lists other classes as `aliases`, and search resolves an alias to its company. An alias claimed by two companies, or one that is another company's primary, resolves to nothing.
+- **No market cap from one class's price.**
+  - The database withholds `market_cap` (`market_latest`) for every multi-class company.
+  - Vantage leaves the share price blank, naming the classes, but shows the observed price.
+  - The validation gate checks both.
+- **Eligibility** (`universe.eligibility`, from submissions). A company must have filed a 10-K or 10-Q within 550 days. Excluded, with the reason recorded:
+  - foreign private issuers (20-F/40-F);
+  - funds (N-CSR, N-PORT, …);
+  - blank-check companies (SIC 6770);
+  - investment vehicles (SIC 6221, 6189, 6726).
+
+  Every exclusion is written to an exclusions CSV with its evidence. No S&P member was excluded.
+- **Lifecycle.** Existing rows are never rewritten; a CIK that SEC's map contradicts goes to `investigate`.
+
+### 9.4 Coverage: baseline against candidate
+
+| Field | Baseline (188) | Candidate (500) |
+|---|---|---|
+| Revenue | 97.3% | 97.6% |
+| Gross profit | 56.3% | 62.8% |
+| Operating income | 81.0% | 82.6% |
+| Net income | 99.5% | 98.2% |
+| Interest expense | 80.9% | 75.2% |
+| Cash | 88.8% | 86.0% |
+| Total debt | 82.7% | 82.2% |
+| Operating cash flow | 98.4% | 98.0% |
+| Capex | 81.0% | 74.3% |
+| D&A | 90.8% | 92.7% |
+| Shares outstanding | 93.6% | 91.4% |
+| Share price | 100% | 99.4% (3 withheld: multi-class) |
+| Filed effective tax rate | not in pipeline | 428 of 500 |
+
+| Model or ratio | Baseline | Candidate |
+|---|---|---|
+| DCF runs at default assumptions | 63 / 174 (36.2%) | 146 / 454 (32.2%) |
+| DCF stops for a tax rate | 32 | 65 (a filed rate exists for 45 of them) |
+| LBO entry EBITDA from statements | 128 / 174 (73.6%) | 349 / 454 (76.9%) |
+| EV/EBITDA | 48.9% | 48.1% |
+| EV/revenue | 69.8% | 63.6% |
+| Gross margin | 55.2% | 61.1% |
+| Operating margin | 77.6% | 79.6% |
+| D/E | 77.1% | 75.6% |
+| Free cash flow | 76.0% | 69.2% |
+| P/E | 89.4% | 82.4% |
+| Market cap | 179 / 188 | 449 / 501 |
+
+**Same companies, same values.** All 188 baseline companies are in the candidate, and every one of their input fields is identical except GOOGL's share price (withheld by the share-class rule). The changes above come from the companies added, not from any loss on existing ones.
+
+**Why figures are missing in the candidate.** These causes come from the report's per-ratio breakdown.
+- **Interest expense** (85 stale, 39 not reported) and **capex** (52 stale, 72 not reported) are the largest gaps.
+- **Split-tag filers.** For 26 interest series, 13 capex and 18 net-income series, the chosen tag has current quarters but no current annual figure. The fourth quarter therefore cannot be derived, and the TTM breaks off at the last year that had one.
+  - PPG files quarterly interest as `InterestExpense` and annual interest as `InterestExpenseNonoperating` (2024: $241M). Its TTM stops at 2023-12-31.
+  - This is queued (§9.5, Q2), not solved: joining two tags needs evidence that they are one quantity.
+- **Market cap withheld or missing** blocks P/E and P/S for 50–52 companies. All 52 Screener rows without a cap are quotes whose Yahoo cap and share count disagree by more than 2%, so both were dropped. 3 of them are multi-class companies, whose cap is withheld in any case.
+- **Legitimate:** equity ≤ 0 (33 companies) and earnings ≤ 0 (19).
+
+**Market data.**
+- 509 of 509 quotes, observed 2026-12-15, in 1 min 48 s.
+- The observation date is now the quote's own `regularMarketTime` when it is not in the future, rather than the fetch date.
+- Reporting freshness (reference date age): 462 within 120 days, 18 within 121–200, 20 within 201–400, none older.
+
+**Effective tax rate.** New resolver concepts:
+- `pretax_income`: `IncomeLossFromContinuingOperationsBeforeIncomeTaxes…NoncontrollingInterest`, then `…MinorityInterestAndIncomeLossFromEquityMethodInvestments`.
+- `income_tax_expense`: `IncomeTaxExpenseBenefit`.
+
+The exporter pairs them on one period, TTM first, then annual. Where both are current it writes the rate with its period and basis. A loss, or a rate outside 0–100%, gives no rate with a note, never zero.
+
+Comparison with the DCF's derived rate `(OI − I − NI)/(OI − I)`, on the 203 companies that have both:
+- the median gap is 3.3 percentage points;
+- the gap exceeds 5 points for 81.
+
+The DCF's rule is unchanged (no method change this phase). Valuation now offers the filed rate beside the optional tax field, with its period; it is applied only if the user chooses it. Making the filed rate the default is a DCF method change, recorded in the backlog.
+
+**Sectors and peers.**
+- 12 sectors and 53 SIC major groups (baseline 32). Communication Services now has 17 companies (baseline 6), Real Estate 30 (baseline 1).
+- Valuation adds an industry table (same sector and industry) when at least 3 eligible peers exist. It shows the median and quartiles by linear interpolation and a percentile rank, flagged as a small sample below 10 peers (`src/lib/peers.ts`).
+
+### 9.5 Mapping registry and review queue
+
+`ingest/mappings/registry.csv` (69 rows, version 1) records every tag the resolver accepts, with its role, scope, evidence and status, plus 17 rejected near-misses with the reason. `ingest/mappings/README.md` defines the columns, statuses and the review process. A test checks that the registry and `CONCEPT_SPECS` agree, so the code cannot accept a tag the registry does not list.
+
+Review queue, by impact on the candidate. None of these is mapped; each needs two independent pieces of evidence (§6.3) and a fixture.
+
+| # | Item | Affected | Evidence seen | Proposed evidence |
+|---|---|---|---|---|
+| Q1 | CHTR revenue | 1 company, and through it the Communication Services statistics | Priority tag `RevenueFromContractWithCustomerIncludingAssessedTax` holds ~$0.9B/yr, a component; `Revenues` ~$55B. The compatibility test correctly refused the swap (up to 98% apart). | Income-statement presentation: which element is the top line |
+| Q2 | Split-tag series (annual figure under a sibling tag) | interest 26, net income 18, pre-tax 16, D&A 15, capex 13, revenue 12, cost of revenue 11 | PPG, IFF interest: quarters under `InterestExpense`, years under `InterestExpenseNonoperating` | Agreement of the sibling's annual figure with the sum of four filed quarters, plus the filing's statement line |
+| Q3 | Interest expense: operating and nonoperating variants | `InterestExpenseOperating` 27, `InterestExpenseNonoperating` 18 among companies missing interest | Current filings | Statement line; banks excluded (interest is their cost of goods) |
+| Q4 | Capex | 134 companies without capex; 72 of them file `PaymentsToAcquireProductiveAssets` | Already rejected in the registry: it includes intangibles | Cash-flow statement line and a separate PP&E figure; otherwise stays rejected |
+| Q5 | Total debt from `LongTermDebtNoncurrent` + current portion | 35 missing debt file `LongTermDebtNoncurrent` currently | R1 | As R1: the balance-sheet presentation, guarding against double counting |
+| Q6 | Cash moved to the restricted-cash total | 68 of 70 missing cash file `CashCashEquivalentsRestrictedCash…` | A different quantity | Decision C5 first |
+| Q7 | Operating income | 114 missing; 95 file only pre-tax income | Pre-tax is not operating income | Never substituted; only a filer-presented subtotal (R3) |
+| Q8 | D&A | 40 missing; 30 file `Depreciation` alone | A component | The filer's cash-flow D&A line |
+
+### 9.6 Performance and size
+
+| | Baseline | Candidate |
+|---|---|---|
+| Build: SEC replay and ingest | 88 s in all | 82 s ingest |
+| Prices (5 years daily) | | 101 s; 251,463 rows, 502 tickers |
+| Analytics and export | | 144 s, of which most was `company_risk`; 64 s after its rewrite |
+| Published files | 819 KB | 2,280 KB |
+| `screener.json` | 293 KB (57 KB gzip), parse 1.6 ms | 793 KB (153 KB gzip), parse 1.7 ms |
+| Company file | mean 1.4 KB | mean 1.5 KB, max 1.9 KB; 500 files |
+| `companies/index.json` | 8.4 KB | 22.5 KB |
+| App bundle | | JS 386 KB, CSS 96 KB, unchanged by the data |
+
+**`company_risk` view.** It used correlated subqueries per company, which made it quadratic in the price history. It was rewritten with window aggregates and gives identical results: 502 rows, 0 differences, 0.47 s.
+
+**Stage B extrapolation.**
+- SEC listings: 6,028 CIKs with a NYSE, Nasdaq, CBOE or TXSE listing; 7,630 securities; 858 CIKs with more than one ticker.
+- Retrieval at the measured 0.66 s per CIK: about 33 minutes for 3,000 companies and 66 minutes for 6,000.
+- Raw SEC documents (companyfacts and submissions) at the measured 3.7 MB per CIK: ~11 GB for 3,000 and ~22 GB for 6,000; about 0.27 MB per CIK gzipped.
+- The Screener at 1.6 KB per row: ~4.8 MB raw for 3,000, ~1 MB gzip.
+
+### 9.7 Publication gate on the candidate
+
+`validate-data` on the Stage A candidate: **FAIL, not relaxed.**
+
+**Failures fixed as bugs:**
+- **ROA date for 3 companies (HII, HOOD, HSY).** The check compared ROA's period with the balance date, while ROA uses the assets date. `assets_as_of` is now exported and checked.
+- **Price age, 499 rows.** `generated` used the machine's local date and the database uses UTC. The export now stamps UTC (`utc_today`, tested in a UTC+14 zone).
+
+**Failures that remain.** All come from one inconsistency between the two exporters (pre-existing, first reached at this scale):
+- **CLX and FERG:** Screener rows but no company file.
+  - `export_static` skips a company with neither current revenue nor current net income.
+  - CLX: the FY2026 annual figure is missing from companyfacts, so the April–June quarter cannot be derived.
+  - FERG: a fiscal-year change, with a 10-KT for 2025-08-01..2025-12-31 and no four contiguous quarters.
+  - Both have market caps, so the Screener keeps them.
+- **CHTR:** a company file but no Screener row. Its revenue is blank (Q1) and it has no market cap, which the Screener filter `revenue OR market_cap` drops.
+- **Consequences** of the CHTR row: the Communication Services sector count (18 vs 17), two eligibility counts, and 16 in-sector percentiles.
+
+**Proposed policy** (decision C9, not applied). Published = processed in all three outputs, as the gate already asserts. Either:
+- **(a)** a processed company always gets a company file and a Screener row, with blanks and reasons; or
+- **(b)** a company without current revenue and net income is held back upstream with a quarantine reason (`no_current_flows`), counted against the ceiling. In Stage A that would hold back 9 of 509 (1.8%).
+
+Either way, the two exporters' filters must be the same rule.
+
+**Quarantine at scale (C8).** 7 of 509 were held back (ceiling 10), all `incomplete_history`:
+- XOM: a 2026 holding-company reorganisation. SEC's map points at the successor CIK 2115436; the history is under CIK 34088.
+- FDXF, HONA, Q: spin-offs.
+- SKYD: the Paramount Skydance successor.
+- SN, VYLR.
+
+The 3-year history guard treats a new or spun-off company like a shell. At Stage B scale that will exceed the 2% ceiling. Proposed:
+- link a successor to its predecessor's CIK with filing evidence (8-K, Form 15-12B);
+- allow a spin-off with a Form 10 and at least four reported quarters.
+
+The ceiling and the guard are unchanged.
+
+### 9.8 Requirements before Stage B and Stage C
+
+- **Gate:** Stage A passes `validate-data` (C9 decided and implemented).
+- **Share-class classification** from the cover page (`dei:Security12bTitle`, `TradingSymbol` per class). The SEC exchange map alone cannot tell a class of common stock from a preferred, warrant, unit or right: about 1,126 tickers look like those by suffix, which is a heuristic and is not used.
+- **Size ranking** for "~3,000 largest", which needs market data for every candidate: the licence question (C1, C3).
+- **Disk:** ~11 GB raw companyfacts, or a streaming parse of the bulk `companyfacts.zip` (§6.2).
+- **Quarantine policy at scale** (C8), and company-level integrity quarantine (§6.5).
+- **Distribution** off the repository (C3) before the Screener passes a few MB.
+- **Stage C:** IFRS filers (`ifrs-full`, 20-F/40-F) need their own concept lists and a decision (C2); non-US prices need currency handling, which is not planned.
+
+### 9.9 Open decisions after Phase 3I
+
+| # | Decision | Status |
+|---|---|---|
+| C1 | Constituent source and licence | S&P 500 from a dated Wikipedia revision (CC BY-SA), GICS not copied; the market-data licence for redistribution is still open |
+| C2 | IFRS filers | Open; excluded by eligibility (`foreign_private_issuer`) |
+| C3 | Hosting at scale | Open; the candidate (2.3 MB) still fits the repository |
+| C4 | Quarantine ceiling | 2%, unchanged |
+| C5 | Cash definition | Open; blocks Q6 |
+| C6 | Market cap across classes | Withheld for multi-class companies (§9.3). Vantage computes price × the filer's total common shares for 18 single-listed companies whose Yahoo cap disagreed (REITs with operating-partnership units, HSY's convertible class B, APP, PLTR, DELL, COIN). That is the usual basis when classes have equal economic rights; the per-class check needs the Stage B cover-page work. |
+| C7 | Mapping review | Registry and process in place (§9.5); reviewer to be named |
+| C8 | History guard for successors and spin-offs | New; proposal in §9.7 |
+| C9 | Exporter inclusion rule | New; proposal in §9.7; blocks Stage A publication |
+| C10 | Filed effective tax rate as the DCF default | New; method change, backlog |

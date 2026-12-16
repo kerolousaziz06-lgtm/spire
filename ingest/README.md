@@ -98,6 +98,10 @@ says "enter the figures by hand", which is the same path a failed deploy takes.
 | `derive_quarters.sql` | discrete quarters from cumulative year-to-date periods |
 | `market.py` | price, market cap, beta via yfinance |
 | `explore_companyfacts.py` | prints a raw payload; read this before changing the resolver |
+| `build_universe.py` | builds a **candidate** registry from `universe.csv` plus dated source lists (Phase 3I); never edits `universe.csv` |
+| `fetch_sec.py` | rate-limited SEC download (companyfacts, submissions) into a gzip cache outside the repository |
+| `universe_sources/` | dated, sourced constituent lists (the S&P 500 snapshot, with its revision and licence in the header) |
+| `mappings/` | the concept mapping registry and its review process |
 
 ## The universe and company lifecycle
 
@@ -120,6 +124,35 @@ recent Form 25 or 15 or 8-K item 2.01/3.01 as leads), and carries on. More
 than 2% of the expected universe held back, an unavailable or broadly failing
 ticker map, or a malformed registry stops the run before export.
 DATA_COVERAGE_SPEC §2.4 has the full policy.
+
+- **Several share classes** (GOOGL and GOOG): one row for the company. The
+  primary ticker goes in `ticker`, the others in `other_tickers`
+  (`;`-separated). They become search aliases. The company has one statement
+  file, and no market cap from one class's price.
+
+### Building a larger candidate universe (Phase 3I)
+
+Everything below writes outside the repository. Nothing here publishes.
+
+```bash
+export SEC_CONTACT='Your Name you@example.com'   # SEC fair access; never committed or logged
+./.venv/bin/python fetch_sec.py "$CACHE" ciks.txt --kinds sub,facts
+./.venv/bin/python build_universe.py --registry universe.csv \
+    --source sp500=universe_sources/sp500_wikipedia_r1390039731.csv \
+    --ticker-map company_tickers.json --submissions "$CACHE" --today 2026-12-15 \
+    --out "$SCRATCH/universe_candidate.csv" --exclusions "$SCRATCH/exclusions.csv"
+```
+
+Existing rows are kept unchanged. A new company must pass `universe.eligibility`:
+- a 10-K or 10-Q filed within 550 days;
+- not a foreign private issuer, a fund, a blank-check company or an investment vehicle.
+
+An ineligible company goes to the exclusions file with its reason. A CIK that SEC's map contradicts is marked `investigate`. Then:
+1. Run the pipeline into a scratch database, with `DATA_OUT` pointing outside `public/`.
+2. Run `npm run validate:data -- <dir> --universe <candidate.csv>`.
+3. Run `npm run coverage:report -- <dir>`.
+
+Results and the gate status are in DATA_COVERAGE_SPEC §9.
 
 ## Integrity checks (Phase 3B)
 

@@ -75,6 +75,9 @@ export type CompanyPayload = {
   name: string;
   cik: string;
   sic: string | null;
+  /** Other listed common-share classes of the same company (Phase 3I).
+   *  Absent for a single-class company. The price is the primary class's. */
+  otherTickers?: string[];
   input: CompanyInput;
   meta: {
     asOf: Partial<Record<keyof CompanyInput, string>>;
@@ -92,8 +95,41 @@ export type CompanyPayload = {
     /** Price is scraped, not filed. Its age travels with it, always. */
     price: { value: number; asOf: string; ageDays: number } | null;
     priceNote?: string;
+    /** The filed effective tax rate (Phase 3I): income tax expense over
+     *  pre-tax income from continuing operations, both for the SAME period
+     *  and basis. null when either is missing, stale or on a different
+     *  period; effectiveRate null (with a note) on a pre-tax loss or a rate
+     *  outside 0-100%. Not used by the DCF yet (REMEDIATION_PLAN backlog). */
+    tax?: TaxInfo | null;
   };
 };
+
+export type TaxInfo = {
+  pretaxIncome: number; incomeTaxExpense: number; asOf: string; basis: string;
+  effectiveRate: number | null; note: string | null;
+};
+
+/** Pair pre-tax income with income tax expense on one period and basis.
+ *  `rows` are the API's candidate rows (at most one per concept and basis). */
+export function effectiveTax(rows: FactRow[], lagOf: (f: FactRow) => number): TaxInfo | null {
+  const num = (v: number | string) => (typeof v === 'string' ? Number(v) : v);
+  for (const basis of ['ttm', 'annual']) {
+    const pre = rows.find((f) => f.concept === 'pretax_income' && f.basis === basis);
+    const tax = rows.find((f) => f.concept === 'income_tax_expense' && f.basis === basis);
+    if (!pre || !tax || pre.as_of !== tax.as_of) continue;
+    if (lagOf(pre) > STALE_DAYS) continue;
+    const p = num(pre.value), t = num(tax.value);
+    if (!Number.isFinite(p) || !Number.isFinite(t)) continue;
+    const base = { pretaxIncome: p, incomeTaxExpense: t, asOf: pre.as_of, basis };
+    if (!(p > 0)) return { ...base, effectiveRate: null, note: 'Pre-tax result is a loss or zero, so an effective rate has no normal reading.' };
+    const r = t / p;
+    if (!(r >= 0 && r < 1)) {
+      return { ...base, effectiveRate: null, note: `Tax over pre-tax income is ${(r * 100).toFixed(1)}%, outside 0–100%: a tax benefit or one-off item, not a usable rate.` };
+    }
+    return { ...base, effectiveRate: r, note: null };
+  }
+  return null;
+}
 
 const EMPTY: CompanyInput = {
   revenue: null, grossProfit: null, operatingIncome: null, netIncome: null,
@@ -107,7 +143,7 @@ const days = (a: string, b: string) =>
   Math.round((Date.parse(a) - Date.parse(b)) / 86_400_000);
 
 export function mapCompany(
-  identity: { ticker: string; name: string; cik: string; sic: string | null },
+  identity: { ticker: string; name: string; cik: string; sic: string | null; otherTickers?: string[] },
   facts: FactRow[],
   market: MarketRow,
   /** schema.sql company_reference. Without it (tests, older databases) the
@@ -136,6 +172,7 @@ export function mapCompany(
   // basis must not hide a current fallback.
   const RANK: Record<string, number> = { ttm: 0, annual: 1, instant: 2 };
   const rank = (f: FactRow) => RANK[f.basis ?? 'instant'] ?? 9;
+  const tax = effectiveTax(facts, lagOf);
   const best = new Map<string, FactRow>();
   for (const f of facts) {
     const cur = best.get(f.concept);
@@ -300,8 +337,22 @@ export function mapCompany(
     priceNote = 'no market data on file';
   }
 
+  // Several listed share classes (Phase 3I): the price is one class's, the
+  // share count is the company's, and their product is not a market value
+  // unless the classes trade at the same price -- which nothing here
+  // establishes. sharePrice is withheld from the figures (so no market cap,
+  // P/E or EV is formed from it) while the observed price stays in
+  // meta.price for display. DATA_COVERAGE_SPEC R6.
+  if (identity.otherTickers?.length && input.sharePrice !== null) {
+    input.sharePrice = null;
+    delete asOf.sharePrice;
+    blanked.push({ field: 'sharePrice', reason:
+      `listed in several share classes (${[identity.ticker, ...identity.otherTickers].join(', ')}); ` +
+      `one class's price times the company's share count is not a market value` });
+  }
+
   return {
     ...identity, input,
-    meta: { asOf, blanked, derived, annualBasis, referenceDate: newest, sourceNotes, price, priceNote },
+    meta: { asOf, blanked, derived, annualBasis, referenceDate: newest, sourceNotes, price, priceNote, tax },
   };
 }

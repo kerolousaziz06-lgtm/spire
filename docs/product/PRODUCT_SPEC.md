@@ -64,7 +64,7 @@ These are the working decisions. Each lists the technical implication and anythi
 - A single inflation assumption in Settings, shown wherever it is used.
 - Ledger retirement computes in real terms and labels results "in today's dollars", with an optional nominal view (CALCULATION_SPEC §6.2).
 - The Portfolio module shows nominal results by default with a real (today's dollars) toggle, and real probability of loss when inflation is set (§2.7).
-- **Needs approval:** the default inflation value and its cited source. The spec does not choose a number.
+- **Decided (P1):** a 2% default, an adjustable illustrative assumption and not a forecast, citing the Federal Reserve's longer-run PCE goal.
 
 ### 2.3 Negative equity and financial companies
 
@@ -211,7 +211,7 @@ Detailed module specifications: REMEDIATION_PLAN §C.
 
 | # | Question | Where it matters |
 |---|---|---|
-| P1 | ~~Default inflation value and its source~~ **Decided after Phase 3H:** 2%, citing the Federal Reserve's longer-run goal for PCE inflation (a target, not a forecast); user-adjustable from −2% to 15% in Settings | Ledger, Portfolio |
+| P1 | ~~Default inflation value and its source~~ **Decided after Phase 3H, approved at the start of Phase 3I:** 2%, citing the Federal Reserve's longer-run goal for PCE inflation. It is an adjustable illustrative assumption, not a forecast; user-adjustable from −2% to 15% in Settings | Ledger, Portfolio |
 | P2 | Naming pattern for Vantage and Ledger | Navigation |
 | P3 | How the Summary verdict combines guideline, sector and history | Vantage |
 | P4 | Whether to show percentiles for sectors with fewer than, say, 5 peers (current pipeline minimum is 3; 3–9 flagged as small samples since Phase 3B) | Vantage, Screener |

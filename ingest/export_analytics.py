@@ -19,12 +19,20 @@ import os
 import shutil
 import sys
 from decimal import Decimal
-from datetime import date
+from datetime import date, datetime, timezone
 
 import psycopg2
 import psycopg2.extras
 
 import universe as U
+
+
+def utc_today() -> str:
+    """The export date in UTC, the same calendar the database uses for
+    market_latest.age_days (schema.sql). date.today() is local: an export
+    run in the evening west of Greenwich stamped `generated` a day behind
+    the ages, and every price age failed the gate by one (Phase 3I)."""
+    return datetime.now(timezone.utc).date().isoformat()
 
 # DATA_OUT redirects the export, so a candidate dataset can be produced and
 # validated without touching the committed files (Phase 3B).
@@ -40,7 +48,7 @@ def archive_bodies(universe: list[dict]) -> dict[str, dict]:
     """archive/<CIK>.json for each inactive company: its last published file,
     unchanged and with its own dates, plus the lifecycle record. Carried
     forward from an earlier archive when there is one; never invented."""
-    today = date.today().isoformat()
+    today = utc_today()
     out = {}
     for u in universe:
         if u["outcome"] != "inactive" or not u["cik"]:
@@ -107,7 +115,7 @@ def main() -> int:
                        -- ratio from the file alone.
                        reference_date, flows_from, flows_as_of,
                        net_income_as_of, cash_flow_as_of, ebitda_as_of,
-                       balance_as_of, debt_as_of, cash_as_of,
+                       balance_as_of, assets_as_of, debt_as_of, cash_as_of,
                        debt_equity_as_of, ev_balance_as_of,
                        price_as_of, growth_as_of,
                        gross_profit, gross_profit_basis, operating_income,
@@ -145,7 +153,7 @@ def main() -> int:
 
             universe = fetch(cur, """
                 SELECT cik, ticker, registry_status, outcome, reason, detail,
-                       since, evidence, former_tickers, checked_at
+                       since, evidence, former_tickers, other_tickers, sources, checked_at
                 FROM universe_status ORDER BY ticker, cik""")
     finally:
         conn.close()
@@ -160,23 +168,23 @@ def main() -> int:
               for k in ("processed", "quarantined", "inactive", "investigate")}
 
     payload = {
-        "screener.json": {"generated": date.today().isoformat(),
+        "screener.json": {"generated": utc_today(),
                           "count": len(screener), "rows": screener},
         # Statistics need MIN_PEERS eligible companies; below
         # SMALL_SAMPLE_BELOW they are listed in each row's small_sample.
-        "sectors.json":  {"generated": date.today().isoformat(),
+        "sectors.json":  {"generated": utc_today(),
                           "count": len(sectors), "min_peers": 3,
                           "small_sample_below": 10, "sectors": sectors},
-        "risk.json":     {"generated": date.today().isoformat(),
+        "risk.json":     {"generated": utc_today(),
                           "count": len(risk), "rows": risk},
-        "growth.json":   {"generated": date.today().isoformat(),
+        "growth.json":   {"generated": utc_today(),
                           "count": len({r["ticker"] for r in growth}),
                           "rows": growth},
         # Every registry company and what this run did with it. Quarantined
         # and under-investigation companies are held back (at most
         # QUARANTINE_CEILING of the expected universe); inactive ones are
         # verified lifecycle changes with their evidence.
-        "universe.json": {"generated": date.today().isoformat(),
+        "universe.json": {"generated": utc_today(),
                           "count": len(universe), "expected": expected,
                           "ceiling": U.QUARANTINE_CEILING,
                           "allowed_held_back": U.allowed_quarantine(expected),

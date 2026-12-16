@@ -61,7 +61,7 @@ for (const { ticker } of list.tickers) {
   // sheet and neither revenue nor net income; a real company always has
   // at least one of the two.
   if (body.input.revenue === null && body.input.netIncome === null) {
-    console.error(`  ${ticker}: no revenue AND no net income, skipped (shell or successor CIK)`);
+    console.error(`  ${ticker}: no current revenue AND no current net income, skipped (a shell or successor CIK, or a series broken by a missing annual figure or a fiscal-year change)`);
     skipped++; continue;
   }
   if (body.input.totalAssets === null) {
@@ -73,14 +73,17 @@ for (const { ticker } of list.tickers) {
   const json = JSON.stringify(body);
   writeFileSync(`${OUT}/${ticker}.json`, json);
   bytes += json.length;
-  index.push({ ticker, name: body.name, filled });
+  // Other share classes are aliases of this file, never files of their own:
+  // one company, one set of statements (Phase 3I).
+  const aliases = Array.isArray(body.otherTickers) ? body.otherTickers : [];
+  index.push({ ticker, name: body.name, filled, aliases });
 }
 
 index.sort((a, b) => a.ticker.localeCompare(b.ticker));
 const idx = JSON.stringify({
   generated: new Date().toISOString().slice(0, 10),
   count: index.length,
-  tickers: index.map(({ ticker, name }) => ({ ticker, name })),
+  tickers: index.map(({ ticker, name, aliases }) => (aliases.length ? { ticker, name, aliases } : { ticker, name })),
 });
 writeFileSync(`${OUT}/index.json`, idx);
 

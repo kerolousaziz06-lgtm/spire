@@ -17,6 +17,7 @@ import { SectorComps } from '../components/SectorComps';
 import { MetricRow } from '../components/MetricRow';
 import { MissingData } from '../components/MissingData';
 import { NumericInput } from '../components/NumericInput';
+import { fetchTicker, type FetchedCompany } from '../lib/tickerFetch';
 import {
   valueCompany, dcfSensitivity, DCF_RANGES, FAIR_BAND, NARROW_SPREAD, TERMINAL_SHARE_WARN,
   type DcfAssumptions, type ValuationClass,
@@ -60,6 +61,17 @@ export function ValuationTab({ input, ticker = null, group = null, assumptions: 
   // pulse the intrinsic value when it changes
   const [pulse, setPulse] = useState(0);
   useEffect(() => { setPulse((k) => k + 1); }, [r?.intrinsicPerShare]);
+
+  // The filed effective tax rate of the company on screen (Phase 3I), read
+  // from its company file. Only offered: the DCF's own rule for the rate is
+  // unchanged, and nothing is applied unless the user chooses it.
+  const [filedTax, setFiledTax] = useState<FetchedCompany['filedTax']>(null);
+  useEffect(() => {
+    let live = true;
+    setFiledTax(null);
+    if (ticker) fetchTicker(ticker).then((res) => { if (live && res.ok) setFiledTax(res.company.filedTax ?? null); });
+    return () => { live = false; };
+  }, [ticker]);
 
   const basis = v.basis;
   const sharePrice = input.sharePrice;
@@ -163,6 +175,12 @@ export function ValuationTab({ input, ticker = null, group = null, assumptions: 
                 <span>Tax rate on interest <em>(optional{basis?.derivedTaxRate != null ? `; derived ${fmtPct(basis.derivedTaxRate)}` : ''})</em></span>
                 <NumericInput value={a.taxRate} allowEmpty percent validate={taxRateValid} onCommit={(t) => set({ taxRate: t })}
                   className="tabular" placeholder={basis?.derivedTaxRate != null ? 'derived' : 'needed if interest > 0'} ariaLabel="Tax rate for the interest add-back" />
+                {filedTax && a.taxRate === null && (
+                  <span className="val-filed-tax">
+                    Filed effective rate {fmtPct(filedTax.rate)} ({filedTax.basis === 'ttm' ? 'last twelve months' : 'fiscal year'} to {filedTax.asOf}: income tax expense ÷ pre-tax income).{' '}
+                    <button type="button" className="val-filed-tax-use" onClick={() => set({ taxRate: filedTax.rate })}>Use it</button>
+                  </span>
+                )}
               </label>
             </div>
             <StartingCashFlow v={v} />

@@ -130,3 +130,11 @@
 .val-years-table { margin-top: var(--s2); border-collapse: collapse; font-size: var(--fs-sm); }
 .val-years-table th, .val-years-table td { padding: 4px 16px 4px 0; text-align: right; }
 .val-years-table th:first-child, .val-years-table td:first-child { text-align: left; }
+
+/* Phase 3I: the filed effective tax rate, offered beside the optional field */
+.val-filed-tax { display: block; margin-top: 6px; font-size: var(--fs-xs); line-height: 1.45; color: var(--text-secondary); }
+.val-filed-tax-use {
+  margin-left: 4px; padding: 1px 8px; font: inherit; letter-spacing: 0.04em;
+  color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 2px; cursor: pointer;
+}
+.val-filed-tax-use:hover { color: var(--text-primary); }

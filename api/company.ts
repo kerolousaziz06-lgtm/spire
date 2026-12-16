@@ -28,7 +28,14 @@ const pool = new Pool({
   idleTimeoutMillis: 10_000,
 });
 
-const IDENTITY = `SELECT cik, ticker, name, sic FROM company WHERE ticker = $1`;
+// A ticker is a company's primary ticker or one of its other listed share
+// classes (Phase 3I): GOOG finds Alphabet, filed under GOOGL. Databases
+// built before Phase 3I have no other_tickers column; the plain lookup
+// answers for them.
+const IDENTITY = `SELECT cik, ticker, name, sic, other_tickers FROM company
+                  WHERE ticker = $1 OR $1 = ANY(other_tickers)
+                  ORDER BY (ticker = $1) DESC LIMIT 1`;
+const IDENTITY_PRE_3I = `SELECT cik, ticker, name, sic FROM company WHERE ticker = $1`;
 
 // Flows come from the TTM view, which only emits when four consecutive
 // quarters exist. Stocks are the most recent instant. UNION keeps them in
@@ -89,7 +96,10 @@ export default async function handler(req: any, res: any) {
   if (!DSN) return res.status(503).json({ error: 'data service not configured' });
 
   try {
-    const who = await pool.query(IDENTITY, [raw]);
+    const who = await pool.query(IDENTITY, [raw]).catch((e: any) => {
+      if (e?.code === '42703') return pool.query(IDENTITY_PRE_3I, [raw]);   // undefined column
+      throw e;
+    });
     if (who.rowCount === 0) {
       // Say how many ARE loaded. "Not in the database" alone leaves the
       // user unable to tell a missing company from a broken service.
@@ -101,6 +111,7 @@ export default async function handler(req: any, res: any) {
       });
     }
     const { cik, ticker, name, sic } = who.rows[0];
+    const otherTickers: string[] = who.rows[0].other_tickers ?? [];
     const [facts, market, reference, resolutions] = await Promise.all([
       pool.query(FACTS, [cik]),
       pool.query(MARKET, [ticker]),
@@ -109,7 +120,7 @@ export default async function handler(req: any, res: any) {
     ]);
 
     const payload = mapCompany(
-      { ticker, name, cik, sic },
+      { ticker, name, cik, sic, ...(otherTickers.length ? { otherTickers } : {}) },
       facts.rows as FactRow[],
       (market.rows[0] ?? null) as MarketRow,
       (reference.rows[0]?.reference_date ?? null) as string | null,

@@ -432,6 +432,24 @@ Spire has no income-tax-expense field. Options:
 
 Add income-tax expense to the pipeline later (§3.3) to replace (a).
 
+**Phase 3I: filed effective rate, offered not applied.** The pipeline now resolves:
+- `pretax_income`: `IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest`, then `…MinorityInterestAndIncomeLossFromEquityMethodInvestments`;
+- `income_tax_expense`: `IncomeTaxExpenseBenefit`.
+
+The company file carries `meta.tax`:
+- `effectiveRate` = income tax expense ÷ pre-tax income, both from one period;
+- `asOf` and `basis` (TTM if both have a current TTM ending on the same date, else the latest common fiscal year);
+- a `note` when there is no rate.
+
+Rules for `meta.tax`:
+- No rate is given when either figure is stale or missing.
+- No rate is given for a pre-tax loss, or for a rate outside [0, 1); the note says why.
+- A missing rate is never zero.
+
+Valuation shows the filed rate under the optional tax field with its period, and a "Use it" control that sets the user's rate. The rule in the table below is unchanged: a filed rate applies only when the user chooses it.
+
+In the S&P 500 candidate, a filed rate exists for 45 of the 65 companies whose DCF stops for a rate. On the 203 companies with both rates, the derived and filed rates differ by a median of 3.3 percentage points, and by more than 5 points for 81. Making the filed rate the default (and using it for ROIC, §3.3) is a method change, left to a later phase (REMEDIATION_PLAN §G, Phase 3I).
+
 ### 4.5 Missing interest expense and negative starting cash flow
 
 **Implemented in Phase 3E as recommended:** interest is taken as zero only when reported debt is exactly zero (disclosed); otherwise the DCF is Not available until interest is entered. A negative starting FCFF is kept and shown as model arithmetic, with the valuation Not meaningful and the normalised starting cash flow input offered.
@@ -876,6 +894,14 @@ Candidate: 7 of 10 sector rows flag at least one metric. Consumer Defensive (7 c
 
 **Sector-specific limits, for Phase 3D:** Real Estate has 1 company (no benchmarks possible); FISV has no sector; Financial Services has 7 of 33 companies with a usable EV/EBITDA, which is not a meaningful bank metric anyway (§3.6); EV/EBITDA coverage fell from 127 to 89 companies because stale debt, cash, operating income or D&A no longer produce one.
 
+**Industry peers (Phase 3I).** Valuation adds a table for the company's industry: Screener rows with the same sector and industry, using only rows that have the metric (`src/lib/peers.ts`).
+- **Statistics:** at least 3 eligible peers. The median and quartiles use linear interpolation (PostgreSQL `PERCENTILE_CONT`, numpy `linear`).
+- **Percentile rank:** `PERCENT_RANK` × 100, so the lowest value is 0 and the highest 100.
+- **Small samples:** below 10 peers the statistics are flagged as a small sample, the same threshold as sector rows.
+- **Ratings:** none, as for sector statistics.
+
+Industry names come from the market-data vendor, as sectors do (licence: DATA_COVERAGE_SPEC §9.1).
+
 ### 9.10 Investigated and deferred (Phase 3B)
 
 No methodology was changed for these; each needs a decision with evidence.
@@ -907,7 +933,7 @@ No methodology was changed for these; each needs a decision with evidence.
   - no price dated after the export;
   - each company file's price date and age to agree with the Screener and the export date.
 - **No retained prices.** Last week's prices are deliberately not carried into a new dataset: that would mix observation dates within one export.
-- **Market caps.** Withheld where price × shares does not reproduce the vendor figure (9 dual-class or similar companies). That is a pre-existing deliberate exclusion, not a failed fetch, so coverage is measured on the price observation.
+- **Market caps.** Withheld where price × shares does not reproduce the vendor figure (9 dual-class or similar companies; 52 of 501 in the Phase 3I S&P 500 candidate). **Phase 3I:** also withheld in the database for every company listed in several share classes, and the observation date is the quote's own market time rather than the fetch date (DATA_COVERAGE_SPEC §9.3–9.4). That is a pre-existing deliberate exclusion, not a failed fetch, so coverage is measured on the price observation.
 
 ## 10. Open questions (summary)
 

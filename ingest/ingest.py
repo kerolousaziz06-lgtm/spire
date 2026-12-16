@@ -90,6 +90,7 @@ class Company:
     ticker: str
     name: str
     sic: str | None
+    other_tickers: tuple[str, ...] = ()
 
 
 def ticker_map() -> dict[str, Company] | None:
@@ -117,7 +118,7 @@ def fetch_company(c: Company) -> tuple[Company, dict] | None:
     sub = _get(f"https://data.sec.gov/submissions/CIK{c.cik}.json")
     if sub is not None:
         j = sub.json()
-        c = Company(c.cik, c.ticker, j.get("name") or c.name, (j.get("sic") or None))
+        c = Company(c.cik, c.ticker, j.get("name") or c.name, (j.get("sic") or None), c.other_tickers)
 
     facts = _get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{c.cik}.json")
     if facts is None:
@@ -150,10 +151,11 @@ def load(conn, c: Company, facts: dict) -> tuple[int, list[str], list[str], list
 
     with conn.cursor() as cur:
         cur.execute(
-            "INSERT INTO company (cik, ticker, name, sic) VALUES (%s,%s,%s,%s) "
+            "INSERT INTO company (cik, ticker, name, sic, other_tickers) VALUES (%s,%s,%s,%s,%s) "
             "ON CONFLICT (cik) DO UPDATE SET ticker=EXCLUDED.ticker, "
-            "name=EXCLUDED.name, sic=EXCLUDED.sic, updated_at=NOW()",
-            (c.cik, c.ticker, c.name, c.sic))
+            "name=EXCLUDED.name, sic=EXCLUDED.sic, other_tickers=EXCLUDED.other_tickers, "
+            "updated_at=NOW()",
+            (c.cik, c.ticker, c.name, c.sic, list(c.other_tickers)))
         # Replace, never merge. If the resolver now maps a concept to a
         # different tag than last run, the old tag's rows must not stay
         # beside the new ones: fact_current would then combine two XBRL
@@ -190,10 +192,11 @@ def write_status(conn, outcomes: list[U.Outcome], checked_at: str) -> None:
         psycopg2.extras.execute_values(
             cur,
             "INSERT INTO universe_status (cik, ticker, registry_status, outcome, reason, detail, "
-            "since, evidence, former_tickers, checked_at) VALUES %s",
+            "since, evidence, former_tickers, other_tickers, sources, checked_at) VALUES %s",
             [(o.entry.cik or o.cik, o.entry.ticker, o.entry.status, o.outcome, o.reason or None,
               o.detail or None, o.entry.since or None, o.entry.evidence or None,
-              ";".join(o.entry.former_tickers) or None, checked_at) for o in outcomes])
+              ";".join(o.entry.former_tickers) or None, ";".join(o.entry.other_tickers) or None,
+              ";".join(o.entry.sources) or None, checked_at) for o in outcomes])
     conn.commit()
 
 
@@ -222,7 +225,7 @@ def main(entries: list[U.Entry]) -> int:
         for o in p.fetch:
             e = o.entry
             print(f"\n{e.ticker}  CIK {o.cik}")
-            got = fetch_company(Company(o.cik, e.ticker, tmap[e.ticker].name, None))
+            got = fetch_company(Company(o.cik, e.ticker, tmap[e.ticker].name, None, e.other_tickers))
             if got is None:
                 o.outcome, o.reason = "quarantined", "retrieval_failed"
                 o.detail = f"SEC returned no usable companyfacts for CIK {o.cik} this run"

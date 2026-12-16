@@ -32,7 +32,7 @@ export function row(ticker: string, sector: string | null, k: number): Row {
     cheapness_pct_in_sector: null, roe_pct_in_sector: null, sector_size: 0,
     reference_date: REF, flows_from: '2025-10-01', flows_as_of: REF,
     net_income_as_of: REF, cash_flow_as_of: REF, ebitda_as_of: REF,
-    balance_as_of: REF, debt_as_of: REF, cash_as_of: REF,
+    balance_as_of: REF, assets_as_of: REF, debt_as_of: REF, cash_as_of: REF,
     debt_equity_as_of: REF, ev_balance_as_of: REF, price_as_of: '2026-12-15',
     growth_as_of: '2025-12-31',
     gross_profit: gp, gross_profit_basis: 'reported', operating_income: oi, d_and_a: da,

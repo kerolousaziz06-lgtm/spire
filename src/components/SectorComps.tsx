@@ -17,7 +17,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { assessMultiples, type CompanyInput } from '../lib/analysis';
 import type { FinancialGroup } from '../lib/financialSector';
 import { loadScreenerData } from '../lib/screenerData';
-import { descriptiveOnly, type SectorComp } from '../lib/screener';
+import { descriptiveOnly, type ScreenerRow, type SectorComp } from '../lib/screener';
+import { peerStats, percentileIn } from '../lib/peers';
 import './SectorComps.css';
 
 type Row = {
@@ -63,6 +64,7 @@ function readGap(r: Row): { text: string; tone: string } | null {
 export function SectorComps({ input, ticker, group = null }: { input: CompanyInput; ticker: string | null; group?: FinancialGroup | null }) {
   const [sectors, setSectors] = useState<SectorComp[]>([]);
   const [sectorOf, setSectorOf] = useState<Record<string, string>>({});
+  const [allRows, setAllRows] = useState<ScreenerRow[]>([]);
   const [picked, setPicked] = useState<string>('');
   const [ready, setReady] = useState(false);
 
@@ -70,6 +72,7 @@ export function SectorComps({ input, ticker, group = null }: { input: CompanyInp
     loadScreenerData().then((d) => {
       if (d) {
         setSectors(d.sectors);
+        setAllRows(d.rows);
         setSectorOf(Object.fromEntries(
           d.rows.filter((r) => r.sector).map((r) => [r.ticker, r.sector as string])));
       }
@@ -104,6 +107,26 @@ export function SectorComps({ input, ticker, group = null }: { input: CompanyInp
       row('Price / sales', 'ps', 'ps', comp?.with_ps ?? null, comp?.ps_median ?? null),
     ];
   }, [input, comp, group]);
+
+  // Industry peers (Phase 3I): the same three multiples over the companies
+  // in this company's industry, computed from the Screener rows with the
+  // sector statistics' rules (peers.ts). Only for a filled ticker: a
+  // hand-entered company has no industry to infer. Shown only where at
+  // least MIN_PEERS companies have the multiple.
+  const industry = ticker ? allRows.find((r) => r.ticker === ticker)?.industry ?? null : null;
+  const industryRows = useMemo(() => {
+    if (!industry) return [];
+    const peers = allRows.filter((r) => r.industry === industry && r.sector === sector);
+    const keys: [string, 'ev_ebitda' | 'pe' | 'ps'][] = [['EV / EBITDA', 'ev_ebitda'], ['Price / earnings', 'pe'], ['Price / sales', 'ps']];
+    return keys.flatMap(([label, k]) => {
+      const vals = peers.map((r) => r[k]);
+      const st = peerStats(vals);
+      if (!st) return [];
+      const base = rows.find((r) => r.label === label)!;
+      return [{ ...base, eligible: st.n, descriptiveOnly: st.smallSample, median: st.median, q1: st.q1, q3: st.q3,
+        pct: percentileIn(base.mine, vals) }];
+    });
+  }, [allRows, industry, sector, rows]);
 
   // No published universe means no benchmark to show. Render nothing
   // rather than a card of dashes that reads as a broken feature.
@@ -160,6 +183,30 @@ export function SectorComps({ input, ticker, group = null }: { input: CompanyInp
               })}
             </tbody>
           </table>
+          {industryRows.length > 0 && (
+            <table className="sc-table tabular" aria-label={`Against its industry: ${industry}`}>
+              <thead>
+                <tr><th>{industry}</th><th>This company</th><th>Industry median</th><th>Peers</th><th>Middle half</th></tr>
+              </thead>
+              <tbody>
+                {industryRows.map((r) => {
+                  const g = readGap(r);
+                  return (
+                    <tr key={r.label}>
+                      <td className="sc-lab">{r.label}</td>
+                      <td>{r.mineState ?? x(r.mine)}</td>
+                      <td>{x(r.median)}</td>
+                      <td className="sc-range">{r.eligible}</td>
+                      <td className="sc-range">{x(r.q1 ?? null)} – {x(r.q3 ?? null)}</td>
+                      {g && <td className={`sc-gap sc-gap--${g.tone}`}>
+                        {g.text.replace('the sector', 'the industry')}{r.pct !== null ? ` · ${r.pct}th percentile of ${r.eligible}` : ''}
+                      </td>}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
           <p className="sc-foot">
             Medians, not means: multiples are right-skewed, and one company on 90× would drag
             an average above anything its peers trade at.

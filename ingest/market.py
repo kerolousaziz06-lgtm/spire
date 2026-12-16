@@ -82,7 +82,7 @@ def fetch(ticker: str) -> tuple[Quote | None, str]:
         return None, f"unusable currency: {info.get('currency')!r}"
 
     note = ""
-    if shares and shares > 0:
+    if shares and shares > 0 and cap is not None:
         implied = price * shares
         drift = abs(implied - cap) / cap
         if drift > RECONCILE_TOLERANCE:
@@ -112,7 +112,19 @@ def fetch(ticker: str) -> tuple[Quote | None, str]:
         v = (v or "").strip() if isinstance(v, str) else None
         return v or None
 
-    return Quote(ticker.upper(), datetime.now(timezone.utc).date(), price, cap,
+    # The observation date is the quote's own time when Yahoo gives one
+    # (regularMarketTime, epoch seconds): a Friday close fetched on Monday
+    # is three days old, not current. Without it, the fetch date, as before.
+    # A time in the future is not believed.
+    fetched = datetime.now(timezone.utc).date()
+    t = info.get("regularMarketTime")
+    observed = fetched
+    if isinstance(t, (int, float)) and t > 0:
+        d = datetime.fromtimestamp(t, timezone.utc).date()
+        if d <= fetched:
+            observed = d
+
+    return Quote(ticker.upper(), observed, price, cap,
                  shares, beta, currency,
                  _text(info.get("sector")), _text(info.get("industry")),
                  note), "ok"

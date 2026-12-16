@@ -58,6 +58,9 @@ jobs:
       - name: Stress scenarios and retirement (Phase 3H)
         run: npm run verify:scenarios
 
+      - name: Company universe and data coverage (Phase 3I)
+        run: npm run verify:universe
+
       - name: Build
         run: npm run build
 

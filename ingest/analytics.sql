@@ -53,23 +53,35 @@ GROUP BY day
 HAVING COUNT(*) >= 20;          -- a "market" of three stocks is not one
 
 
+-- The first and last day of each ticker's series are window aggregates,
+-- computed once. They were correlated subqueries over daily_return (itself
+-- a window over price_history) evaluated for every row: quadratic in the
+-- number of price rows. Measured on the Phase 3I candidate (502 tickers,
+-- 251,463 rows) the old form ran for minutes; this one gives identical
+-- results (DATA_COVERAGE_SPEC §10.6).
 CREATE OR REPLACE VIEW company_risk AS
+WITH x AS (
+  SELECT ticker, day, close, ret,
+         MAX(day) OVER (PARTITION BY ticker)                                AS last_day,
+         MIN(day) FILTER (WHERE ret IS NOT NULL) OVER (PARTITION BY ticker) AS first_ret_day
+  FROM daily_return
+)
 SELECT
-  r.ticker,
+  x.ticker,
   COUNT(*)                                        AS trading_days,
-  MIN(r.day)                                      AS since,
-  MAX(r.day)                                      AS through,
-  STDDEV_SAMP(r.ret) * SQRT(252)                  AS annual_volatility,
+  MIN(x.day)                                      AS since,
+  MAX(x.day)                                      AS through,
+  STDDEV_SAMP(x.ret) * SQRT(252)                  AS annual_volatility,
   -- Total return over the window, annualised by its actual length rather
   -- than an assumed 252 days, so a short series is not overstated.
-  (MAX(r.close) FILTER (WHERE r.day = (SELECT MAX(day) FROM daily_return d2 WHERE d2.ticker = r.ticker))
-   / MIN(r.close) FILTER (WHERE r.day = (SELECT MIN(day) FROM daily_return d3 WHERE d3.ticker = r.ticker AND d3.ret IS NOT NULL)))
-    ^ (365.0 / NULLIF(MAX(r.day) - MIN(r.day), 0)) - 1   AS annual_return,
-  COVAR_SAMP(r.ret, m.mkt_ret) / NULLIF(VAR_SAMP(m.mkt_ret), 0) AS beta_vs_universe
-FROM daily_return r
+  (MAX(x.close) FILTER (WHERE x.day = x.last_day)
+   / MIN(x.close) FILTER (WHERE x.day = x.first_ret_day))
+    ^ (365.0 / NULLIF(MAX(x.day) - MIN(x.day), 0)) - 1   AS annual_return,
+  COVAR_SAMP(x.ret, m.mkt_ret) / NULLIF(VAR_SAMP(m.mkt_ret), 0) AS beta_vs_universe
+FROM x
 JOIN market_return m USING (day)
-WHERE r.ret IS NOT NULL
-GROUP BY r.ticker
+WHERE x.ret IS NOT NULL
+GROUP BY x.ticker
 HAVING COUNT(*) >= 120;         -- under ~6 months, vol is noise
 
 
@@ -255,6 +267,10 @@ SELECT
   CASE WHEN f.ocf_as_of = f.capex_as_of THEN f.ocf_as_of END AS cash_flow_as_of,
   CASE WHEN f.oi_as_of = f.da_as_of     THEN f.oi_as_of  END AS ebitda_as_of,
   s.equity_as_of   AS balance_as_of,
+  -- ROA's balance is total assets, which can be on a later date than
+  -- equity (filers that tag equity only at year end). Exported so the gate
+  -- recomputes ROA against the date it was actually formed on (Phase 3I).
+  s.assets_as_of,
   s.debt_as_of, s.cash_as_of,
   de.as_of         AS debt_equity_as_of,
   dc.as_of         AS ev_balance_as_of,
@@ -447,7 +463,7 @@ SELECT
   -- provenance (Phase 3B): the inputs behind each ratio, their dates and
   -- basis, and why any input is unavailable
   b.reference_date, b.flows_from, b.flows_as_of, b.net_income_as_of,
-  b.cash_flow_as_of, b.ebitda_as_of, b.balance_as_of,
+  b.cash_flow_as_of, b.ebitda_as_of, b.balance_as_of, b.assets_as_of,
   b.debt_as_of, b.cash_as_of, b.debt_equity_as_of, b.ev_balance_as_of, b.price_as_of, b.growth_as_of,
   b.gross_profit, b.gross_profit_basis, b.operating_income, b.d_and_a,
   b.ebitda, b.ocf, b.capex, b.total_assets, b.equity, b.cash, b.total_debt,

@@ -188,6 +188,28 @@ CONCEPT_SPECS: dict[str, ConceptSpec] = {
     ),
     # ---------------------------------------------------------------------
 
+    # --- Phase 3I: the two figures an effective tax rate is made of -------
+    # Neither is a CompanyInput field; mapCompany.ts pairs them into
+    # meta.tax.effectiveRate only when both share a period and basis.
+    #
+    # Pre-tax income from CONTINUING operations of the CONSOLIDATED group,
+    # before tax and before the non-controlling interests' share, which is
+    # the base the reported tax expense is levied on. The second tag is the
+    # same quantity before equity-method income; a filer uses one or the
+    # other, and the tag chosen is recorded per company.
+    # NOT ...BeforeIncomeTaxesDomestic / ...Foreign: those are the domestic
+    # or foreign PART of the total, summed only by the filer.
+    "pretax_income": ConceptSpec("USD", (
+        "us-gaap:IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
+        "us-gaap:IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments",
+    )),
+    # Total income tax expense (benefit) on continuing operations: current
+    # plus deferred. NOT CurrentIncomeTaxExpenseBenefit (the current part
+    # only) and NOT IncomeTaxesPaid / IncomeTaxesPaidNet (cash paid, a
+    # cash-flow disclosure, not the expense).
+    "income_tax_expense": ConceptSpec("USD", ("us-gaap:IncomeTaxExpenseBenefit",)),
+    # ---------------------------------------------------------------------
+
     "operating_cash_flow": ConceptSpec("USD",
         ("us-gaap:NetCashProvidedByUsedInOperatingActivities",)),
     "capex": ConceptSpec("USD", (

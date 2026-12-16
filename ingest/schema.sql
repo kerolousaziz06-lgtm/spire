@@ -25,8 +25,14 @@ CREATE TABLE IF NOT EXISTS company (
   sector     TEXT,
   industry   TEXT,
 
+  -- Other listed common-share classes of the same company (GOOG beside
+  -- GOOGL), from the registry (Phase 3I). The company has one set of
+  -- statements; these are securities, not companies.
+  other_tickers TEXT[]    NOT NULL DEFAULT '{}',
+
   updated_at TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
+ALTER TABLE company ADD COLUMN IF NOT EXISTS other_tickers TEXT[] NOT NULL DEFAULT '{}';
 
 CREATE INDEX IF NOT EXISTS company_sector_idx ON company (sector);
 
@@ -50,8 +56,12 @@ CREATE TABLE IF NOT EXISTS universe_status (
     since           DATE,
     evidence        TEXT,
     former_tickers  TEXT,
+    other_tickers   TEXT,
+    sources         TEXT,
     checked_at      DATE NOT NULL
 );
+ALTER TABLE universe_status ADD COLUMN IF NOT EXISTS other_tickers TEXT;
+ALTER TABLE universe_status ADD COLUMN IF NOT EXISTS sources TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS universe_status_cik ON universe_status (cik) WHERE cik IS NOT NULL;
 
 -- How each concept was resolved for each company (ingest/resolver.py),
@@ -339,15 +349,24 @@ CREATE TABLE IF NOT EXISTS market_data (
 
 -- Latest row per ticker, with its age exposed so a consumer cannot read
 -- the price without also being able to read how old it is.
+-- A company listed in several share classes has no single price that
+-- multiplies its share count: Yahoo's market cap for one class line may
+-- count one class or all of them, and a class price times the company's
+-- total shares is not a market cap. Until each class's price and share
+-- count are reconciled (DATA_COVERAGE_SPEC R6), market cap is withheld for
+-- them and every multiple built on it stays blank (Phase 3I).
 CREATE OR REPLACE VIEW market_latest AS
-SELECT DISTINCT ON (ticker)
-  ticker, as_of, price, market_cap, shares_outstanding, beta, currency,
+SELECT DISTINCT ON (md.ticker)
+  md.ticker, md.as_of, md.price,
+  CASE WHEN cardinality(c.other_tickers) > 0 THEN NULL ELSE md.market_cap END AS market_cap,
+  md.shares_outstanding, md.beta, md.currency,
   -- market.py stamps as_of with the UTC date, so age must be measured
   -- against the UTC date too. Comparing against CURRENT_DATE (server
   -- local) returned age_days = -1 whenever the server was behind UTC,
   -- and a negative age would have rendered as "-1 days old".
-  ((now() AT TIME ZONE 'UTC')::date - as_of) AS age_days
-FROM market_data
-ORDER BY ticker, as_of DESC;
+  ((now() AT TIME ZONE 'UTC')::date - md.as_of) AS age_days
+FROM market_data md
+LEFT JOIN company c ON c.ticker = md.ticker
+ORDER BY md.ticker, md.as_of DESC;
 
 COMMIT;

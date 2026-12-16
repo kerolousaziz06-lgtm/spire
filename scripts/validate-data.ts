@@ -49,10 +49,12 @@ function load(dir: string): Dataset {
     }
   }
   const idx = join(cdir, 'index.json');
+  const idxBody = existsSync(idx) ? JSON.parse(readFileSync(idx, 'utf8')) : null;
   return {
     universe: existsSync(join(dir, 'universe.json')) ? json('universe.json') : null,
     archive,
-    index: existsSync(idx) ? JSON.parse(readFileSync(idx, 'utf8')).tickers.map((t: { ticker: string }) => t.ticker) : null,
+    index: idxBody ? idxBody.tickers.map((t: { ticker: string }) => t.ticker) : null,
+    aliases: idxBody ? Object.fromEntries(idxBody.tickers.map((t: { ticker: string; aliases?: string[] }) => [t.ticker, t.aliases ?? []])) : null,
     screener: json('screener.json'),
     sectors: json('sectors.json'),
     growth: json('growth.json'),

@@ -30,6 +30,23 @@ Quarantine reasons:
   incomplete_history        too few facts or too short a history (the
                             shell-CIK guard)
 
+Share classes (Phase 3I). One row per company. Other listed common-share
+classes of the same CIK go in `other_tickers` (GOOG beside GOOGL): they are
+securities, not companies, so they get no financial statements of their
+own. Which classes count comes from the constituent source, never from
+every ticker SEC's map lists for the CIK (that map also lists preferred
+series and other instruments).
+
+Sources (Phase 3I). `sources` names the dated constituent lists a company
+was taken from (e.g. sp500:wikipedia@1390039731), so the published set can
+say what it is a sample of. A company stays when it leaves a source list:
+removal is a lifecycle decision with evidence, as above.
+
+Eligibility (Phase 3I, applied when a candidate registry is BUILT from a
+source list, never at run time): a company is admitted only if it files
+10-K/10-Q financial statements under US GAAP. eligibility() records why
+each excluded CIK was left out.
+
 Nothing here reclassifies a company. A missing mapping is never taken to
 mean a delisting: the run quarantines it and records the lifecycle filings
 it can see (Forms 25 and 15, 8-K items 2.01 and 3.01) as leads for review.
@@ -71,6 +88,8 @@ class Entry:
     reason: str = ""
     evidence: str = ""
     former_tickers: tuple[str, ...] = ()
+    other_tickers: tuple[str, ...] = ()   # other listed common-share classes
+    sources: tuple[str, ...] = ()         # constituent lists it came from
 
 
 @dataclass
@@ -111,11 +130,15 @@ def parse_registry(lines: list[str]) -> list[Entry]:
         raise RegistryError(f"registry needs the columns {sorted(need)}")
     out, problems = [], []
     seen_cik, seen_ticker = set(), set()
+    split = lambda v, up=True: tuple((t.strip().upper() if up else t.strip())
+                                     for t in (v or "").split(";") if t.strip())
     for i, r in enumerate(rows, start=2):
         cik, ticker, status = r["cik"].strip(), r["ticker"].strip().upper(), r["status"].strip()
-        former = tuple(t.strip().upper() for t in (r["former_tickers"] or "").split(";") if t.strip())
+        former = split(r["former_tickers"])
+        # Optional columns (Phase 3I); a pre-3I registry has neither.
+        others, sources = split(r.get("other_tickers")), split(r.get("sources"), up=False)
         e = Entry(cik, ticker, status, (r["since"] or "").strip(), (r["reason"] or "").strip(),
-                  (r["evidence"] or "").strip(), former)
+                  (r["evidence"] or "").strip(), former, others, sources)
         where = f"row {i} ({ticker or cik})"
         if not _CIK.match(cik):
             problems.append(f"{where}: CIK must be 10 digits")
@@ -134,10 +157,24 @@ def parse_registry(lines: list[str]) -> list[Entry]:
                 problems.append(f"{where}: {status if not former else 'ticker change'} needs a 'since' date")
             if not e.reason or not e.evidence:
                 problems.append(f"{where}: {status if not former else 'ticker change'} needs a reason and evidence")
+        for t in others:
+            if not _TICKER.match(t):
+                problems.append(f"{where}: bad share-class ticker {t}")
+            if t == ticker:
+                problems.append(f"{where}: {t} is the primary ticker and a share class")
+            if status != "inactive" and t in seen_ticker:
+                problems.append(f"{where}: ticker {t} listed twice")
         seen_cik.add(cik)
         if status != "inactive":
             seen_ticker.add(ticker)
+            seen_ticker.update(others)
         out.append(e)
+    # A share class listed before the company that owns it as its primary.
+    primaries = {e.ticker for e in out if e.status != "inactive"}
+    for e in out:
+        for t in e.other_tickers:
+            if e.status != "inactive" and t in primaries:
+                problems.append(f"{e.ticker}: share class {t} is another company's primary ticker")
     if problems:
         raise RegistryError("; ".join(problems))
     return out
@@ -176,7 +213,15 @@ def plan(entries: list[Entry], tmap: dict[str, str] | None) -> Plan:
                 p.settled.append(Outcome(e, "quarantined", "unmapped",
                                          f"{e.ticker} is not in SEC's ticker map"))
             continue
-        if mapped == e.cik:
+        # A share class that SEC now maps to a different company contradicts
+        # the registry's claim that it is one company: same treatment as a
+        # conflicting primary ticker.
+        moved = [t for t in e.other_tickers if tmap.get(t) not in (None, e.cik)]
+        if mapped == e.cik and moved:
+            p.settled.append(Outcome(e, "quarantined", "identity_conflict",
+                                     f"share class {', '.join(f'{t} now maps to CIK {tmap[t]}' for t in moved)}; "
+                                     f"the registry lists it under {e.cik}", e.cik))
+        elif mapped == e.cik:
             p.fetch.append(Outcome(e, "processed", cik=e.cik))
         elif mapped is not None:
             p.settled.append(Outcome(e, "quarantined", "identity_conflict",
@@ -238,3 +283,62 @@ def lifecycle_signals(submissions: dict | None, since: str = "") -> list[str]:
             seen.add(f)
             out.append(f"{f} {d} ({a})")
     return out[:6]
+
+
+# ---- Eligibility (Phase 3I) -------------------------------------------------
+#
+# Applied when a candidate registry is built from a constituent list. The
+# pipeline resolves us-gaap facts from 10-K/10-Q filings, so a company is
+# eligible only if it files them. Each rule names what it excludes and why;
+# no rule is a judgement of quality.
+#
+#   not_periodic_filer      no 10-K or 10-Q (or amendment / transition form)
+#                           in the last ELIGIBLE_RECENT_DAYS
+#   foreign_private_issuer  files 20-F or 40-F and no 10-K: IFRS or home-
+#                           country statements, out of scope (decision C2)
+#   blank_check             SIC 6770: a SPAC before its business combination
+#   investment_vehicle      SIC 6221 (commodity pools and trusts), 6189
+#                           (asset-backed issuers), 6726 (investment trusts),
+#                           or N-CSR / N-PORT filings: a fund, not an
+#                           operating company
+#   no_submissions          SEC returned no submissions record
+ELIGIBLE_RECENT_DAYS = 550        # a 10-K a year plus a late filer's margin
+PERIODIC_FORMS = frozenset({"10-K", "10-K/A", "10-Q", "10-Q/A", "10-KT", "10-KT/A", "10-QT", "10-QT/A"})
+FOREIGN_FORMS = frozenset({"20-F", "20-F/A", "40-F", "40-F/A"})
+FUND_FORMS = frozenset({"N-CSR", "N-CSRS", "N-PORT", "NPORT-P", "N-CEN"})
+EXCLUDED_SIC = {"6770": "blank_check", "6221": "investment_vehicle",
+                "6189": "investment_vehicle", "6726": "investment_vehicle"}
+ELIGIBILITY_REASONS = ("not_periodic_filer", "foreign_private_issuer", "blank_check",
+                       "investment_vehicle", "no_submissions")
+
+
+@dataclass(frozen=True)
+class Eligibility:
+    eligible: bool
+    reason: str = ""
+    detail: str = ""
+
+
+def eligibility(submissions: dict | None, today: str) -> Eligibility:
+    """Whether a CIK belongs in an operating-company universe, from its
+    SEC submissions record. `today` is YYYY-MM-DD (passed in, so tests are
+    deterministic)."""
+    if not submissions:
+        return Eligibility(False, "no_submissions", "SEC returned no submissions record")
+    sic = str(submissions.get("sic") or "")
+    if sic in EXCLUDED_SIC:
+        return Eligibility(False, EXCLUDED_SIC[sic], f"SIC {sic} ({submissions.get('sicDescription') or 'n/a'})")
+    r = (submissions.get("filings") or {}).get("recent") or {}
+    forms, dates = r.get("form") or [], r.get("filingDate") or []
+    from datetime import date as _date
+    y, m, d = (int(x) for x in today.split("-"))
+    cutoff = _date.fromordinal(_date(y, m, d).toordinal() - ELIGIBLE_RECENT_DAYS).isoformat()
+    recent = [f for f, fd in zip(forms, dates) if fd >= cutoff]
+    if any(f in FUND_FORMS for f in recent):
+        return Eligibility(False, "investment_vehicle", "files fund reports (N-CSR / N-PORT)")
+    periodic = [f for f in recent if f in PERIODIC_FORMS]
+    if periodic:
+        return Eligibility(True, "", f"{len(periodic)} periodic report(s) since {cutoff}")
+    if any(f in FOREIGN_FORMS for f in recent):
+        return Eligibility(False, "foreign_private_issuer", "files 20-F/40-F, not 10-K/10-Q")
+    return Eligibility(False, "not_periodic_filer", f"no 10-K or 10-Q filed since {cutoff}")
