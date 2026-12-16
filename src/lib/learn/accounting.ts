@@ -1,0 +1,162 @@
+// ============================================================
+// learn/accounting.ts -- contextual explanations for the Accounting Lab
+// (Phase 5D).
+//
+// Same rules as explain.ts: deterministic text from what the engine already
+// produced. Every figure is a line of the engine's report, or the change in
+// one between the report after a step and the report before it
+// (accountingLab/view.changes). Nothing here posts, replays or totals, so a
+// number in an explanation cannot disagree with the statements beside it.
+//
+// Two rules of wording: a noncash entry is never described as bringing in
+// cash, and financial distress (negative cash, a loss) is kept apart from
+// an accounting inconsistency (a failed check).
+// ============================================================
+import { account, type JournalEntry, type Report, type Transaction, type TransactionKind } from '../accounting';
+import { fmtCents, type Figures } from '../accountingLab/view';
+import type { ContextualExplanation, ExplanationKind, ExplanationPart } from './types';
+import { CONCEPTS } from './concepts';
+
+export type LabConceptId = Extract<keyof typeof CONCEPTS, `lab${string}`>;
+
+/** Every Lab idea, in the order the Concepts tab lists them. */
+export const LAB_CONCEPTS: readonly LabConceptId[] = [
+  'labDoubleEntry', 'labAccrual', 'labRecognition', 'labWorkingCapital', 'labCapex', 'labDebt',
+  'labPrepaid', 'labEquity', 'labIncomeTax', 'labCashMethods', 'labReconciliation',
+];
+
+const KIND_CONCEPT: Record<TransactionKind, LabConceptId> = {
+  issueEquity: 'labEquity', borrow: 'labDebt', repayDebt: 'labDebt', reclassifyDebt: 'labDebt',
+  accrueInterest: 'labDebt', payInterest: 'labDebt', purchaseEquipment: 'labCapex', depreciate: 'labCapex',
+  purchaseInventory: 'labWorkingCapital', paySupplier: 'labWorkingCapital', sale: 'labRecognition',
+  collectReceivable: 'labWorkingCapital', payOperatingExpense: 'labRecognition', prepayExpense: 'labPrepaid',
+  recognizePrepaid: 'labPrepaid', dividend: 'labEquity', payDividend: 'labEquity', payIncomeTax: 'labIncomeTax',
+  journal: 'labDoubleEntry',
+};
+
+export const conceptFor = (kind: TransactionKind): LabConceptId => KIND_CONCEPT[kind];
+
+const part = (kind: ExplanationKind, text: string): ExplanationPart => ({ kind, text });
+const money = (c: number) => fmtCents(c, { symbol: true });
+const signed = (c: number) => fmtCents(c, { symbol: true, signed: true });
+const move = (c: number) => `${c > 0 ? 'up' : 'down'} ${money(Math.abs(c))}`;
+
+const INCOME_LINES: [string, string][] = [
+  ['is:revenue', 'revenue'], ['is:costOfGoodsSold', 'cost of goods sold'], ['is:depreciationExpense', 'depreciation expense'],
+  ['is:operatingExpense', 'operating expense'], ['is:interestExpense', 'interest expense'], ['is:incomeTaxExpense', 'income tax expense'],
+];
+
+/** The change in each noncash add-back and working-capital line of the indirect view. */
+function bridge(delta: Figures): string[] {
+  return Object.keys(delta)
+    .filter((k) => (k.startsWith('cf-adj:') || k.startsWith('cf-wc:')) && delta[k] !== 0)
+    .map((k) => {
+      const id = k.slice(k.indexOf(':') + 1);
+      const name = id === 'accumulatedDepreciation' ? 'depreciation added back' : account(id as Parameters<typeof account>[0]).name.toLowerCase();
+      return `${name} ${signed(delta[k])}`;
+    });
+}
+
+/** Why the relationship matters, per kind (and option), in words only. */
+function why(tx: Transaction): string {
+  switch (tx.kind) {
+    case 'issueEquity': return 'Money from shareholders is equity, not revenue, so it raises cash without any profit.';
+    case 'borrow': return 'Borrowed money is owed back, so it is a liability and never revenue: cash rises while profit does not.';
+    case 'repayDebt': return 'Repaying principal returns borrowed money. It reduces what is owed and is not an expense.';
+    case 'reclassifyDebt': return 'Moving principal to current changes only when it falls due, which matters for judging near-term obligations. Nothing is paid.';
+    case 'accrueInterest': return tx.settlement === 'paid'
+      ? 'Interest is the cost of borrowing, so it is an expense when it arises, whether or not the principal moves.'
+      : 'Interest is an expense when it arises, even before it is paid; the unpaid amount is a liability.';
+    case 'payInterest': return 'The expense was recorded earlier, so paying it lowers cash and the liability without touching profit again.';
+    case 'purchaseEquipment': return tx.payment === 'credit'
+      ? 'A long-lived asset is capitalised rather than expensed. Buying it with a loan moves no cash now, so it is listed as a noncash activity.'
+      : 'A long-lived asset is capitalised rather than expensed: the cash outflow is investing, and profit is charged later through depreciation.';
+    case 'depreciate': return 'Depreciation spreads a past purchase across the periods that use it. It lowers profit and the asset’s book value, and it moves no cash.';
+    case 'purchaseInventory': return tx.payment === 'cash'
+      ? 'Goods not yet delivered to a customer are an asset, so profit does not change when they arrive, only when they are sold.'
+      : 'The goods are an asset and the unpaid bill is a liability. Profit changes only when the goods are delivered to a customer.';
+    case 'paySupplier': return 'Paying what is owed lowers cash and the liability together. The cost was already held in inventory or expensed.';
+    case 'sale': return tx.payment === 'credit'
+      ? 'Revenue counts when the goods are delivered, not when cash arrives, so profit can rise before any money comes in.'
+      : 'Revenue and the cost of the goods are recorded together, so profit shows the margin on this sale, not the cash received.';
+    case 'collectReceivable': return 'The revenue was recorded at the sale, so collecting turns a receivable into cash without new profit.';
+    case 'payOperatingExpense': return 'A cost used in this period lowers profit in this period.';
+    case 'prepayExpense': return 'Cash leaves now, but the benefit is still to come, so it is an asset rather than an expense.';
+    case 'recognizePrepaid': return 'Using a month turns part of the asset into expense, with no further cash.';
+    case 'dividend': return tx.settlement === 'paid'
+      ? 'A dividend is a return of profit to owners, taken from retained earnings, not an expense.'
+      : 'Declaring a dividend creates an obligation and lowers retained earnings. Cash moves only when it is paid, and it is not an expense.';
+    case 'payDividend': return 'The dividend was recorded when declared, so paying it lowers cash and the liability only. It is financing cash flow.';
+    case 'payIncomeTax': return 'The tax was recorded as expense when the profit arose, so paying it lowers cash and the liability, not profit.';
+    case 'journal': return 'A manual entry must still keep the books balanced: every debit has an equal credit.';
+  }
+}
+
+export function explainTransaction(tx: Transaction, delta: Figures, entries: readonly JournalEntry[], after: Report): ContextualExplanation {
+  if (entries.length === 0) return { status: 'withheld', parts: [part('state', 'This transaction’s amount is zero, so no journal entry was recorded and nothing changed.')] };
+  const parts: ExplanationPart[] = [];
+  const ni = delta['is=netIncome'] ?? 0;
+  const cash = delta['bs:cash'] ?? 0;
+  const assets = delta['bs=totalAssets'] ?? 0;
+  const liab = delta['bs=totalLiabilities'] ?? 0;
+  const equity = delta['bs=totalEquity'] ?? 0;
+  parts.push(part('result', `Total assets ${assets ? move(assets) : 'unchanged'}, liabilities ${liab ? move(liab) : 'unchanged'}, equity ${equity ? move(equity) : 'unchanged'}. ${cash ? `Cash ${move(cash)}.` : 'No cash moved.'}`));
+
+  const lines = INCOME_LINES.filter(([k]) => (delta[k] ?? 0) !== 0).map(([k, n]) => `${n} ${signed(delta[k])}`);
+  parts.push(part('driver', ni !== 0 ? `Net income ${move(ni)}, from ${lines.join(', ')}.`
+    : lines.length ? `Net income is unchanged: ${lines.join(', ')} offset each other.` : 'No income statement line changed, so net income is unchanged.'));
+
+  const flows = entries.flatMap((e) => e.lines.filter((l) => l.cashFlow).map((l) => l.cashFlow!));
+  const br = bridge(delta);
+  if (flows.length) parts.push(part('driver', `Cash on the cash flow statement: ${cash ? signed(cash) : 'no net change'}.`));
+  if (br.length) parts.push(part('driver', `The indirect view reconciles net income to cash from operations through: ${br.join(', ')}.`));
+  if ((delta['cf-adj:accumulatedDepreciation'] ?? 0) > 0) {
+    parts.push(part('assumption', 'Adding depreciation back does not bring in cash: it reverses an expense that used none this period.'));
+  }
+  if (tx.kind !== 'payIncomeTax' && (delta['is:incomeTaxExpense'] ?? 0) !== 0) {
+    parts.push(part('assumption', `Income tax expense ${signed(delta['is:incomeTaxExpense'])} is an accounting charge recalculated for the year: cash for tax moves only when tax is paid.`));
+  }
+  parts.push(part('matters', why(tx)));
+  parts.push(...healthParts(after));
+  return { status: 'explained', parts };
+}
+
+/** Distress (a fact about the business) kept apart from inconsistency (a fault in the books). */
+function healthParts(r: Report): ExplanationPart[] {
+  const failing = r.invariants.filter((i) => !i.ok).length;
+  const cash = r.balanceSheet.assets.find((l) => l.key === 'cash')?.amount ?? 0;
+  const signs: string[] = [];
+  if (cash < 0) signs.push(`cash is ${money(cash)}`);
+  if (r.balanceSheet.totalEquity < 0) signs.push(`equity is ${money(r.balanceSheet.totalEquity)}`);
+  if (r.incomeStatement.netIncome < 0) signs.push(`the year shows a loss of ${money(-r.incomeStatement.netIncome)}`);
+  if (failing) return [part('assumption', `${failing} of ${r.invariants.length} accounting checks fail: that is an inconsistency in the books, whatever the business is doing.`)];
+  if (!signs.length) return [];
+  return [part('assumption', `Financial distress is not an accounting error: ${signs.join(' and ')}, and all ${r.invariants.length} checks still hold.`)];
+}
+
+export function explainOpening(r: Report): ContextualExplanation {
+  const b = r.balanceSheet;
+  return { status: 'explained', parts: [
+    part('result', `Assets ${money(b.totalAssets)} = liabilities ${money(b.totalLiabilities)} + equity ${money(b.totalEquity)}.`),
+    part('matters', 'Each later transaction moves at least two lines so this stays equal; profit reaches equity through retained earnings.'),
+    ...healthParts(r),
+  ] };
+}
+
+export function explainCashMethods(r: Report): ContextualExplanation {
+  const c = r.cashFlow;
+  return { status: 'explained', parts: [
+    part('result', `Cash from operations is ${money(c.operatingIndirect.total)} by the indirect view and ${money(c.operatingDirect.total)} by the direct view.`),
+    part('driver', `The indirect view starts from net income of ${money(c.operatingIndirect.netIncome)} and adjusts for noncash items and working-capital changes.`),
+    part('matters', 'Matching totals show the two views describe the same cash, one by receipts and payments and the other by reconciling profit.'),
+  ] };
+}
+
+export function explainReconciliation(r: Report): ContextualExplanation {
+  const failing = r.invariants.filter((i) => !i.ok).length;
+  const health = healthParts(r);
+  return { status: 'explained', parts: [
+    part('result', failing ? `${failing} of ${r.invariants.length} checks fail.` : `All ${r.invariants.length} checks hold.`),
+    ...(health.length ? health : [part('interpretation', 'Nothing here can indicate distress so far: cash and equity are not negative and there is no loss.')]),
+  ] };
+}

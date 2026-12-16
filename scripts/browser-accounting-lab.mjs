@@ -1,34 +1,47 @@
 // ============================================================
 // browser-accounting-lab.mjs -- drive the Accounting Lab in a real browser.
 //
-//   npm run dev -- --port 5179        (in another terminal)
-//   node scripts/browser-accounting-lab.mjs [http://localhost:5179]
+//   npm run build && npm run browser:accounting-lab   (serves dist/ itself)
+//   node scripts/browser-accounting-lab.mjs http://localhost:5179   (against a dev server)
 //
-// Local only: it needs a Chrome installation (CHROME_PATH, or the usual
-// macOS / Linux locations) and a running dev server. It is not part of CI:
-// TESTING_STRATEGY.md lists browser tests in CI as needing approval.
+// Chrome: CHROME_PATH (CI sets it to the build pinned by puppeteer-core,
+// see scripts/browser-install.mjs), or a local installation.
 //
-// It types a full business year into the forms the way a student would
-// (debt, equipment, prepaid, inventory, credit sales, collections,
-// depreciation, interest, reclassification, repayment, dividends and tax),
-// then checks the screen against figures derived by hand in
-// ACCOUNTING_LAB_SPEC.md §11.9, and exercises refusal, undo and redo,
-// selecting an earlier step, the direct method, reload persistence,
-// saved scenarios, reset and a manual journal entry.
+// Every request to anywhere but the server under test is blocked and
+// reported as a failure, so a run cannot depend on the network. On failure
+// the screenshot, page HTML and console log are written to ARTIFACT_DIR
+// (default browser-artifacts/); CI uploads them.
+//
+// It types a full business year into the forms the way a student would,
+// checks the screen against figures derived by hand in
+// ACCOUNTING_LAB_SPEC.md §11.9, exercises refusal, undo and redo,
+// persistence, scenarios, reset and a manual entry, then the optional
+// explanations and experiments (§13).
 // ============================================================
 import puppeteer from 'puppeteer-core';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { preview } from 'vite';
 import { join } from 'node:path';
 
-const BASE = process.argv[2] ?? 'http://localhost:5179';
+const ARTIFACTS = process.env.ARTIFACT_DIR ?? 'browser-artifacts';
 const SHOTS = process.env.SHOT_DIR ?? null;
+let server = null;
+let BASE = process.argv[2];
+if (!BASE) {
+  if (!existsSync('dist/index.html')) { console.error('No dist/: run `npm run build` first, or pass the URL of a running server.'); process.exit(2); }
+  server = await preview({ preview: { port: 4179, strictPort: false, host: '127.0.0.1' } });
+  BASE = server.resolvedUrls.local[0];
+}
+const ORIGIN = new URL(BASE).origin;
 const CHROME = [process.env.CHROME_PATH, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium-browser', '/usr/bin/chromium']
   .find((p) => p && existsSync(p));
 if (!CHROME) { console.error('No Chrome found. Set CHROME_PATH.'); process.exit(2); }
 
-let passed = 0, failed = 0;
+let passed = 0, failed = 0, section = 'start';
+const failures = [];
+const log = (title) => { section = title; console.log(title); };
 const check = (name, ok, detail = '') => {
-  if (ok === true) passed++; else failed++;
+  if (ok === true) passed++; else { failed++; failures.push({ section, name, detail: String(detail) }); }
   console.log(`  ${ok === true ? 'PASS' : 'FAIL'}  ${name}${ok === true || !detail ? '' : `   [${detail}]`}`);
 };
 
@@ -38,6 +51,18 @@ await page.setViewport({ width: 1440, height: 900 });
 const consoleErrors = [];
 page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
 page.on('pageerror', (e) => consoleErrors.push(String(e)));
+const external = [];
+await page.setRequestInterception(true);
+page.on('request', (r) => {
+  const u = r.url();
+  if (u.startsWith('data:') || u.startsWith('blob:') || new URL(u).origin === ORIGIN) r.continue();
+  else { external.push(u); r.abort(); }
+});
+const save = async (name) => {
+  mkdirSync(ARTIFACTS, { recursive: true });
+  await page.screenshot({ path: join(ARTIFACTS, `${name}.png`), fullPage: true }).catch(() => {});
+  writeFileSync(join(ARTIFACTS, `${name}.html`), await page.content().catch(() => ''));
+};
 const shot = async (name) => { if (SHOTS) { mkdirSync(SHOTS, { recursive: true }); await page.screenshot({ path: join(SHOTS, `${name}.png`), fullPage: true }); } };
 
 // ---- helpers (all through the visible controls)
@@ -108,7 +133,7 @@ try {
   await page.reload({ waitUntil: 'networkidle0' });
   await openLab();
   check('the sidebar lists the Accounting Lab beside the other modules', !!(await page.$('nav[aria-label="Main navigation"] button[aria-label="Accounting Lab"]')));
-  console.log('Opening');
+  log('Opening');
   check('the Lab opens on the simple company: assets $100,000.00 = liabilities $0.00 + equity $100,000.00',
     /Assets \$100,000\.00 = Liabilities \$0\.00 \+ Equity \$100,000\.00/.test(await status()));
   check('12 of 12 checks hold at the opening', (await status()).includes('12 of 12 checks hold'));
@@ -119,7 +144,7 @@ try {
   check('turning income tax on shows the 25% rate', (await page.$eval('.al-tax-rate input', (e) => e.value)) === '25');
 
   // ---- the integrated year (ACCOUNTING_LAB_SPEC §11.9), typed into the forms
-  console.log('A business year through the forms');
+  log('A business year through the forms');
   await step('borrow', async () => { await kind('borrow'); await type('Amount borrowed', 60000); await choose('Noncurrent'); await type('Annual interest rate', 10); });
   await step('equipment', async () => { await kind('purchaseEquipment'); await type('Cost', 48000); await type('Expected value', 0); await type('Useful life', 4); await choose('Cash now'); });
   await step('prepay', async () => { await kind('prepayExpense'); await type('Cash paid', 6000); await type('Months it covers', 12); });
@@ -168,7 +193,7 @@ try {
   await shot('02-direct');
 
   // ---- a refused transaction changes nothing
-  console.log('Refusal');
+  log('Refusal');
   const beforeRefusal = await status();
   await kind('collectReceivable'); await type('Cash collected', 20000);
   const refused = await submit();
@@ -177,7 +202,7 @@ try {
   await shot('03-refused');
 
   // ---- selecting an earlier step shows that position and its change
-  console.log('Selecting a step');
+  log('Selecting a step');
   const items = await page.$$('.al-history-item');
   await items[8].click(); // #8 depreciation
   await page.waitForFunction(() => document.querySelector('.al-statusbar')?.textContent.includes('after #8'));
@@ -188,7 +213,7 @@ try {
   await clickButton('Show the latest position');
 
   // ---- undo, redo
-  console.log('Undo and redo');
+  log('Undo and redo');
   await clickButton('Undo');
   check('undo removes the last transaction (16 → 15)', (await historyCount()) === 16);
   await clickButton('Redo');
@@ -204,7 +229,7 @@ try {
   check('Ctrl Z inside a number field is left to the field (no transaction undone)', (await historyCount()) === 17);
 
   // ---- persistence across reload
-  console.log('Persistence');
+  log('Persistence');
   await page.reload({ waitUntil: 'networkidle0' });
   await openLab();
   check('after a reload the year is still there: 16 transactions, same totals',
@@ -215,7 +240,7 @@ try {
   check('a corrupted stored document falls back to the simple company with a notice', /Assets \$100,000\.00/.test(await status()) && (await historyCount()) === 1 && (await page.content()).includes('could not be restored'));
 
   // ---- scenarios: rebuild quickly, save, reset, load
-  console.log('Saved scenarios');
+  log('Saved scenarios');
   await step('equity', async () => { await kind('issueEquity'); await type('Cash raised', 25000); });
   await clickButton('Scenarios');
   await page.type('#al-scenarios input[type=text]', 'Raised 25k');
@@ -227,7 +252,7 @@ try {
   check('loading the scenario restores its transaction', (await historyCount()) === 2 && /Assets \$125,000\.00/.test(await status()));
 
   // ---- the sample business and a linked opening record
-  console.log('Sample business and manual entry');
+  log('Sample business and manual entry');
   const tabs = await page.$$('[role=tab]');
   for (const t of tabs) if ((await t.evaluate((e) => e.textContent)) === 'Opening position') await t.click();
   const sampleBtns = await page.$$('button');
@@ -249,7 +274,7 @@ try {
   await shot('05-sample-manual');
 
   // ---- keyboard and layout
-  console.log('Keyboard and layout');
+  log('Keyboard and layout');
   const firstTab = await page.$('[role=tab]');
   await firstTab.focus(); await page.keyboard.press('ArrowRight');
   check('arrow keys move between detail tabs', await page.evaluate(() => document.activeElement?.getAttribute('role') === 'tab' && document.activeElement.textContent === 'Records'));
@@ -258,13 +283,118 @@ try {
   check('on a 390px-wide screen the page does not scroll sideways', overflow <= 1, `overflow ${overflow}px`);
   await shot('06-mobile');
 
+  // ---- optional explanations (ACCOUNTING_LAB_SPEC §13)
+  log('Explanations');
+  await page.setViewport({ width: 1440, height: 900 });
+  await page.evaluate(() => localStorage.clear());
+  await page.reload({ waitUntil: 'networkidle0' });
+  await openLab();
+  const openCount = () => page.$$eval('.al .lx-trigger[aria-expanded="true"]', (x) => x.length);
+  check('no explanation opens by itself', (await openCount()) === 0 && !(await page.$('.al .lx-body')));
+  await step('equipment', async () => { await kind('purchaseEquipment'); await type('Cost', 36000); await type('Expected value', 6000); await type('Useful life', 5); await choose('Cash now'); });
+  await step('depreciate', async () => { await kind('depreciate'); await type('Months of use', 12); });
+  const trigger = async (label) => {
+    for (const b of await page.$$('.al .lx-trigger')) if ((await b.evaluate((e) => e.textContent.replace(/^[+−]/, '').trim())) === label) return b;
+    throw new Error(`no explanation "${label}"`);
+  };
+  const why = await trigger('Why did it change?');
+  await why.focus();
+  await page.keyboard.press('Enter');
+  const whyText = await text('.al-change .lx-body');
+  check('"Why did it change?" opens with the keyboard and shows what changed, the driver and why it matters',
+    whyText.includes('Net income down $6,000.00') && whyText.includes('No cash moved.') && whyText.includes('What drove it') && whyText.includes('Why it matters'), whyText.slice(0, 300));
+  check('it says the depreciation add-back brings in no cash', whyText.includes('Adding depreciation back does not bring in cash'));
+  await page.keyboard.press('Escape');
+  check('Escape closes it and keeps focus on the button', (await openCount()) === 0 && (await page.evaluate(() => document.activeElement?.classList.contains('lx-trigger'))));
+  await (await trigger('Direct and indirect cash flow')).click();
+  const methods = await text('.al-main > .lx .lx-body');
+  check('the cash-method explanation quotes the engine: 0.00 by both views', methods.includes('$0.00 by the indirect view and $0.00 by the direct'), methods.slice(0, 200));
+  for (const t of await page.$$('[role=tab]')) if ((await t.evaluate((e) => e.textContent)) === 'Concepts') await t.click();
+  check('the Concepts tab offers eleven ideas, all closed', (await page.$$('.al-concepts .lx-trigger')).length === 11 && !(await page.$('.al-concepts .lx-body')));
+  await (await trigger('Capital expenditure and depreciation')).click();
+  check('opening one shows its fields', (await text('.al-concepts')).includes('Where the usual reading stops'));
+  await step('overspend', async () => { await kind('payOperatingExpense'); await type('Expense paid', 200000); });
+  for (const t of await page.$$('[role=tab]')) if ((await t.evaluate((e) => e.textContent)) === 'Checks') await t.click();
+  await (await trigger('Distress or an accounting error?')).click();
+  const distress = await text('.al-details .lx-body');
+  check('negative cash is called distress, not an accounting error, with all 12 checks holding',
+    distress.includes('Financial distress is not an accounting error') && distress.includes('all 12 checks still hold') && (await status()).includes('12 of 12 checks hold'), distress.slice(0, 300));
+  await shot('07-explanations');
+
+  // ---- experiments
+  log('Experiments');
+  const tryIt = async (title) => { await page.click(`button[aria-label="Try: ${title}"]`); };
+  // A suggestion fills the form in an effect after the click, so wait until
+  // the form has stopped changing before typing or submitting.
+  const settle = () => page.evaluate(async () => {
+    const snap = () => document.querySelector('.al-form').innerHTML + document.querySelector('.al-form select').value;
+    let prev = null;
+    for (let i = 0; i < 50; i++) {
+      await new Promise((r) => setTimeout(r, 60));
+      const now = snap();
+      if (now === prev) return;
+      prev = now;
+    }
+  });
+  const fillStep = async (label) => { await clickButton(`Fill in: ${label}`); await settle(); };
+  await clickButton('Experiments');
+  const before = await status();
+  await tryIt('The depreciation effect');
+  check('starting an experiment over work asks first', !!(await page.$('.al-exp-confirm')) && (await status()) === before);
+  await clickButton('Keep my business');
+  check('declining keeps the business as it was', !(await page.$('.al-exp-confirm')) && (await status()) === before && (await historyCount()) === 4);
+  await tryIt('The depreciation effect');
+  await clickButton('Replace and start');
+  check('confirming replaces it with the experiment’s opening', (await historyCount()) === 1 && /Assets \$100,000\.00/.test(await status()));
+  check('the experiment records nothing by itself', (await historyCount()) === 1);
+  await clickButton('Leave experiment');
+  await clickButton('Reset to opening').catch(() => {});
+
+  const play = async (title, steps, expect) => {
+    await tryIt(title);
+    if (await page.$('.al-exp-confirm')) await clickButton('Replace and start');
+    for (const label of steps) { await fillStep(label); const r = await submit(); check(`${title}: “${label}” fills the form and is accepted`, r.ok, r.text); }
+    const st = await status();
+    check(`${title}: ${expect.name}`, expect.re.test(st) && st.includes('12 of 12 checks hold'), st);
+    await clickButton('Leave experiment');
+  };
+  await play('Profitable but cash-poor', ['Stock up on account', 'Make a credit sale', 'Pay the supplier', 'Pay running costs', 'Collect part of the money'],
+    { name: 'assets 40,000.00 = equity 40,000.00 (profit 10,000 on 30,000 of shares)', re: /Assets \$40,000\.00 = Liabilities \$0\.00 \+ Equity \$40,000\.00/ });
+  await play('The depreciation effect', ['Buy equipment', 'Record a year of depreciation'],
+    { name: 'assets 94,000.00 after 6,000.00 of depreciation', re: /Assets \$94,000\.00/ });
+  await play('Borrowing isn’t revenue', ['Borrow', 'Record a year of interest', 'Pay the interest', 'Repay part of the loan'],
+    { name: 'debt 40,000.00, equity 96,000.00', re: /Liabilities \$40,000\.00 \+ Equity \$96,000\.00/ });
+  await play('Pay now, expense later', ['Pay for cover in advance', 'Use three months', 'Use the rest'],
+    { name: 'equity 88,000.00 once all of it is expensed', re: /Equity \$88,000\.00/ });
+  await play('Where did the profits go?', ['Buy stock for cash', 'Make a cash sale', 'Declare a dividend', 'Pay the dividend'],
+    { name: 'assets 112,000.00, no dividend owed', re: /Assets \$112,000\.00 = Liabilities \$0\.00/ });
+  await shot('08-experiments');
+
+  // Assumptions stay the student's: change the dividend and the suggestion follows.
+  await tryIt('Where did the profits go?');
+  await clickButton('Replace and start');
+  for (const label of ['Buy stock for cash', 'Make a cash sale']) { await fillStep(label); await submit(); }
+  await fillStep('Declare a dividend'); await type('Dividend', 5000); await submit();
+  await fillStep('Pay the dividend');
+  check('a changed dividend is what the payment step suggests', (await (await field('Cash paid')).$eval('input', (e) => e.value)) === '5,000');
+  await clickButton('Leave experiment');
+
+  log('Isolation and errors');
+  check('nothing was requested from outside the server under test', external.length === 0, external.slice(0, 3).join(' '));
   check('no console errors during the whole session', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));
 } catch (e) {
   failed++;
-  console.error('ABORTED:', e);
-  await shot('error');
+  failures.push({ section, name: 'aborted', detail: String(e) });
+  console.error('ABORTED in', section, e);
 } finally {
+  if (failed > 0) await save('failure');
+  if (failed > 0) {
+    writeFileSync(join(ARTIFACTS, 'console.log'), [...consoleErrors, ...external.map((u) => `blocked ${u}`)].join('\n'));
+    console.log(`\nFailures (artifacts in ${ARTIFACTS}/):`);
+    for (const f of failures) console.log(`  [${f.section}] ${f.name}${f.detail ? `: ${f.detail}` : ''}`);
+  }
   await browser.close();
+  await server?.close();
 }
 console.log(`\nbrowser checks ${passed + failed}   passed ${passed}   failed ${failed}`);
 process.exit(failed === 0 ? 0 : 1);

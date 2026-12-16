@@ -38,9 +38,11 @@ type Props = {
   onCancelEdit: () => void;
   advanced: boolean;
   onAdvanced: (on: boolean) => void;
+  /** An experiment's suggestion: fills the form; it records nothing. `n` changes on each request. */
+  prefill?: { kind: TransactionKind; values: FormValues; n: number } | null;
 };
 
-export function TransactionForm({ doc, report, editing, nextId, onSubmit, onCancelEdit, advanced, onAdvanced }: Props) {
+export function TransactionForm({ doc, report, editing, nextId, onSubmit, onCancelEdit, advanced, onAdvanced, prefill }: Props) {
   const uid = useId();
   const [kind, setKind] = useState<TransactionKind>('issueEquity');
   const [values, setValues] = useState<FormValues>(kindSpec('issueEquity').defaults);
@@ -61,6 +63,13 @@ export function TransactionForm({ doc, report, editing, nextId, onSubmit, onCanc
     } else setValues(fromTransaction(editing.tx));
     setMessages([]);
   }, [editing?.index, editing?.tx.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!prefill) return;
+    setKind(prefill.kind);
+    setValues(prefill.values);
+    setMessages([]);
+  }, [prefill?.n]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function chooseKind(k: TransactionKind) {
     setKind(k);

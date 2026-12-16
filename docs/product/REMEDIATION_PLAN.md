@@ -386,7 +386,8 @@ Split into independent pieces:
 - **Dependencies:** Phase 3 (content standard), 4a (scenario store), approval of the Lab's open questions.
 - **Done when:** every transaction passes the invariant tests (ACCOUNTING_LAB_SPEC §8).
 - **Status (Phase 5A): core engine done.** Journal-driven engine in `src/lib/accounting/` with the foundational transaction set, all three statements, retained earnings reconciliation, invariants after every accepted transaction, rejection without side effects, and replay (`verify:accounting`, 249 assertions, in CI). As built: ACCOUNTING_LAB_SPEC §10. - **Status (Phase 5B): transaction mechanics done.** The full transaction catalogue with linked asset, loan, prepayment and dividend records that reconcile to the ledger (a twelfth invariant), current and noncurrent debt, interest with its disclosed basis, prepaid recognition, dividend declaration and payment, tax payment with the recoverable excess, explicit opening equity adjustments, strictly validated raw entries, and available-balance rules that reject over-collection, overselling, overpayment and excess depreciation (`verify:accounting`, 388 assertions, in CI). As built, with the approved decisions, the conflicts reported and the remaining limitations: ACCOUNTING_LAB_SPEC §11.
-- **Status (Phase 5C): interactive Lab done.** The Accounting Lab module (sidebar and landing page): sample and editable opening positions, plain-language forms for all 19 transaction kinds with linked records, refusals that leave the business unchanged, live statements with before/change/after columns and both cash flow methods, journal and records with reconciliation, the 12 checks, undo/redo, reset, saved scenarios (E5 envelope, validated on load) and an advanced manual entry; the engine remains the only source of figures (`verify:accounting-lab`, 204 assertions, in CI; a local browser script). C2, C5/C6 and the interest-principal basis are shown as sandbox policies. As built: ACCOUNTING_LAB_SPEC §12. Not started: comprehensive explanations and guided experiments (Phase 5D).
+- **Status (Phase 5C): interactive Lab done.** The Accounting Lab module (sidebar and landing page): sample and editable opening positions, plain-language forms for all 19 transaction kinds with linked records, refusals that leave the business unchanged, live statements with before/change/after columns and both cash flow methods, journal and records with reconciliation, the 12 checks, undo/redo, reset, saved scenarios (E5 envelope, validated on load) and an advanced manual entry; the engine remains the only source of figures (`verify:accounting-lab`, 204 assertions, in CI; a local browser script). C2, C5/C6 and the interest-principal basis are shown as sandbox policies. As built: ACCOUNTING_LAB_SPEC §12. Explanations and experiments followed in Phase 5D.
+- **Status (Phase 5D): education and verification done.** Optional explanations for eleven accounting ideas, five optional editable experiments, and browser checks in CI (ACCOUNTING_LAB_SPEC §13).
 
 ### Phase 6: Cross-module experiences
 
@@ -400,6 +401,19 @@ Split into independent pieces:
 - **Why last:** layout should be designed around corrected content and complete functionality.
 - **Dependencies:** Phases 1–6.
 - **Done when:** defined by the redesign brief (not in scope here). Browser tests from earlier phases must keep passing.
+
+#### Financial Motion (approved design concept, not implemented)
+
+Recorded in Phase 5D for Phase 7. It applies across modules (PRODUCT_SPEC §5.1):
+
+- Smooth transitions between numbers.
+- Temporary highlights on the financial values affected.
+- Signed changes relative to an explicit comparison baseline that the screen names.
+- Connected visual movement across the financial statements.
+- Use beyond the Accounting Lab, across modules.
+- Stable numerical widths, and reduced-motion accessibility (`prefers-reduced-motion`).
+- Direction of change shown separately from whether the change is desirable.
+- Previews of a transaction and slider movements must never post a journal entry.
 
 ## G. Backlog found during implementation
 
@@ -530,7 +544,7 @@ Issues found while doing a phase, outside that phase's scope. Each item names th
 - *Phase 5C:* the tax receivable (C2) and the period rules (C5, C6) were approved as sandbox policies, and the interest-principal assumption is disclosed on the interest form, in the Records tab and in Assumptions (ACCOUNTING_LAB_SPEC §12.3).
 
 **Found in Phase 5C (Accounting Lab interface):**
-- **Browser tests in CI:** the Lab has a local puppeteer script (35 checks) that is not in CI; adding it needs the approval in TESTING_STRATEGY §2.
+- **Browser tests in CI:** approved and added in Phase 5D (the `browser` job).
 - **Undo history** is in memory only; the document itself persists.
 - **Phone width:** usable, but every panel stacks in one long column.
 

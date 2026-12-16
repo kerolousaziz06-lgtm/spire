@@ -19,27 +19,32 @@
 // and redo history lives there too, in memory.
 // ============================================================
 import { useMemo, useState, type KeyboardEvent } from 'react';
-import { stateAt, type OpeningPosition, type Transaction } from '../lib/accounting';
+import { stateAt, type OpeningPosition, type Transaction, type TransactionKind } from '../lib/accounting';
 import {
   addTransaction, changeOpening, changeSettings, changes, commit, fmtCents, loadScenario, moveTransaction,
   nextTransactionId, redo, refusalMessages, removeTransaction, replaceTransaction, resetTransactions, runOf,
-  saveScenario, renameScenario, deleteScenario, undo, describe,
-  type ActionResult, type LabDocument, type LabScenario, type LabSession,
+  saveScenario, renameScenario, deleteScenario, undo, describe, fillStep,
+  type ActionResult, type Experiment, type ExperimentStep, type FormValues, type LabDocument, type LabScenario, type LabSession,
 } from '../lib/accountingLab';
 import { NumericInput } from '../components/NumericInput';
 import { fractionBetween } from '../lib/numberInput';
 import { TransactionForm } from '../components/accounting/TransactionForm';
 import { BalanceSheet, CashFlowStatement, IncomeStatement, type CashMethod, type StatementView } from '../components/accounting/Statements';
-import { AssumptionsPanel, ChangeSummary, ChecksPanel, History, JournalPanel, RecordsPanel } from '../components/accounting/LabPanels';
+import { AssumptionsPanel, ChangeSummary, ChecksPanel, ConceptsPanel, History, JournalPanel, RecordsPanel } from '../components/accounting/LabPanels';
+import { Experiments } from '../components/accounting/Experiments';
+import { Explain } from '../components/learn/Explain';
+import { CONCEPTS } from '../lib/learn/concepts';
+import { explainCashMethods } from '../lib/learn/accounting';
 import { OpeningEditor } from '../components/accounting/OpeningEditor';
 import { ScenarioPanel } from '../components/accounting/ScenarioPanel';
 import './AccountingLab.css';
 
-type Tab = 'journal' | 'records' | 'checks' | 'assumptions' | 'opening';
+type Tab = 'journal' | 'records' | 'checks' | 'concepts' | 'assumptions' | 'opening';
 const TABS: { id: Tab; label: string }[] = [
   { id: 'journal', label: 'Journal' },
   { id: 'records', label: 'Records' },
   { id: 'checks', label: 'Checks' },
+  { id: 'concepts', label: 'Concepts' },
   { id: 'assumptions', label: 'Assumptions' },
   { id: 'opening', label: 'Opening position' },
 ];
@@ -70,6 +75,10 @@ export function AccountingLab({ session, onSession, scenarios, onScenarios, drop
   const [advanced, setAdvanced] = useState(false);
   const [banner, setBanner] = useState<Banner>(null);
   const [scenariosOpen, setScenariosOpen] = useState(false);
+  const [experimentsOpen, setExperimentsOpen] = useState(false);
+  const [experimentId, setExperimentId] = useState<string | null>(null);
+  const [experimentNote, setExperimentNote] = useState<string | null>(null);
+  const [prefill, setPrefill] = useState<{ kind: TransactionKind; values: FormValues; n: number } | null>(null);
 
   const step = selected === null ? n : Math.min(selected, n);
   const after = stateAt(run, step).report;
@@ -140,6 +149,19 @@ export function AccountingLab({ session, onSession, scenarios, onScenarios, drop
     return r;
   }
 
+  function startExperiment(e: Experiment) {
+    onSession(commit(session, e.start));
+    setExperimentId(e.id); setExperimentNote(null); setSelected(null); setEditing(null); setPrefill(null);
+    setBanner({ kind: 'info', title: `Experiment: ${e.title}`, messages: ['Undo returns to what you had.'] });
+  }
+
+  function fill(s: ExperimentStep) {
+    const r = fillStep(s, run.final.report, doc);
+    if (!r.ok) { setExperimentNote(r.reason); return; }
+    setExperimentNote(null); setSelected(null); setEditing(null);
+    setPrefill((p) => ({ kind: s.kind, values: r.values, n: (p?.n ?? 0) + 1 }));
+  }
+
   function onKey(e: KeyboardEvent<HTMLDivElement>) {
     const t = e.target as HTMLElement;
     if (/^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName)) return;
@@ -168,6 +190,7 @@ export function AccountingLab({ session, onSession, scenarios, onScenarios, drop
           <button type="button" className="al-btn" onClick={() => travel(undo(session))} disabled={session.past.length === 0} title="Undo (Ctrl or ⌘ Z)">Undo</button>
           <button type="button" className="al-btn" onClick={() => travel(redo(session))} disabled={session.future.length === 0} title="Redo (Shift Ctrl or ⌘ Z)">Redo</button>
           <button type="button" className="al-btn" onClick={reset} disabled={n === 0}>Reset to opening</button>
+          <button type="button" className="al-btn" aria-expanded={experimentsOpen} aria-controls="al-experiments" onClick={() => setExperimentsOpen((o) => !o)}>Experiments</button>
           <button type="button" className="al-btn" aria-expanded={scenariosOpen} aria-controls="al-scenarios" onClick={() => setScenariosOpen((o) => !o)}>Scenarios{scenarios.length ? ` (${scenarios.length})` : ''}</button>
         </div>
       </header>
@@ -228,18 +251,25 @@ export function AccountingLab({ session, onSession, scenarios, onScenarios, drop
         </section>
       )}
 
+      {experimentsOpen && (
+        <section id="al-experiments" className="al-card" aria-label="Experiments">
+          <Experiments doc={doc} report={run.final.report} opening={stateAt(run, 0).report} activeId={experimentId} message={experimentNote}
+            onStart={startExperiment} onLeave={() => { setExperimentId(null); setExperimentNote(null); setPrefill(null); }} onFill={fill} />
+        </section>
+      )}
+
       <div className="al-layout">
         <aside className="al-side">
           <TransactionForm
             doc={doc} report={formReport} editing={editingTx} nextId={nextTransactionId(doc)}
-            onSubmit={submit} onCancelEdit={() => setEditing(null)} advanced={advanced} onAdvanced={setAdvanced}
+            onSubmit={submit} onCancelEdit={() => setEditing(null)} advanced={advanced} onAdvanced={setAdvanced} prefill={prefill}
           />
           <History doc={doc} step={step} onSelect={(k) => setSelected(k === n ? null : k)} onEdit={(i) => { setEditing(i); setSelected(i + 1); }}
             onDelete={remove} onMove={move} editingIndex={editingTx?.index ?? null} />
         </aside>
 
         <div className="al-main">
-          <ChangeSummary doc={doc} step={step} record={record} delta={delta} latest={step === n} onLatest={() => setSelected(null)} />
+          <ChangeSummary doc={doc} step={step} record={record} delta={delta} latest={step === n} onLatest={() => setSelected(null)} report={after} />
 
           <div className="al-viewbar" role="group" aria-label="Statement view">
             <div className="al-seg" role="radiogroup" aria-label="Cash flow method">
@@ -253,6 +283,8 @@ export function AccountingLab({ session, onSession, scenarios, onScenarios, drop
             <label className="al-toggle"><input type="checkbox" checked={showBefore} onChange={(e) => setShowBefore(e.target.checked)} disabled={step === 0} /> Show before</label>
             <label className="al-toggle"><input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} /> Show zero lines</label>
           </div>
+
+          <Explain concept={CONCEPTS.labCashMethods} context={explainCashMethods(after)} trigger="Direct and indirect cash flow" />
 
           <div className={`al-statements${showBefore && step > 0 ? ' is-wide' : ''}`}>
             <IncomeStatement v={view} />
@@ -273,6 +305,7 @@ export function AccountingLab({ session, onSession, scenarios, onScenarios, drop
               {tab === 'journal' && <JournalPanel report={after} doc={doc} />}
               {tab === 'records' && <RecordsPanel report={after} doc={doc} />}
               {tab === 'checks' && <ChecksPanel report={after} />}
+              {tab === 'concepts' && <ConceptsPanel />}
               {tab === 'assumptions' && <AssumptionsPanel doc={doc} />}
               {tab === 'opening' && <OpeningEditor doc={doc} onApply={applyOpening} onLoadSample={loadSample} />}
             </div>

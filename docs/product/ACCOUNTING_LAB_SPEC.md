@@ -1,6 +1,6 @@
 # Accounting Lab proposal
 
-**Status:** Phase 2 proposal, approved. **Phase 5A: the core engine is implemented** (`src/lib/accounting/`, tests `npm run verify:accounting`); the as-built rules are in §10. **Phase 5B: the transaction catalogue (§5) is implemented** with linked asset, loan, prepayment and dividend records, under the approved decisions in §11.2; §11 records what was built and where it amends §§2–9. **Phase 5C: the interactive Lab is implemented** (`src/modules/AccountingLab.tsx`, `src/components/accounting/`, `src/lib/accountingLab/`; tests `npm run verify:accounting-lab`), with the approved C2, C5 and C6 policies recorded as sandbox policies; §12 records what was built. Comprehensive explanations and guided experiments (§6) are Phase 5D.
+**Status:** Phase 2 proposal, approved. **Phase 5A: the core engine is implemented** (`src/lib/accounting/`, tests `npm run verify:accounting`); the as-built rules are in §10. **Phase 5B: the transaction catalogue (§5) is implemented** with linked asset, loan, prepayment and dividend records, under the approved decisions in §11.2; §11 records what was built and where it amends §§2–9. **Phase 5C: the interactive Lab is implemented** (`src/modules/AccountingLab.tsx`, `src/components/accounting/`, `src/lib/accountingLab/`; tests `npm run verify:accounting-lab`), with the approved C2, C5 and C6 policies recorded as sandbox policies; §12 records what was built. **Phase 5D: optional explanations, optional experiments and browser checks in CI are implemented**; §13 records them.
 
 **Goal.** A playground where a student changes an individual transaction and immediately sees its effect on the income statement, balance sheet and cash flow statement, with the accounting equation visibly holding after every change.
 
@@ -627,16 +627,71 @@ Approved for Phase 5C as **simplified sandbox policies, not universal accounting
 
 ### 12.5 Verification
 
-- `npm run verify:accounting-lab` (`scripts/verify-accounting-lab.ts`, 204 assertions, minimum 204, in CI): sample positions; submission and rejection (the document and its report unchanged after every refusal); linked records and suggestions; edit, delete and reorder by replay with the broken step named; undo, redo and reset; settings and the opening position (including C2 reached through a later loss); strict revival with 20 corrupted variants and 600 seeded single-field corruptions (none throw; every kept document replays fully accepted); the real storage path through `persist.ts` with an in-memory `localStorage`; scenarios; form conversion and cents rounding for every kind; the integrated year of §11.9 entered through the forms, with every step's change in cash equal to its own cash lines (tax accruals never move cash) and the plain-language effects matching the statement changes; 40 seeded sessions of 40 random actions checked against independently kept undo stacks; server-rendered markup of the screen (engine totals present, no NaN or undefined, labelled controls); and source checks that no component builds reports or sums amounts. Failure detection: five mutations of the Lab layer (revival without replay, a refusal returning a document, a stale cached run, redo losing history, the change sign reversed) each made the suite fail.
-- `npm run browser:accounting-lab` (`scripts/browser-accounting-lab.mjs`, 35 checks; local only, needs Chrome and a running dev server): types the integrated year into the real forms with tax on and checks the screen against §11.9; a refusal; selecting a step; the direct method; undo and redo by button and keyboard; persistence across reload and recovery from a corrupted stored document; saving, resetting and loading a scenario; the sample business with an opening dividend paid and a manual journal entry; arrow keys between tabs; no sideways scrolling at 390 px; no console errors. Not in CI (TESTING_STRATEGY §2: browser tests in CI need approval).
+- `npm run verify:accounting-lab` (`scripts/verify-accounting-lab.ts`, 204 assertions in Phase 5C, 241 since 5D (§13.4), in CI): sample positions; submission and rejection (the document and its report unchanged after every refusal); linked records and suggestions; edit, delete and reorder by replay with the broken step named; undo, redo and reset; settings and the opening position (including C2 reached through a later loss); strict revival with 20 corrupted variants and 600 seeded single-field corruptions (none throw; every kept document replays fully accepted); the real storage path through `persist.ts` with an in-memory `localStorage`; scenarios; form conversion and cents rounding for every kind; the integrated year of §11.9 entered through the forms, with every step's change in cash equal to its own cash lines (tax accruals never move cash) and the plain-language effects matching the statement changes; 40 seeded sessions of 40 random actions checked against independently kept undo stacks; server-rendered markup of the screen (engine totals present, no NaN or undefined, labelled controls); and source checks that no component builds reports or sums amounts. Failure detection: five mutations of the Lab layer (revival without replay, a refusal returning a document, a stale cached run, redo losing history, the change sign reversed) each made the suite fail.
+- `npm run browser:accounting-lab` (`scripts/browser-accounting-lab.mjs`, 35 checks in Phase 5C; in CI since 5D, §13.4): types the integrated year into the real forms with tax on and checks the screen against §11.9; a refusal; selecting a step; the direct method; undo and redo by button and keyboard; persistence across reload and recovery from a corrupted stored document; saving, resetting and loading a scenario; the sample business with an opening dividend paid and a manual journal entry; arrow keys between tabs; no sideways scrolling at 390 px; no console errors.
 
 ### 12.6 Remaining limitations
 
 - The engine limitations of §11.11 are unchanged.
-- Explanations are short and factual; the teaching content and guided experiments of §6 and §7 are Phase 5D.
+- Explanations and experiments: added in Phase 5D (§13).
 - Edits replay the whole document: fine at the 200-transaction cap, not designed for more.
 - Undo history is lost on reload (the document itself is kept).
-- The browser checks run locally, not in CI.
+- Browser checks in CI: added in Phase 5D (§13.4).
 - At phone width the Lab is usable but long: the form, history, change summary and statements stack in one column.
 - Amounts are US dollars with the app's number format; there is no currency choice in the Lab.
+
+---
+
+## 13. Phase 5D as built (education and verification)
+
+Guiding phrase: "Spire should teach through curiosity, not curriculum."
+
+### 13.1 Explanations
+
+All use the shared `src/lib/learn` framework (EDUCATIONAL_CONTENT_SPEC §11): closed by default, opened only by the student, nothing tracked.
+
+| Where | Trigger | What it shows |
+|---|---|---|
+| Change summary | "Why did it change?" | The idea for that transaction kind; what changed; what drove it (net income, cash, the indirect-view bridge); noncash and tax-accrual cautions; why it matters; whether the books still check |
+| Change summary, opening | "How the statements connect" | Double entry with the opening figures |
+| Above the statements | "Direct and indirect cash flow" | Both operating totals and net income from the report |
+| Checks tab | "Distress or an accounting error?" | Negative cash, negative equity or a loss are named as distress; only a failing check is called an inconsistency |
+| Concepts tab | Eleven ideas | Double entry; cash and accrual; recognition; inventory, receivables and payables; capital spending and depreciation; debt; prepayments; equity and dividends; income tax; direct and indirect cash flow; reconciliation and sandbox limits |
+
+The contextual text (`src/lib/learn/accounting.ts`) reads the engine's report, journal entries and the Lab's before/after figures. It posts, replays and totals nothing. A step with no journal entry is withheld rather than explained.
+
+### 13.2 Experiments
+
+`src/lib/accountingLab/experiments.ts` and `src/components/accounting/Experiments.tsx`. Each is a fixed opening position and suggested transactions:
+
+| Experiment | Opening cash | Suggestions | Result with the suggested amounts (tax off) |
+|---|---|---|---|
+| Profitable but cash-poor | $30,000 | Buy on account 20,000; credit sale 35,000 (cost 20,000); pay supplier 20,000; expense 5,000; collect 10,000 | Net income 10,000; cash 15,000; receivable 25,000 |
+| The depreciation effect | $100,000 | Equipment 36,000 (salvage 6,000, 5 years); 12 months' depreciation | Net income −6,000; operating cash 0; cash 64,000 |
+| Borrowing isn't revenue | $100,000 | Borrow 50,000 at 8%; accrue a year; pay interest; repay 10,000 | No revenue; net income −4,000; debt 40,000; cash 136,000 |
+| Pay now, expense later | $100,000 | Prepay 12,000; use 3 months; use the rest | Net income −3,000 then −12,000; cash 88,000 throughout |
+| Where did the profits go? | $100,000 | Stock 20,000; cash sale 40,000; declare 8,000; pay it | Net income 20,000; retained earnings 12,000; cash 112,000 |
+
+A suggestion only fills the ordinary form. Amounts can be changed, steps skipped or other transactions recorded; a payment step suggests whatever is actually owed. Starting an experiment over anything other than the untouched default business asks for confirmation, and is one undo step. There is no progress, completion or score.
+
+### 13.3 Policy notes
+
+- No accounting calculation was added; the engine is unchanged.
+- Experiment text is qualitative so it stays true when amounts change; figures shown beside it come from the report.
+- Loading the sample business or a scenario still replaces the current business without asking (undoable until reload), as in Phase 5C.
+
+### 13.4 Verification
+
+- `npm run verify:accounting-lab`: 241 assertions (minimum 241). Sections O and P cover all 19 kinds against the step's own journal cash lines and the engine's net income change, noncash wording, distress against inconsistency, all eleven topics, each experiment through fill, form and engine against hand figures, changed and skipped steps, the confirmation rule and closed-by-default markup. Four mutations (the add-back caveat, the quoted cash figure, the confirmation rule, the distress text) each failed it.
+- `npm run verify:learn`: the eleven entries are held to the shared content rules (464 assertions, was 409).
+- `npm run browser:accounting-lab`: 72 checks. It serves the production build itself, blocks and fails on any request outside that server, and on failure writes a screenshot, the page HTML and the console log to `browser-artifacts/`.
+- CI job `browser` in `verify.yml`: pinned `chrome-headless-shell` from the revision `puppeteer-core` was built against (`scripts/browser-install.mjs`, cached), production build, the checks, artifact upload on failure.
+
+### 13.5 Limitations
+
+- Experiments are five fixed starting points; there is no authoring of new ones.
+- An open experiment panel is not saved across reload.
+- The explanations have not had the finance review in EDUCATIONAL_CONTENT_SPEC §10.
+- The browser job covers the Accounting Lab only, in Chrome only.
+- Layout at phone width and bundle size are deferred to Phase 7.
 

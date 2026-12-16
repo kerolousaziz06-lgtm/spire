@@ -21,6 +21,8 @@ const KIND_LABEL: Partial<Record<ExplanationKind, string>> = {
   attribution: 'Arithmetic',
   interpretation: 'What it can indicate',
   assumption: 'Keep in mind',
+  driver: 'What drove it',
+  matters: 'Why it matters',
 };
 
 const FIELDS: [keyof ConceptContent, string][] = [
@@ -68,7 +70,7 @@ export function ExplainBody({ concept, context, formula }:
       <dl className="lx-fields">
         {FIELDS.map(([k, name]) => (
           <div key={k} className="lx-field">
-            <dt>{name}</dt>
+            <dt>{concept.fieldLabels?.[k as keyof NonNullable<ConceptContent['fieldLabels']>] ?? name}</dt>
             <dd>{concept[k] as string}</dd>
           </div>
         ))}

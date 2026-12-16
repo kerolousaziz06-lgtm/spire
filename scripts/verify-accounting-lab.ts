@@ -44,13 +44,18 @@ import {
   DEFAULT_LAB_DOCUMENT, LAB_SCHEMA_VERSION, MAX_LAB_SCENARIOS, MAX_LAB_TRANSACTIONS, MAX_UNDO, SAMPLE_BUSINESS_DOCUMENT, SIMPLE_DOCUMENT,
   type ActionResult, type FormValues, type LabDocument, type LabScenario, type LabSession,
 } from '../src/lib/accountingLab';
+import { EXPERIMENTS, fillStep, replacesBusiness, type Experiment } from '../src/lib/accountingLab';
+import { LAB_CONCEPTS, conceptFor, explainCashMethods, explainOpening, explainReconciliation, explainTransaction } from '../src/lib/learn/accounting';
+import { CONCEPTS } from '../src/lib/learn/concepts';
+import { ConceptsPanel, ChecksPanel } from '../src/components/accounting/LabPanels';
+import { Experiments } from '../src/components/accounting/Experiments';
 import { STORAGE_KEYS, clearAllPersisted, loadPersisted, savePersisted } from '../src/lib/persist';
 import { AccountingLab } from '../src/modules/AccountingLab';
 import { ChangeSummary, History } from '../src/components/accounting/LabPanels';
 import { TransactionForm } from '../src/components/accounting/TransactionForm';
 import { BalanceSheet, CashFlowStatement, IncomeStatement } from '../src/components/accounting/Statements';
 
-const MIN_ASSERTIONS = 204;
+const MIN_ASSERTIONS = 241;
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
 const say = (name: string, ok: boolean, detail = '') => console.log(`  ${h.check(name, ok)}  ${name}${ok || !detail ? '' : `   [${detail}]`}`);
@@ -692,7 +697,7 @@ h.section('M  rendered screen');
   const run = runOf(JOURNEY);
   const step = (k: number) => {
     const b = stateAt(run, k - 1).report, a = stateAt(run, k).report;
-    return renderToStaticMarkup(createElement(ChangeSummary, { doc: JOURNEY, step: k, record: run.history[k - 1], delta: changes(b, a), latest: false, onLatest: () => {} }));
+    return renderToStaticMarkup(createElement(ChangeSummary, { doc: JOURNEY, step: k, record: run.history[k - 1], delta: changes(b, a), latest: false, onLatest: () => {}, report: a }));
   };
   const dep = step(8);
   say('the depreciation step says no cash moved and shows the plain effects', dep.includes('No cash moved.') && dep.includes('Depreciation expense') && dep.includes('up $12,000.00'));
@@ -739,6 +744,136 @@ h.section('N  separation');
   say('the statement, panel and module components contain no summation (.reduce)', !/\.reduce\(/.test(display));
   say('statement amounts are only ever formatted from report fields (no "+ " between amounts in Statements.tsx)', !/amount\s*\+|\+\s*[a-z]+\.amount|total\w*\s*[+-]\s*\w+\.total/.test(read('src/components/accounting/Statements.tsx')));
   say('the engine is unchanged by the interface: engine files import nothing from accountingLab', !readdirSync('src/lib/accounting').some((f) => /accountingLab/.test(read(`src/lib/accounting/${f}`))));
+}
+
+// ------------------------------------------------------------------
+console.log('O  explanations');
+h.section('O  explanations');
+{
+  const textOf = (e: { parts: { text: string }[] }) => e.parts.map((p) => p.text).join(' ');
+  const explainStep = (doc: LabDocument, k: number) => {
+    const run = runOf(doc);
+    const b = stateAt(run, k - 1).report, a = stateAt(run, k).report;
+    const rec = run.history[k - 1];
+    return { delta: changes(b, a), a, rec, e: explainTransaction(rec.transaction as Transaction, changes(b, a), rec.entries, a) };
+  };
+  say('every transaction kind maps to one of the Lab ideas', TRANSACTION_KINDS.every((k) => (LAB_CONCEPTS as readonly string[]).includes(conceptFor(k))));
+  say('the eleven topics each have their own idea, with the six fields filled in',
+    LAB_CONCEPTS.length === 11 && new Set(LAB_CONCEPTS.map((i) => CONCEPTS[i].label)).size === 11
+    && LAB_CONCEPTS.every((i) => ['measures', 'calculation', 'highLow', 'limitations', 'assumptions', 'notNormalWhen'].every((f) => (CONCEPTS[i] as unknown as Record<string, string>)[f].length > 20)));
+
+  let allKinds = true, cashTruth = true, noncashWords = true, niTruth = true, clean = true, taxNote = true;
+  const seen = new Set<string>();
+  for (const doc of [RICH, JOURNEY]) {
+    for (let k = 1; k <= doc.transactions.length; k++) {
+      const { delta, rec, e } = explainStep(doc, k);
+      const all = textOf(e);
+      seen.add(rec.transaction.kind as string);
+      // Independent of the Lab's figures: cash is what the step's own entries did.
+      const own = rec.entries.flatMap((x) => x.lines).filter((l) => l.account === 'cash').reduce((t, l) => t + (l.side === 'debit' ? l.amount : -l.amount), 0);
+      const first = e.parts[0].text;
+      if (own === 0 ? !first.includes('No cash moved.') : !first.includes(`Cash ${own > 0 ? 'up' : 'down'} ${fmtCents(Math.abs(own), { symbol: true })}.`)) cashTruth = false;
+      if (own === 0 && /\b(cash (received|comes in|generated)|brings? in cash(?! :)|cash rises)\b/i.test(all.replace(/does not bring in cash/g, ''))) noncashWords = false;
+      const ni = delta['is=netIncome'];
+      if (ni !== 0 && !all.includes(`Net income ${ni > 0 ? 'up' : 'down'} ${fmtCents(Math.abs(ni), { symbol: true })}`)) niTruth = false;
+      if (/NaN|undefined|null|Infinity/.test(all)) clean = false;
+      if (delta['is:incomeTaxExpense'] !== 0 && rec.transaction.kind !== 'payIncomeTax' && !all.includes('accounting charge recalculated for the year')) taxNote = false;
+      if (e.status !== 'explained' || !e.parts.some((p) => p.kind === 'matters') || !e.parts.some((p) => p.kind === 'driver')) allKinds = false;
+    }
+  }
+  say('all 19 kinds are explained with what changed, what drove it and why it matters', allKinds && TRANSACTION_KINDS.every((k) => seen.has(k)), [...TRANSACTION_KINDS].filter((k) => !seen.has(k)).join());
+  say('the cash figure quoted equals the step’s own journal cash lines', cashTruth);
+  say('no noncash step is described as bringing in cash', noncashWords);
+  say('the net income change quoted is the engine’s', niTruth);
+  say('every tax recalculation is called an accounting charge, with cash only on payment', taxNote);
+  say('no explanation contains NaN, undefined or Infinity', clean);
+
+  const dep = explainStep(JOURNEY, 8);
+  say('depreciation: the add-back is explained as not bringing in cash', textOf(dep.e).includes('Adding depreciation back does not bring in cash') && textOf(dep.e).includes('depreciation added back +$12,000.00'));
+  say('depreciation: cash part says no cash moved', dep.e.parts[0].text.includes('No cash moved.'));
+  const zeroDoc = add(SIMPLE_DOCUMENT, 'payOperatingExpense', { amount: 0 });
+  say('a zero transaction is withheld, not explained', explainStep(zeroDoc, 1).e.status === 'withheld');
+
+  const broke = add(SIMPLE_DOCUMENT, 'payOperatingExpense', { amount: 150000 });
+  const br = textOf(explainStep(broke, 1).e);
+  say('distress is named apart from inconsistency: negative cash, equity and loss, all 12 checks hold',
+    br.includes('Financial distress is not an accounting error') && br.includes('cash is −$50,000.00') && br.includes('a loss of $150,000.00') && br.includes('all 12 checks still hold'));
+  const real = runOf(SIMPLE_DOCUMENT).final.report;
+  const faked = { ...real, invariants: real.invariants.map((i, k) => (k === 0 ? { ...i, ok: false } : i)) };
+  say('a failing check is called an inconsistency in the books', textOf(explainReconciliation(faked)).includes('inconsistency in the books'));
+  say('a healthy business is not reported as distressed', !textOf(explainReconciliation(real)).includes('Financial distress'));
+  const y = runOf(JOURNEY).final.report;
+  say('the direct and indirect explanation quotes the engine’s operating cash (5,300 both) and net income 6,000',
+    textOf(explainCashMethods(y)).includes('$5,300.00 by the indirect view and $5,300.00 by the direct') && textOf(explainCashMethods(y)).includes('net income of $6,000.00'));
+  say('the opening explanation quotes the equation from the report', textOf(explainOpening(real)).includes('Assets $100,000.00 = liabilities $0.00 + equity $100,000.00'));
+  const src = readFileSync('src/lib/learn/accounting.ts', 'utf8');
+  say('the Lab explainers post, replay and total nothing', !/\b(postTransaction|replay|buildReport|applyEntries)\b/.test(src) && !/\.reduce\(/.test(src));
+
+  const panel = renderToStaticMarkup(createElement(ConceptsPanel));
+  say('the Concepts tab offers eleven ideas, all closed', (panel.match(/aria-expanded="false"/g) ?? []).length === 11 && !panel.includes('aria-expanded="true"') && !panel.includes(CONCEPTS.labCapex.limitations));
+  const run = runOf(JOURNEY);
+  const change = renderToStaticMarkup(createElement(ChangeSummary, { doc: JOURNEY, step: 8, record: run.history[7], delta: changes(stateAt(run, 7).report, stateAt(run, 8).report), latest: false, onLatest: () => {}, report: stateAt(run, 8).report }));
+  say('the change summary offers "Why did it change?" closed, with no explanation shown unasked', change.includes('Why did it change?') && !change.includes('Why it matters'));
+  say('the checks tab offers the distress question', renderToStaticMarkup(createElement(ChecksPanel, { report: y })).includes('Distress or an accounting error?'));
+}
+
+// ------------------------------------------------------------------
+console.log('P  experiments');
+h.section('P  experiments');
+{
+  const exp = (id: Experiment['id']) => EXPERIMENTS.find((e) => e.id === id)!;
+  /** Plays an experiment through the same fill, form and engine path the screen uses. */
+  const play = (e: Experiment, edits: Partial<Record<number, FormValues>> = {}, upTo = e.steps.length) => {
+    let d = e.start;
+    for (let i = 0; i < upTo; i++) {
+      const s = e.steps[i];
+      const f = fillStep(s, runOf(d).final.report, d);
+      if (!f.ok) throw new Error(`${e.id} step ${i}: ${f.reason}`);
+      d = add(d, s.kind, { ...f.values, ...edits[i] });
+    }
+    return runOf(d).final.report;
+  };
+  say('the five experiments are offered', EXPERIMENTS.map((e) => e.id).join() === 'cashPoor,depreciation,borrowing,prepaid,dividends');
+  say('every starting position replays with all 12 checks and no transactions', EXPERIMENTS.every((e) => e.start.transactions.length === 0 && allOk(runOf(e.start).final.report)));
+  say('every step of every experiment is accepted with all 12 checks holding', EXPERIMENTS.every((e) => e.steps.every((_, i) => allOk(play(e, {}, i + 1)))));
+
+  // 1. Cash 30,000: profit 35,000 − 20,000 − 5,000 = 10,000; cash 30,000 − 20,000 − 5,000 + 10,000 = 15,000.
+  const c = play(exp('cashPoor'));
+  say('cash-poor: profit 10,000 while cash falls from 30,000 to 15,000 and 25,000 is still owed',
+    c.incomeStatement.netIncome === usd(10000) && bs(c, 'cash') === usd(15000) && bs(c, 'accountsReceivable') === usd(25000) && c.cashFlow.operatingDirect.total === usd(-15000));
+  // 2. (36,000 − 6,000) ÷ 5 = 6,000 a year.
+  const dp = play(exp('depreciation'));
+  say('depreciation: net income −6,000, operating cash 0, investing −36,000, cash 64,000',
+    dp.incomeStatement.netIncome === usd(-6000) && dp.cashFlow.operatingIndirect.total === 0 && dp.cashFlow.investing.total === usd(-36000) && bs(dp, 'cash') === usd(64000));
+  // 3. 50,000 × 8% × 12 ÷ 12 = 4,000; 50,000 − 10,000 = 40,000 still owed.
+  const b = play(exp('borrowing'));
+  say('borrowing: no revenue, interest 4,000, debt 40,000, financing +40,000, cash 136,000',
+    b.incomeStatement.totalRevenue === 0 && b.incomeStatement.netIncome === usd(-4000) && bs(b, 'notesPayableNoncurrent') === usd(40000) && b.cashFlow.financing.total === usd(40000) && bs(b, 'cash') === usd(136000));
+  const p1 = play(exp('prepaid'), {}, 2);
+  const p2 = play(exp('prepaid'));
+  say('prepaid: after 3 months expense 3,000 and asset 9,000; after all 12, expense 12,000 and asset 0, cash 88,000 throughout',
+    p1.incomeStatement.netIncome === usd(-3000) && bs(p1, 'prepaidExpenses') === usd(9000) && p2.incomeStatement.netIncome === usd(-12000) && bs(p2, 'prepaidExpenses') === 0 && bs(p1, 'cash') === usd(88000) && bs(p2, 'cash') === usd(88000));
+  // 5. Profit 20,000; retained 20,000 − 8,000 = 12,000; cash 100,000 − 20,000 + 40,000 − 8,000 = 112,000.
+  const dv = play(exp('dividends'));
+  say('dividends: profit 20,000, retained earnings 12,000, dividends paid −8,000, cash 112,000',
+    dv.incomeStatement.netIncome === usd(20000) && dv.retainedEarnings.closing === usd(12000) && dv.cashFlow.financing.total === usd(-8000) && bs(dv, 'cash') === usd(112000) && bs(dv, 'dividendsPayable') === 0);
+  const taxed = { ...exp('cashPoor'), start: withTax(exp('cashPoor').start) };
+  say('with income tax on, the cash-poor experiment taxes 10,000 at 25% and still pays no tax in cash',
+    play(taxed).incomeStatement.netIncome === usd(7500) && play(taxed).cashFlow.operatingDirect.lines.find((l) => l.key === 'incomeTaxesPaid')?.amount === 0 && bs(play(taxed), 'cash') === usd(15000));
+
+  say('changed amounts carry through: a 5,000 dividend is then suggested for payment',
+    play(exp('dividends'), { 2: { amount: 5000, settlement: 'declared' } }).retainedEarnings.closing === usd(15000));
+  say('a shorter life changes the suggested year of depreciation', play(exp('depreciation'), { 0: { cost: 36000, salvage: 6000, usefulLifeYears: 3, payment: 'cash' } }).incomeStatement.netIncome === usd(-10000));
+  const skipped = fillStep(exp('depreciation').steps[1], runOf(exp('depreciation').start).final.report, exp('depreciation').start);
+  say('a skipped earlier step is explained, not forced', !skipped.ok && skipped.reason.includes('Record an earlier step first'));
+  say('a fill alone records nothing', exp('depreciation').start.transactions.length === 0);
+  say('only an untouched default business may be replaced without asking', !replacesBusiness(SIMPLE_DOCUMENT) && !replacesBusiness({ ...SIMPLE_DOCUMENT, opening: { balances: { ...SIMPLE_DOCUMENT.opening.balances } } })
+    && [SAMPLE_BUSINESS_DOCUMENT, RICH, add(SIMPLE_DOCUMENT, 'issueEquity', { amount: 1 }), withTax(SIMPLE_DOCUMENT), { ...SIMPLE_DOCUMENT, name: 'Mine' }, exp('depreciation').start].every(replacesBusiness));
+  const list = renderToStaticMarkup(createElement(Experiments, { doc: RICH, report: runOf(RICH).final.report, opening: runOf(RICH).initial.report, activeId: null, message: null, onStart: () => {}, onLeave: () => {}, onFill: () => {} }));
+  say('the list offers each experiment with no progress, score or requirement', (list.match(/Try it/g) ?? []).length === 5 && !/complete|required|score|progress|lesson|quiz/i.test(list));
+  const activeHtml = renderToStaticMarkup(createElement(Experiments, { doc: exp('cashPoor').start, report: runOf(exp('cashPoor').start).final.report, opening: runOf(exp('cashPoor').start).initial.report, activeId: 'cashPoor', message: null, onStart: () => {}, onLeave: () => {}, onFill: () => {} }));
+  say('an open experiment can be left and shows figures from the statements', activeHtml.includes('Leave experiment') && activeHtml.includes('cash $30,000.00 (opened at $30,000.00)'));
+  say('experiment text never tells the student to do anything compulsory', !/\b(must|required|complete)\b/i.test(json(EXPERIMENTS.map((e) => [e.title, e.question, e.steps.map((s) => [s.title, s.notice])]))));
 }
 
 const summary = h.finish(MIN_ASSERTIONS);

@@ -110,7 +110,7 @@ These are the working decisions. Each lists the technical implication and anythi
 
 **Decision:** propose an interactive accounting environment where transactions flow through the three statements, with the accounting equation and transaction-level explanations.
 
-**Implications:** see [ACCOUNTING_LAB_SPEC.md](ACCOUNTING_LAB_SPEC.md). It is a new module with its own pure engine in `src/lib/`, following the existing architecture. Not implemented in Phase 2. **Phase 5A:** the pure engine is implemented (`src/lib/accounting/`, ACCOUNTING_LAB_SPEC §10). **Phase 5B:** the full transaction catalogue with linked records (§11). **Phase 5C:** the interactive Lab screen (§12); comprehensive explanations are Phase 5D.
+**Implications:** see [ACCOUNTING_LAB_SPEC.md](ACCOUNTING_LAB_SPEC.md). It is a new module with its own pure engine in `src/lib/`, following the existing architecture. Not implemented in Phase 2. **Phase 5A:** the pure engine is implemented (`src/lib/accounting/`, ACCOUNTING_LAB_SPEC §10). **Phase 5B:** the full transaction catalogue with linked records (§11). **Phase 5C:** the interactive Lab screen (§12). **Phase 5D:** optional explanations and experiments (§13).
 
 ### 2.8 Module naming
 
@@ -204,6 +204,11 @@ Detailed module specifications: REMEDIATION_PLAN §C.
 - Lessons, quizzes, curricula, grading, streaks or badges.
 - Visual redesign (scheduled last; see REMEDIATION_PLAN roadmap Phase 7).
 - Investment advice. Spire never recommends buying or selling a real security; valuation outputs are framed as the result of the student's assumptions.
+
+
+### 5.1 Approved for later: Financial Motion
+
+An approved Phase 7 design concept for showing how financial values change (REMEDIATION_PLAN, Phase 7). Not implemented.
 
 ---
 

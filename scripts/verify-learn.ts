@@ -53,7 +53,7 @@ import { Mna, DEFAULT_MNA } from '../src/modules/Mna';
 import { Ledger } from '../src/modules/Ledger';
 import { modelFor } from '../src/lib/montecarlo';
 
-const MIN_ASSERTIONS = 409;
+const MIN_ASSERTIONS = 464;
 const DEFAULT_HOLDINGS_FOR_TEST: Holding[] = [{ assetId: 'us_stocks', dollars: 60000 }, { assetId: 'bonds', dollars: 40000 }];
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();

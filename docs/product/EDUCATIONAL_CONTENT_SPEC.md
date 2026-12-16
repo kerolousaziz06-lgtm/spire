@@ -282,7 +282,7 @@ Before content for a metric ships:
 
 ---
 
-## 11. Shared framework (implemented, Phases 4A to 4D)
+## 11. Shared framework (implemented, Phases 4A to 4D and 5D)
 
 Guiding phrase: "Spire should teach through curiosity, not curriculum." Every explanation is optional; nothing opens by itself, blocks a workflow or tracks what was read.
 
@@ -379,9 +379,13 @@ Rules specific to these modules:
 
 Optional experiments use existing controls: offer price, consideration mix, synergies, a variable-spending slider, today's and future dollars, years to retirement, screen limits and sector.
 
-### 11.7 Limitations
+### 11.7 Accounting Lab (Phase 5D)
 
-- Accounting Lab and Settings have no explanations.
+Eleven concept entries (`lab*` in `concepts.ts`) with their own field labels (`fieldLabels`, since the Lab's ideas are relationships rather than ratios), and two added explanation kinds, "What drove it" and "Why it matters". Explainers are in `src/lib/learn/accounting.ts`; placement and the optional experiments are in ACCOUNTING_LAB_SPEC §13.
+
+### 11.8 Limitations
+
+- Settings has no explanations.
 - The Screener does not show each figure's filing date or stale-input reason; the dataset rows do not carry them. The Assumptions panel (§7) and "Why it changed" notes (§6) are not built.
 - Historical context is revenue growth only (one and three years); there is no multi-year margin, return or leverage history.
 - Sector statistics cover net margin only on the Health tab (multiples have their own sector table), and sectors are broad.

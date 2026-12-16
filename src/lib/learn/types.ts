@@ -39,6 +39,8 @@ export type ConceptContent = {
   tryThis?: string;
   /** Rated metrics carry the rule-of-thumb note (EDUCATIONAL_CONTENT_SPEC §5.15). */
   rated?: boolean;
+  /** Headings for the six fields where the metric wording does not fit (accounting ideas). */
+  fieldLabels?: Partial<Record<'measures' | 'calculation' | 'highLow' | 'limitations' | 'assumptions' | 'notNormalWhen', string>>;
 };
 
 /** One line of a contextual explanation. The kinds are separate so the
@@ -48,8 +50,10 @@ export type ConceptContent = {
  *                    into its parts (mathematics, not cause);
  *  - interpretation: what such a value can indicate (hedged: can / may);
  *  - assumption:     a model choice or limitation that applies right now;
+ *  - driver:         which reported lines the change came from (Accounting Lab);
+ *  - matters:        why the accounting relationship matters (Accounting Lab);
  *  - state:          why there is no value to interpret. */
-export type ExplanationKind = 'result' | 'attribution' | 'interpretation' | 'assumption' | 'state';
+export type ExplanationKind = 'result' | 'attribution' | 'interpretation' | 'assumption' | 'state' | 'driver' | 'matters';
 export type ExplanationPart = { kind: ExplanationKind; text: string };
 
 /** What an explainer returns. `withheld` means there is nothing sound to

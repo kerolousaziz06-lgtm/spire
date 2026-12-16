@@ -43,3 +43,4 @@ ingest/*.json
 
 # TypeScript incremental build cache (created by npm run build)
 *.tsbuildinfo
+browser-artifacts/

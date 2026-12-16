@@ -72,6 +72,51 @@ jobs:
       - name: Build
         run: npm run build
 
+  # The Accounting Lab in a real browser, against the production build served
+  # locally. Chrome is the exact headless build the installed puppeteer-core
+  # pins (scripts/browser-install.mjs), cached between runs; the script blocks
+  # and fails on any request that leaves the local server. On failure the
+  # screenshot, page HTML and console log are uploaded.
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # puppeteer-core 25 requires Node 22.12 or later.
+          node-version: '22'
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/puppeteer
+          key: chrome-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install the pinned headless Chrome
+        run: |
+          path="$(node scripts/browser-install.mjs | tail -n 1)"
+          test -x "$path"
+          echo "CHROME_PATH=$path" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: npm run build
+
+      - name: Accounting Lab browser checks (Phases 5C and 5D)
+        run: npm run browser:accounting-lab
+
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-artifacts
+          path: browser-artifacts/
+          if-no-files-found: ignore
+
   # The pipeline's SQL views and resolver on synthetic fixtures, in a
   # throwaway Postgres that exists only for this job. Nothing is fetched
   # from SEC or Yahoo, no secret is used, nothing is written to the repo.

@@ -5,13 +5,16 @@
 // sandbox policies. Every figure is read from the engine's report or the
 // view helpers; nothing is summed here.
 // ============================================================
-import { account, cashFlowLine, type InvariantId, type JournalEntry, type Report, type Transaction } from '../../lib/accounting';
+import { account, cashFlowLine, type InvariantId, type JournalEntry, type Report, type Transaction, type TransactionKind } from '../../lib/accounting';
 import type { HistoryRecord } from '../../lib/accounting';
 import {
   INTEREST_BASIS_NOTE, SANDBOX_POLICIES, describe, fmtCents, fmtMoney, fmtPpm, plainEffects, recordLabels, touchesCash,
   type Figures, type LabDocument,
 } from '../../lib/accountingLab';
 import { Disclosure } from '../learn/Disclosure';
+import { Explain } from '../learn/Explain';
+import { CONCEPTS } from '../../lib/learn/concepts';
+import { LAB_CONCEPTS, conceptFor, explainOpening, explainReconciliation, explainTransaction } from '../../lib/learn/accounting';
 
 // ---- history -----------------------------------------------------------------------------------
 
@@ -99,15 +102,18 @@ type ChangeProps = {
   delta: Figures | null;
   latest: boolean;
   onLatest: () => void;
+  /** The engine's report for the position on screen. */
+  report: Report;
 };
 
-export function ChangeSummary({ doc, step, record, delta, latest, onLatest }: ChangeProps) {
+export function ChangeSummary({ doc, step, record, delta, latest, onLatest, report }: ChangeProps) {
   if (!record || !delta) {
     return (
       <section className="al-card al-change" aria-labelledby="al-change-title" aria-live="polite">
         <h2 id="al-change-title" className="al-h2">Opening position</h2>
         <p className="al-summary">The statements below show where the year starts. {doc.transactions.length > 0 ? 'Select a transaction to see what it changed.' : 'Record a transaction to see what it changes.'}</p>
         {!latest && <button type="button" className="al-btn al-btn--small" onClick={onLatest}>Show the latest position</button>}
+        <Explain concept={CONCEPTS.labDoubleEntry} context={explainOpening(report)} trigger="How the statements connect" />
       </section>
     );
   }
@@ -161,6 +167,9 @@ export function ChangeSummary({ doc, step, record, delta, latest, onLatest }: Ch
           <p className="al-help">Changes caused by #{step}, from the engine&apos;s statements before and after it.</p>
         </div>
       </div>
+
+      <Explain key={step} concept={CONCEPTS[conceptFor(record.transaction.kind as TransactionKind)]}
+        context={explainTransaction(record.transaction as Transaction, delta, record.entries, report)} trigger="Why did it change?" />
 
       {record.entries.length > 0 && (
         <Disclosure label="Journal entry (debits = credits)">
@@ -272,6 +281,7 @@ export const CHECK_LABELS: Record<InvariantId, string> = {
 export function ChecksPanel({ report }: { report: Report }) {
   return (
     <div className="al-details-body">
+      <Explain concept={CONCEPTS.labReconciliation} context={explainReconciliation(report)} trigger="Distress or an accounting error?" />
       <p className="al-help">The engine checks these after every transaction and refuses any transaction that would break one. They are accounting identities, not Lab rules.</p>
       <ul className="al-checks">
         {report.invariants.map((i) => (
@@ -281,6 +291,16 @@ export function ChecksPanel({ report }: { report: Report }) {
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+/** Every Lab idea, closed until asked for. */
+export function ConceptsPanel() {
+  return (
+    <div className="al-details-body al-concepts">
+      <p className="al-help">Optional reading. Open whatever you are curious about, in any order.</p>
+      {LAB_CONCEPTS.map((id) => <Explain key={id} concept={CONCEPTS[id]} trigger={CONCEPTS[id].label} />)}
     </div>
   );
 }

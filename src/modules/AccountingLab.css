@@ -219,3 +219,15 @@
   .al-gap-form { grid-template-columns: minmax(0, 1fr); }
   .al-equation { font-size: var(--fs-base); }
 }
+
+/* ---- experiments and concepts (Phase 5D) ---- */
+.al-exp-head { display: flex; justify-content: space-between; gap: var(--s3); align-items: flex-start; flex-wrap: wrap; }
+.al-exp-list, .al-exp-steps { margin: var(--s2) 0 0; padding: 0; list-style: none; display: grid; gap: var(--s2); }
+.al-exp-list li, .al-exp-steps li { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s3); align-items: center; justify-content: space-between; border-top: 1px solid var(--border); padding-top: var(--s2); }
+.al-exp-steps li { justify-content: flex-start; }
+.al-exp-list p { margin: 2px 0 0; color: var(--text-muted); font-size: var(--fs-sm); }
+.al-exp-notice { font-size: var(--fs-sm); color: var(--text-muted); }
+.al-exp-now { font-size: var(--fs-sm); margin: var(--s3) 0 0; }
+.al-exp-confirm { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; font-size: var(--fs-sm); flex-basis: 100%; }
+.al-exp-confirm p { flex-basis: 100%; margin: 0; color: var(--text); }
+.al-concepts { display: grid; gap: var(--s2); }
