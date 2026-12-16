@@ -699,7 +699,7 @@ A suggestion only fills the ordinary form. Amounts can be changed, steps skipped
 
 ## 14. Expansion proposals (Phase 5E.1)
 
-Proposals for approval, not implemented. They do not change any rule above. When a proposed phase is built, its as-built rules are recorded here in a new section, and that is the source of truth.
+Proposals for approval. Phase 5E.2 has since been built (§15); the later phases are not implemented. The proposals do not change any rule above. When a proposed phase is built, its as-built rules are recorded here in a new section, and that is the source of truth.
 
 | Document | Covers |
 |---|---|
@@ -712,5 +712,174 @@ Proposals for approval, not implemented. They do not change any rule above. When
 Findings about the current build, recorded in Phase 5E.1 (no code changed):
 
 - The indirect cash flow is derived from balance changes with one role per account (§10.1, `statements.ts`). Disposals, acquisitions and closing entries cannot be classified correctly that way; line-level classification is proposed before disposals (ACCOUNTS_SPEC §3.2).
-- The global storage version in `persist.ts` discards every module's data when bumped; Lab migrations must use `LAB_SCHEMA_VERSION` with a permanent v1 reader (PERIODS_SPEC §8). Scenarios with another `schemaVersion` are refused today, so a v2 writer needs the v1 reader in the same release.
+- The global storage version in `persist.ts` discards every module's data when bumped; Lab migrations must use `LAB_SCHEMA_VERSION` with a permanent v1 reader (PERIODS_SPEC §8). Scenarios with another `schemaVersion` are refused today, so a v2 writer needs the v1 reader in the same release. (Resolved in Phase 5E.2, §15.2.)
 
+
+---
+
+## 15. Phase 5E.2 as built (persistence v2, line-level cash flows, Tier 1)
+
+This section is the source of truth for what Phase 5E.2 built. Sections 1–13 still hold except where this section changes them; §14 and the five 5E.1 documents remain proposals for later phases.
+
+### 15.1 What was built
+
+| Area | Where | Summary |
+|---|---|---|
+| Persistence schema 2 | `accountingLab/storage.ts`, `document.ts`, `persist.ts`, `App.tsx` | Separate schema 2 keys, permanent schema 1 reader, pure `migrateV1toV2`, one-time backups, quarantine of unreadable schema 2 data, paused saving instead of overwriting (§15.2) |
+| Line-level cash flow classification | `accounting/chart.ts`, `journal.ts`, `statements.ts` | Each cash line and each noncash reconciling line is classified by the journal line that caused it, not by one role per account. Results for everything that existed before are byte-identical (§15.3) |
+| Tier 1 accounts | `chart.ts` | Allowance for credit losses (contra-asset), accrued liabilities, deferred revenue, customer deposits, paid-in capital from treasury stock, treasury stock at cost (contra-equity), wages expense, credit loss expense, gain (loss) on disposal of assets. All optional: they appear only when used |
+| Tier 1 transactions | `transactions.ts`, `records.ts` | 14 kinds (§15.4), each with records, availability rules and rejection codes; 33 kinds in all |
+| Invariants | `statements.ts` | 15 (was 12): allowance bounds, treasury bounds, gain/loss neutrality; the earnings link now also checks the retained earnings arithmetic |
+| Forms | `forms.ts`, `TransactionForm.tsx` | 14 new forms in the kind menu's groups (§15.7), each with record choices, suggestions, a change summary and plain effects |
+| Opening position | `opening.ts`, `OpeningEditor.tsx` | The Tier 1 balances and records can be entered under a "More accounts" section, closed unless the business already uses them |
+| Templates | `accountingLab/templates.ts` | Lantern Books (retail), Ridgeline Consulting (services), Tidepool Software (subscriptions), each with assumptions (§15.6) |
+| Replacement confirmation (D15) | `ReplaceConfirm.tsx` | Loading the sample business, a template or a saved scenario over work asks first, as experiments did in 5D |
+| Experiments | `experiments.ts` | "Customers who may not pay" (credit losses) and "Cash first, revenue later" (revenue timing), Phase 5D-style prefills; seven experiments in all |
+| Educational content | `learn/accounting.ts`, `view.ts` | Concepts entries (15 in all), "Why did it change?" wording for the new accounts, four new Assumptions entries, Records panel sections shown only when used |
+
+### 15.2 Persistence: migration, rollback and cross-version limits
+
+**Keys.** Schema 2 work is written to `spire:accounting.lab.v2` and `spire:accounting.scenarios.v2` as `{ labSchema: 2, data }`. The schema 1 keys (`spire:accounting.lab`, `spire:accounting.scenarios`) are read but never written by this version. The global `SCHEMA_VERSION` in `persist.ts` is unchanged. Each scenario carries `schemaVersion` 1 or 2; schema 1 scenarios are revived by the schema 1 whitelist and migrated.
+
+**Loading the working document.**
+1. Schema 2 key present and readable: use it.
+2. Schema 2 key present but unreadable: its raw text is copied once to `…lab.v2-unreadable`, the Lab starts from the simple company and says so. If that copy cannot be made (storage full, or an earlier unreadable copy already kept), saving is paused, so the stored data cannot be overwritten; the Lab still works on screen.
+3. Otherwise, schema 1 key present: its raw text is copied once to `…lab.v1-backup` (never overwritten), revived by the schema 1 whitelist, passed through `migrateV1toV2`, and written once to the schema 2 key. If the write fails, the schema 1 data is still there and migrates again next time. If the schema 1 data cannot be revived, the Lab starts from the simple company with a notice, and the original stays where it was.
+4. Neither: the simple company.
+
+Scenarios follow the same steps with `…scenarios.v1-backup` and `…scenarios.v2-unreadable`; schema 1 scenarios that cannot be revived are counted and reported, and remain in the backup.
+
+**Writes.** Every write is one `setItem`. A failed write (quota, private mode) is reported and leaves the previous stored value as it was; nothing is thrown and nothing on screen is lost.
+
+**`migrateV1toV2` is the identity** (a deep copy). Schema 2 adds optional accounts, kinds and records; a schema 1 document is already a valid schema 2 document. The `mode: 'undated'` field and default policies proposed in PERIODS_SPEC §8.1 rule 3 belong to 5E.3 and 5E.5 and were not added; they will be added by those phases' migrations.
+
+**Rollback.** An older deployment reads only the schema 1 keys, which this version never writes. Opening an older deployment therefore shows the work as it was before the migration; work done since (schema 2 only) is invisible there but not deleted. The older build cannot overwrite schema 2 keys.
+
+**Cross-version limits (disclosed).**
+- After a migration, schema 1 writes made later by an older deployment are kept in the schema 1 key but not loaded by this version, because the schema 2 key takes precedence.
+- "Clear all data" in Settings removes the schema 2 keys, the backups and the quarantine copies along with the schema 1 keys.
+- Corrupted schema 1 data is no longer discarded (PERIODS_SPEC §8.2 said "discarded with a notice"); it is kept and the notice says so.
+
+### 15.3 Line-level cash flow classification
+
+Every journal line touching cash carries its cash flow line, and the indirect method is built from the journal lines rather than from one role per account. Where a noncash line belongs to another activity (the accumulated depreciation removed in a disposal is investing, not operating), the engine tags that line with its activity when it builds the entry from the transaction kind. Tags are checked like every other part of an entry, and they cannot be used to bypass a check (section P of `verify:accounting`): a raw journal entry may not carry a tag (`ACTIVITY_OVERRIDE_NOT_ALLOWED`, state unchanged); only accounts the chart allows may be tagged; a cash line cannot be tagged, because its activity is its cash flow line; accumulated depreciation is investing only beside the removal of the same asset's cost; and a mislabelled disposal is still refused by the cash classification rules. The direct and indirect operating totals must still agree (an invariant).
+
+Equivalence was proven before any Tier 1 code: `scripts/verify/legacy-report.ts` projects every pre-5E.2 report field to a canonical string and hashes it.
+
+| Fingerprint | Covers | Result |
+|---|---|---|
+| Engine `21c52fcd…dfa2` (end of section G) | 5,596 states: every benchmark, the integrated year and all 300 oracle sequences | Identical before and after |
+| Lab `dc2e8ee2…8fc9` (section G of `verify:accounting-lab`) | The v1 corpus: every step of the rich fixture, the simple company, the sample business and the five 5D experiment starts | Identical before and after |
+
+### 15.4 Tier 1 transactions and policy decisions
+
+| Kind | Entry | Cash flow |
+|---|---|---|
+| Record wages or expenses owed (`accrueExpense`) | Dr wages or operating expense / Cr accrued liabilities | None |
+| Pay wages or expenses owed (`payAccrued`) | Dr accrued liabilities / Cr cash | Operating: payments to employees, or to suppliers |
+| Pay wages as earned (`payWages`) | Dr wages expense / Cr cash | Operating: payments to employees |
+| Receive payment for future service (`receiveAdvance`) | Dr cash / Cr deferred revenue, with a contract record (1–12 months) | Operating: receipts from customers |
+| Recognize revenue earned (`recognizeDeferred`) | Dr deferred revenue / Cr revenue, cumulative so the last month clears the contract | None |
+| Receive a customer deposit (`receiveDeposit`) | Dr cash / Cr customer deposits | Operating: receipts from customers |
+| Deliver goods paid by a deposit (`applyDeposit`) | Dr customer deposits / Cr revenue, and cost of goods if any | None |
+| Refund a deposit (`refundDeposit`) | Dr customer deposits / Cr cash | Operating: refunds to customers |
+| Estimate credit losses (`estimateCreditLosses`) | Adjusts the allowance to rate × gross receivables: Dr/Cr credit loss expense | None |
+| Write off a receivable (`writeOffReceivable`) | Dr allowance / Cr accounts receivable | None |
+| Recover a written-off receivable (`recoverReceivable`) | Dr accounts receivable / Cr allowance, then Dr cash / Cr accounts receivable | Operating: receipts from customers |
+| Sell or scrap equipment (`disposeAsset`) | Removes cost and accumulated depreciation; cash for proceeds; the difference to gain (loss) on disposal | Investing: proceeds from sale of assets; the gain or loss is a reconciling item in the indirect method |
+| Buy back shares (`repurchaseShares`) | Dr treasury stock / Cr cash | Financing: repurchase of shares |
+| Reissue treasury shares (`reissueTreasuryShares`) | Dr cash / Cr treasury stock at cost; difference to paid-in capital from treasury stock, then retained earnings | Financing: proceeds from reissuing shares |
+
+**Credit losses (D8, as corrected).**
+- Simplified allowance method: one expected-loss rate chosen by the student, applied to gross receivables. An estimate can raise or lower the allowance; a reduction is a legitimate reversal of credit loss expense.
+- Four different events are kept apart: an estimate (expense, no cash), a write-off (allowance and receivables both fall; no expense, no cash, no change in net receivables), a recovery (the balance is reinstated, then collected; cash only when paid) and an ordinary collection.
+- A write-off cannot exceed the allowance; the form says so. No provision is made automatically.
+- A recovery is limited to amounts written off this year (single period) and is recorded only with the cash.
+- Sandbox rule: the allowance stays between zero and gross receivables. Nothing clamps it. When a collection or recovery would push it outside, the transaction is refused with the exact amount to release ("Release at least X of the allowance…"); the student can then add an explicit release, posted as a separate entry (Dr allowance / Cr credit loss expense) with its own explanation. ASC 326 allows a negative allowance for expected recoveries; the Lab does not model that, and the Assumptions tab says so.
+- Opening allowances are accepted in the opening position and work with estimates, collections and recoveries.
+- The direct write-off method appears only as a "for comparison only" note in the credit losses experiment, labelled as not US GAAP. It is not a posting method.
+
+**Deferred revenue and deposits.** Revenue is recognized as the modelled performance obligation is satisfied. The only modelled arrangement transfers service evenly over 1–12 months, so recognition is ratable for that arrangement; the form, the Assumptions tab and the Tidepool template say this is not a rule for every contract. Deferred revenue is a contract liability (a contract exists, payment came first); a customer deposit is a liability for consideration received before a contract exists, applied to a sale or refunded.
+
+**Disposals (D16).** Proceeds, carrying amount, and gain or loss are separate figures in the form summary, the journal and the records. Gains and losses sit inside operating income on their own line (other operating income and expense), never in revenue. Proceeds are investing cash; the gain or loss is reversed in the indirect method. A disposed asset cannot be disposed of, depreciated or chosen again. Zero proceeds (scrapping) and break-even sales are accepted.
+
+**Treasury stock (cost method, one class).** A repurchase records treasury stock at cost. A reissue above cost credits *paid-in capital from treasury stock*, a separate account, not general paid-in capital. A reissue below cost uses that account first, only up to its balance, then retained earnings directly. Common stock and other paid-in capital never absorb a shortfall. The retained earnings statement gained one line, "Less treasury shares reissued below cost (beyond earlier treasury gains)", and the earnings-link invariant now checks closing = opening + net income − dividends − that charge. Treasury transactions never touch revenue, expenses or net income (checked by the gain/loss-neutrality and earnings invariants and by tamper tests). Share counts and retirement are not modelled.
+
+### 15.5 Standards verification
+
+The Codification was not read directly in this phase. Every rule below was checked against reliable secondary sources (Big Four guides quoting the Codification, and FASB staff materials); none is claimed as direct Codification verification.
+
+| Rule | Lab treatment | Kind | Sources |
+|---|---|---|---|
+| Write-offs reduce the allowance when deemed uncollectible; recoveries are recorded when received and are limited to amounts previously written off; expected recoveries may be included in the allowance (ASC 326-20-35-8) | Write-off against allowance; recovery only with cash, only for this year's write-offs; allowance kept ≥ 0 | GAAP, simplified (the ≥ 0 bound and single period are Lab rules) | [Deloitte roadmap 4.5](https://dart.deloitte.com/USDART/home/codification/assets/32x/asc326-10/roadmap-credit-losses-cecl/chapter-4-measurement-expected-credit-losses/4-5-write-offs-recoveries); [PwC TRG summary](https://viewpoint.pwc.com/dt/us/en/fasb_financial_accou/trg_memo_credit_loss/trg_memo_credit_loss_US/recoveries_11_US.html); [FASB TRG memo 11](https://storage.fasb.org/TRGCL-TRGm11-Recoveries-2018.06.11.pdf) |
+| One expected-loss rate on gross receivables | Student-entered rate | Educational simplification (no pools, aging or forecasts) | — |
+| Direct write-off is not US GAAP except when immaterial | Comparison note only | Educational; general textbook statement, no Codification paragraph checked | — |
+| Consideration received before transfer is a contract liability (ASC 606-10-45-2) | Deferred revenue | GAAP | [Deloitte roadmap 14.2](https://dart.deloitte.com/USDART/home/codification/revenue/asc606-10/roadmap-revenue-recognition/chapter-14-presentation/14-2-contract-liabilities); [PwC 33.3](https://viewpoint.pwc.com/dt/us/en/pwc/accounting_guides/financial_statement_/financial_statement___18_US/Chapter-33--Revenue-and-contract-costs/33-3-Presenting-contract-related-assets-and-liabilities-ASC-606.html) |
+| Even transfer over 1–12 months | Ratable recognition for the modelled arrangement only | Educational simplification | — |
+| Consideration received before a contract exists is a liability until the criteria are met or it is refunded (ASC 606-10-25-7, 25-8) | Customer deposits | GAAP, simplified | [Deloitte roadmap 4.6](https://dart.deloitte.com/USDART/home/codification/revenue/asc606-10/roadmap-revenue-recognition/chapter-4-step-1-identify-contract/4-6-consideration-received-when-criteria); [KPMG executive summary](https://kpmg.com/kpmg-us/content/dam/kpmg/frv/pdf/2026/handbook-revenue-recognition-executive-summary.pdf) |
+| Gain or loss on sale of a long-lived asset is in income from continuing operations, and within operating income when that subtotal is shown (ASC 360-10-45-5) | Separate line inside operating income | GAAP | [Deloitte roadmap 6.3](https://dart.deloitte.com/USDART/home/codification/presentation/asc205-20/roadmap-disposals-long-lived-assets-discontinued-operations/chapter-6-presentation-disclosure-requirements-for/6-3-income-statement-presentation-for) |
+| Proceeds from sale of property, plant and equipment are investing (ASC 230-10-45-12); the indirect method removes gains and losses (ASC 230-10-45-28) | Investing line; reconciling item | GAAP | [Deloitte roadmap 6.1](https://dart.deloitte.com/USDART/home/codification/presentation/asc230-10/roadmap-statement-cash-flow/chapter-6-classification-cash-flows/6-1-investing-activities); [Deloitte roadmap ch. 3](https://dart.deloitte.com/USDART/home/codification/presentation/asc230-10/roadmap-statement-cash-flow/chapter-3-format-presentation?combine) |
+| Cost method: reissue above cost to paid-in capital from treasury transactions; below cost first against that paid-in capital for the same class, then retained earnings (ASC 505-30) | Separate paid-in capital account; RE charge | GAAP, one class of shares | [PwC guide 9.3](https://viewpoint.pwc.com/dt/us/en/pwc/accounting_guides/financing_transactio/financing_transactio_US/chapter_9_share_repu_US/93_treasury_stock_US.html); [Deloitte roadmap 10.4](https://dart.deloitte.com/USDART/home/codification/liabilities/asc480-10/roadmap-distinguishing-liabilities-from-equity/chapter-10-equity-transactions-disclosures/10-4-repurchases-reissuances-retirements-common) |
+| Repurchase and reissue cash is financing | Financing lines | GAAP; not separately checked against a source in this phase | — |
+| Accrued wages and expenses | Liability until paid | Basic accrual accounting; no specific topic checked | — |
+
+### 15.6 Templates
+
+Illustrative starting points with round, made-up figures, not benchmarks or typical results; optional, not levels. Each lists its assumptions under the opening position, and each is a tested fixture (opening balances, records and every invariant).
+
+| Template | Opening position | Lends itself to |
+|---|---|---|
+| Lantern Books (retail) | Cash 40,000; inventory 60,000; shop fittings 30,000 less 12,000 depreciated (72 months left); payables 15,000; bank note 40,000 at 7%; paid-in 50,000; retained earnings 13,000. Assets 118,000 = liabilities 55,000 + equity 63,000 | Buying and selling stock, interest, disposals |
+| Ridgeline Consulting (services) | Cash 35,000; receivables 45,000 less a 2,000 allowance; insurance prepaid 6,000 (6 months); computers 12,000 less 4,000 (24 months left); wages owed 8,000; payables 4,000; paid-in 20,000; retained earnings 60,000. Assets 92,000 = liabilities 12,000 + equity 80,000 | Credit, collections, credit losses, wages owed |
+| Tidepool Software (subscriptions) | Cash 250,000; receivables 30,000; computers 24,000 less 8,000 (24 months left); deferred revenue 60,000 (annual plans 48,000 over 8 months, a team plan 12,000 over 3 months); wages owed 10,000; paid-in 300,000; retained earnings −74,000. Assets 296,000 = liabilities 70,000 + equity 226,000 | Deferred revenue, recognition, losses funded by equity |
+
+Tax is off in all three. No template uses a future-phase transaction.
+
+### 15.7 Educational experience
+
+- New forms are grouped in the existing kind menu: "Wages and amounts owed", "Customers paying ahead" and "Customers who may not pay" are new groups; disposals join "Equipment" and treasury stock joins "Shareholders". None is a standalone control. The menu now has 33 kinds in 10 groups (32 options in 9 groups when "Advanced" is off).
+- Explanations stay closed by default. Every new kind has a change summary, plain effects ("lowers receivables, net of the allowance", "lowers equity, not through profit") and a "Why did it change?" entry that names the noncash ones as noncash.
+- The two new experiments are prefills in the 5D style. There is no slider framework and no counterfactual policy variant; the credit losses experiment's comparison note is text only and is labelled "For comparison only".
+- Replacement confirmation: only an untouched simple company is replaced without asking (the 5D rule). The dialog names the business, the number of transactions, and that undo does not survive a reload.
+
+### 15.8 Hand derivation used by the browser check (Ridgeline Consulting)
+
+Start: assets 35,000 + (45,000 − 2,000) + 6,000 + (12,000 − 4,000) = 92,000; liabilities 8,000 + 4,000 = 12,000; equity 80,000.
+
+| # | Transaction | Cash | Effect |
+|---|---|---|---|
+| 1 | Accrue wages 2,000 | 35,000 | Wages owed 10,000; net income −2,000 |
+| 2 | Pay wages owed 10,000 | 25,000 | Wages owed 0 |
+| 3 | Pay wages 3,000 | 22,000 | Net income −5,000 |
+| 4 | Collect 44,000 (refused without a release: net receivables would be 1,000 with a 2,000 allowance); with a 1,000 release | 66,000 | Receivables 1,000, allowance 1,000; credit loss expense −1,000; net income −4,000 |
+| 5 | Dispose of computers for 7,000 (carrying 8,000) | 73,000 | Loss 1,000; net income −5,000 |
+| 6 | Buy back shares 5,000 | 68,000 | Treasury stock 5,000 |
+| 7 | Reissue them for 4,000 | 72,000 | No treasury gains yet, so retained earnings −1,000 directly |
+| 8 | Customer deposit 3,000 | 75,000 | Deposits 3,000 |
+| 9 | Deliver against it, cost 0 | 75,000 | Revenue 3,000; deposits 0; net income −2,000 |
+
+End: assets 75,000 + (1,000 − 1,000) + 6,000 = 81,000; liabilities 4,000; equity 20,000 + 60,000 − 2,000 − 1,000 = 77,000. Cash flow: operating −2,000 + 1,000 (loss) + 43,000 (net receivables) − 8,000 (accrued) = 34,000 = direct 44,000 + 3,000 − 13,000; investing 7,000; financing −5,000 + 4,000 = −1,000; change 40,000.
+
+### 15.9 Verification
+
+- `verify:accounting`: 476 assertions (minimum 476, was 388). Section G ends with the pre-5E.2 fingerprint. Section P: classification tags cannot move cash between activities or bypass a check. Section Q: 300 seeded sequences × 30 transactions (seed 5202) over every kind including Tier 1, starting from openings with Tier 1 balances; an independent oracle predicts 30 balances, the income statement and equity, the Tier 1 cash lines and every record without building journal entries; 6,043 accepted, 2,056 rejected by a rule, 901 of 901 injected invalid transactions rejected with the state unchanged; all invariants after every accepted step. Section R: hand benchmarks for ACCOUNTS_SPEC §§4.1–4.5 and each D8 case (partial and complete write-offs, partial and repeated recoveries, collections after estimates, opening receivables and allowances, explicit releases, refused write-offs beyond the allowance), disposals (gain, loss, break-even, zero proceeds, repeated disposal refused), treasury reissues above and below cost with and without earlier gains, and tamper checks for the new invariants.
+- `verify:accounting-lab`: 307 assertions (minimum 307, was 241). Section G: the v1 corpus fingerprint and 600 seeded corruptions through the schema 2 reader. Section Q: persistence schema 2 and migration (repeated migration, reload, malformed data, older storage formats and envelopes, backups never overwritten, quarantine, paused saving, failing writes, private mode, scenario migration, "Clear all data"), and a migration corpus: 900 seeded corruptions of schema 1 documents stored as real schema 1 payloads, each giving through the storage path the schema 1 reader's document with an identical report (88) or the same refusal with the original kept (812), with the schema 2 reader agreeing on every one. Section R: templates, Tier 1 forms and records, replacement confirmation, the two experiments, Assumptions and Concepts.
+- `verify:learn`: 484 assertions (was 464).
+- `browser:accounting-lab`: 104 checks (was 72): migration from a real schema 1 key, the unreadable copy set aside, confirmation for samples, templates and scenarios, template assumptions, the Ridgeline sequence above, the records tab, both new experiments.
+- Mutation checks, each in the working copy, restored with `git checkout`, each making a suite fail: credit-loss estimate rounded down instead of to nearest; deferred revenue recognized without the cumulative schedule; repeated disposal allowed; deposit application limit removed; write-off limit removed; disposal accumulated depreciation left untagged; disposal proceeds classified as customer receipts; reissue shortfall not limited to treasury gains; accrued record not reduced on payment; retained earnings arithmetic check removed; migration dropping the optional `allowanceRelease` field; backup overwritten on a second migration; unrevivable schema 1 data reported as a fresh start (caught by the migration corpus).
+
+### 15.10 Deviations from the 5E.1 proposals
+
+- **Paid-in capital from treasury stock** is a separate account (ACCOUNTS_SPEC credited reissue gains to paid-in capital generally), so only treasury gains absorb later shortfalls.
+- **`migrateV1toV2` is the identity**; PERIODS_SPEC §8.1 rule 3's `mode` and policy defaults wait for the phases that use them.
+- **Envelope** is `{ labSchema: 2, data }` under new keys, rather than `{ labSchema: 2, doc }` under the old key, so older deployments cannot overwrite schema 2 work.
+- **Write-offs beyond the allowance are refused**, not provisioned automatically.
+- **Allowance release** on collections and recoveries is an explicit, separate entry chosen by the student (D8 correction), not proposed in the 5E.1 documents.
+
+### 15.11 Remaining limitations and issues for the hierarchy pass (D14) and Phase 7
+
+- Single period: recoveries of write-offs from earlier years, aging, and allowance roll-forwards across years wait for 5E.5.
+- The opening editor is long, and at a 390px width the equipment record row clips its later fields inside the card (no page-level sideways scroll). The form list has nine groups and 32 options. The Records panel grows with every record type. These are recorded for the narrow hierarchy pass before 5E.4 (D14) and Phase 7; no redesign was done here.
+- In the browser script, typing a scenario name into the prefilled field appends to the suggested name (a pre-existing 5C behaviour of the test's typing helper, not of the Lab).
+- The explanations have still not had the finance review in EDUCATIONAL_CONTENT_SPEC §10.
+- Decisions recorded, not implemented: D13 size limits are provisional pending measured performance (the existing 200-transaction limit is unchanged); D14 hierarchy pass before 5E.4; D17 deferred until the acquisition and goodwill phase is approved; D18 approved as a disclosed educational simplification for 5E.5, not full interim tax accounting; D9 to keep counterfactual comparisons distinct from changes to recorded policies (5E.3–5E.4).

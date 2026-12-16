@@ -71,7 +71,7 @@ npm run verify:math      # the financial verification suite
 npm run verify:data      # the data checks catch each known fault
 npm run verify:learn     # the educational framework
 npm run verify:accounting   # the Accounting Lab engine (Phases 5A and 5B)
-npm run verify:accounting-lab   # the Accounting Lab interface (Phase 5C)
+npm run verify:accounting-lab   # the Accounting Lab interface (Phase 5C) and its storage (Phase 5E.2)
 npm run browser:accounting-lab  # drives the Lab in Chrome against dist/ (run the build first), or pass a dev server URL
 npm run fixture:dataset -- /tmp/x --fault market-outage   # a broken dataset to try the gate on
 npm run build
@@ -275,7 +275,22 @@ Browser testing: `scripts/browser-accounting-lab.mjs` (35 checks in 5C) drives t
 
 ### 4.10 Accounting Lab expansion (Phase 5E.1, proposed)
 
-Not implemented. Verification requirements for the proposed phases 5E.2 onward (independent oracle per new kind, hand benchmarks, mutation checks, a migration corpus for stored shapes, browser checks in CI, a Codification check per GAAP rule) are in [ACCOUNTING_LAB_ROADMAP.md](../product/ACCOUNTING_LAB_ROADMAP.md) §3, with phase-specific criteria in §2 and analysis tests in ACCOUNTING_LAB_ANALYSIS_SPEC §5. Phase 5E.1 changed documentation only.
+Phase 5E.2 is implemented (§4.11); later phases are not. Verification requirements for the proposed phases 5E.2 onward (independent oracle per new kind, hand benchmarks, mutation checks, a migration corpus for stored shapes, browser checks in CI, a Codification check per GAAP rule) are in [ACCOUNTING_LAB_ROADMAP.md](../product/ACCOUNTING_LAB_ROADMAP.md) §3, with phase-specific criteria in §2 and analysis tests in ACCOUNTING_LAB_ANALYSIS_SPEC §5. Phase 5E.1 changed documentation only.
+
+### 4.11 Accounting Lab Phase 5E.2 (persistence v2, line-level cash flows, Tier 1)
+
+**Status: implemented.** Coverage and results are in ACCOUNTING_LAB_SPEC §15.9; the rules followed are ACCOUNTING_LAB_ROADMAP §3. No check was removed or weakened. Where an expected value changed because the chart grew (12 → 15 invariants, 18 → 32 form options, 11 → 15 Concepts entries, five → seven experiments), the old value stays in a "5E.2:" comment beside the new one.
+
+| Suite | 5D | 5E.2 | Added |
+|---|---|---|---|
+| `verify:accounting` | 388 | 476 | Pre-5E.2 fingerprint over 5,596 states (end of G); P: classification tags cannot move cash or bypass a check; Q: independent oracle over 300 seeded sequences × 30 transactions including all Tier 1 kinds and Tier 1 openings (seed 5202; 901 injected invalid transactions all rejected); R: hand benchmarks for ACCOUNTS_SPEC §§4.1–4.5 and the D8 cases, disposals and treasury reissues, tamper checks for the new invariants |
+| `verify:accounting-lab` | 241 | 307 | v1 corpus fingerprint (G); a 17-transaction Tier 1 fixture on the taxed sample business; Q: schema 2 storage and migration, failing writes, quarantine, paused saving, scenario migration, and a 900-case migration corpus of corrupted schema 1 payloads; R: templates, Tier 1 forms, records and statements, replacement confirmation, the two experiments |
+| `verify:learn` | 464 | 484 | The four new Concepts entries held to the content rules |
+| `browser:accounting-lab` | 72 checks | 104 checks | Migration from a real schema 1 key, an unreadable copy set aside, confirmation for samples, templates and scenarios, template assumptions, nine Tier 1 forms on a template (hand-derived in ACCOUNTING_LAB_SPEC §15.8), the records tab, both new experiments |
+
+**Regression equivalence.** Two SHA-256 fingerprints of a canonical projection of every pre-5E.2 report field (`scripts/verify/legacy-report.ts`) were pinned before any 5E.2 code and still match: the engine over 5,596 states, and the Lab over its v1 corpus.
+
+**Mutation checks.** Thirteen deliberate faults, each in the working copy and restored with `git checkout`, each made a suite exit non-zero; they are listed in ACCOUNTING_LAB_SPEC §15.9.
 
 ## 5. Test catalogue for confirmed findings
 

@@ -1,6 +1,6 @@
 # Accounting Lab Expansion: Implementation Roadmap and Verification
 
-**Status:** Phase 5E.1 proposal for approval. No phase below has started. Each phase needs its own approval; approving this roadmap approves the order and the acceptance criteria, not the implementation of every phase. Decisions referred to as D1–D19 are listed in [ACCOUNTING_LAB_EXPANSION_SPEC.md](ACCOUNTING_LAB_EXPANSION_SPEC.md) §8.
+**Status:** Phase 5E.2 is built (ACCOUNTING_LAB_SPEC §15). No later phase has started. Each phase needs its own approval; approving this roadmap approves the order and the acceptance criteria, not the implementation of every phase. Decisions referred to as D1–D19 are listed in [ACCOUNTING_LAB_EXPANSION_SPEC.md](ACCOUNTING_LAB_EXPANSION_SPEC.md) §8.
 
 ## 1. Initial scope and long-term ambitions
 
@@ -17,6 +17,8 @@ Why this order (D2): Tier 1 and the measurement policies work in one period, so 
 ## 2. Phases
 
 ### 5E.2 Foundations and Tier 1 transactions (single period)
+
+**Status: built.** As-built rules, deviations and verification: ACCOUNTING_LAB_SPEC §15. Every acceptance criterion below was met, with these notes: the Codification check was made against secondary sources only (Big Four guides and FASB staff materials), recorded in §15.5, not against the Codification itself; `migrateV1toV2` is the identity because the `mode` and policy fields belong to 5E.3 and 5E.5; the "300 oracle sequences" criterion is met by the engine fingerprint (those sequences are engine histories, not stored Lab documents), and the stored-document corpus is the v1 fixture corpus plus 900 seeded corruptions.
 
 - **Implements:**
   - Persistence v2 with the permanent v1 reader, `migrateV1toV2`, the one-time backup key, scenario migration (PERIODS_SPEC §8). Documents stay `undated`.
@@ -67,6 +69,21 @@ Why this order (D2): Tier 1 and the measurement policies work in one period, so 
 ### Phase 7 (unchanged position)
 
 The design direction and Financial Motion recorded in EXPANSION_SPEC §7 and REMEDIATION_PLAN Phase 7. Browser checks from every 5E phase must keep passing through the redesign.
+
+### Decision status after Phase 5E.2
+
+Approving a decision approves a design direction only; it does not authorize a later phase.
+
+| Decision | Status |
+|---|---|
+| D1–D7, D10, D11, D15, D16, D19 | Approved. D1, D2, D15, D16 and D19 are implemented in 5E.2; the others apply to later phases |
+| D8 Credit losses | Approved with corrections; implemented as corrected (ACCOUNTING_LAB_SPEC §15.4) |
+| D9 Policies vs activity | Approved, provided economic activity is preserved and counterfactual comparisons are kept distinct from changes to recorded policies (5E.3–5E.4) |
+| D12 Persistence | Approved with safeguards; implemented (§15.2) |
+| D13 Size limits | Approved as provisional, configurable limits pending measured performance (5E.5); the existing 200-transaction limit is unchanged |
+| D14 Hierarchy | Approved: a narrow hierarchy pass before 5E.4 adds the advanced experiment and analysis controls. Issues recorded for it in §15.11 |
+| D17 Goodwill | Deferred until the acquisition and goodwill phase is approved |
+| D18 Multi-period tax | Approved as a disclosed educational simplification, not full interim US GAAP tax accounting (5E.5) |
 
 ---
 

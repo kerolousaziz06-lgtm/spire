@@ -340,7 +340,7 @@ try {
   await step('reissue below cost', async () => { await kind('reissueTreasuryShares'); await type('What the company paid', 5000); await type('Cash received now', 4000); });
   await step('take a deposit', async () => { await kind('receiveDeposit'); await type('Deposit received', 3000); });
   await step('deliver against it', async () => { await kind('applyDeposit'); await type('Part of the deposit used', 3000); await type('Cost of the goods delivered', 0); });
-  // By hand: see the Phase 5E.2 as-built notes (ACCOUNTING_LAB_SPEC §14).
+  // By hand: ACCOUNTING_LAB_SPEC §15.8.
   check('after the nine Tier 1 transactions: assets $81,000.00 = liabilities $4,000.00 + equity $77,000.00, all 15 checks',
     /Assets \$81,000\.00 = Liabilities \$4,000\.00 \+ Equity \$77,000\.00/.test(await status()) && (await status()).includes('15 of 15 checks hold'), await status());
   const isText = await cardText('Income statement');
