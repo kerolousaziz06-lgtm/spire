@@ -1,0 +1,200 @@
+// ============================================================
+// journal.ts -- double-entry journal entries and their structural rules.
+//
+// A journal entry is a list of lines; each line debits or credits one
+// account by a positive number of cents. These rules are identities or
+// bookkeeping structure, and an entry that breaks one is rejected:
+//
+//   - at least two lines; every account known; every amount a positive
+//     safe integer no larger than MAX_LINE_CENTS (a negative line is
+//     written as the opposite side, so the sign is never ambiguous);
+//   - total debits = total credits;
+//   - a line on Cash names its cash flow statement line, and no other
+//     line does;
+//   - no transaction posts to a system-only account (income tax expense
+//     is computed by the engine, ACCOUNTING_LAB_SPEC §4.3), and retained
+//     earnings is debited only by a dividend declaration (§5.10), so
+//     every change in it is either net income or a declared dividend;
+//   - cash classification is consistent with the accounts in the entry
+//     (entryFlows below).
+//
+// Cash classification. Each line on a non-cash account implies a cash
+// effect of minus its signed debit, assigned to the activity of the
+// account's cash-flow role (chart.ts). Because debits equal credits, the
+// implied effects sum to the change in Cash, which is how the indirect
+// method works. The direct effects are the cash lines, by the activity of
+// the line they name. For each entry:
+//
+//   operating:            direct = implied exactly. Otherwise the indirect
+//                         and direct methods would disagree.
+//   investing, financing: direct lies between 0 and implied. The part of
+//                         the implied effect not settled in cash is a
+//                         noncash investing or financing activity (an
+//                         asset bought with a note), disclosed, never a
+//                         cash flow. Cash reported in an activity the
+//                         entry's accounts do not support is rejected.
+// ============================================================
+import {
+  account, activityOfRole, cashFlowLine, isAccountId, isCashFlowLineId,
+  type AccountId, type Activity, type CashFlowLineId, type Side,
+} from './chart';
+import { isCents, MAX_LINE_CENTS, type Cents } from './money';
+
+export interface JournalLine {
+  account: AccountId;
+  side: Side;
+  /** Positive integer cents. */
+  amount: Cents;
+  /** Required on a Cash line, forbidden elsewhere. */
+  cashFlow?: CashFlowLineId;
+}
+
+/** Why an entry exists. Only the engine writes `incomeTax`. */
+export type EntryPurpose = 'transaction' | 'dividendDeclaration' | 'incomeTax';
+
+export interface JournalEntry {
+  id: string;
+  /** The transaction that produced it; null for an engine (system) entry. */
+  transactionId: string | null;
+  memo: string;
+  purpose: EntryPurpose;
+  lines: readonly JournalLine[];
+}
+
+export type IssueCode =
+  | 'ENTRY_TOO_FEW_LINES'
+  | 'UNKNOWN_ACCOUNT'
+  | 'INVALID_SIDE'
+  | 'INVALID_AMOUNT'
+  | 'NONPOSITIVE_LINE'
+  | 'AMOUNT_TOO_LARGE'
+  | 'UNBALANCED_ENTRY'
+  | 'CASH_LINE_UNCLASSIFIED'
+  | 'UNKNOWN_CASH_FLOW_LINE'
+  | 'NONCASH_LINE_CLASSIFIED'
+  | 'SYSTEM_ACCOUNT'
+  | 'RETAINED_EARNINGS_POSTING'
+  | 'SYSTEM_PURPOSE'
+  | 'OPERATING_CASH_MISCLASSIFIED'
+  | 'CASH_ACTIVITY_MISCLASSIFIED';
+
+export interface Issue {
+  code: string;
+  message: string;
+}
+
+/** +amount for a debit, −amount for a credit. */
+export function signedDebit(line: JournalLine): Cents {
+  return line.side === 'debit' ? line.amount : -line.amount;
+}
+
+export type ActivityAmounts = Record<Activity, Cents>;
+const zeroActivities = (): ActivityAmounts => ({ operating: 0, investing: 0, financing: 0 });
+
+/** Direct (cash lines) and implied (non-cash lines) cash effects of one entry, by activity. */
+export function entryFlows(entry: JournalEntry): { direct: ActivityAmounts; implied: ActivityAmounts } {
+  const direct = zeroActivities();
+  const implied = zeroActivities();
+  for (const line of entry.lines) {
+    const def = account(line.account);
+    if (def.cashFlowRole === 'cash') {
+      if (line.cashFlow) direct[cashFlowLine(line.cashFlow).activity] += signedDebit(line);
+    } else {
+      const act = activityOfRole(def.cashFlowRole);
+      if (act) implied[act] -= signedDebit(line);
+    }
+  }
+  return { direct, implied };
+}
+
+const between = (x: number, a: number, b: number) => x >= Math.min(a, b) && x <= Math.max(a, b);
+
+/**
+ * Structural validation. `origin` is 'system' only for entries the engine
+ * itself writes (the income tax adjustment).
+ */
+export function validateEntry(entry: JournalEntry, origin: 'transaction' | 'system'): Issue[] {
+  const issues: Issue[] = [];
+  const where = `entry ${entry.id}`;
+  if (!Array.isArray(entry.lines) || entry.lines.length < 2) {
+    issues.push({ code: 'ENTRY_TOO_FEW_LINES', message: `${where}: a journal entry needs at least one debit and one credit line` });
+    return issues;
+  }
+  if (origin === 'transaction' && entry.purpose === 'incomeTax') {
+    issues.push({ code: 'SYSTEM_PURPOSE', message: `${where}: income tax is computed by the engine, not entered as a transaction` });
+  }
+
+  let debits = 0;
+  let credits = 0;
+  let structurallySound = true;
+  entry.lines.forEach((line, i) => {
+    const at = `${where}, line ${i + 1}`;
+    if (!isAccountId(line.account)) {
+      issues.push({ code: 'UNKNOWN_ACCOUNT', message: `${at}: unknown account "${String(line.account)}"` });
+      structurallySound = false;
+      return;
+    }
+    if (line.side !== 'debit' && line.side !== 'credit') {
+      issues.push({ code: 'INVALID_SIDE', message: `${at}: side must be "debit" or "credit"` });
+      structurallySound = false;
+      return;
+    }
+    if (!isCents(line.amount)) {
+      issues.push({ code: 'INVALID_AMOUNT', message: `${at}: amount must be a whole number of cents` });
+      structurallySound = false;
+      return;
+    }
+    if (line.amount <= 0) {
+      issues.push({ code: 'NONPOSITIVE_LINE', message: `${at}: a line amount must be positive; record a reduction on the opposite side` });
+      structurallySound = false;
+      return;
+    }
+    if (line.amount > MAX_LINE_CENTS) {
+      issues.push({ code: 'AMOUNT_TOO_LARGE', message: `${at}: amount exceeds the largest supported line (${MAX_LINE_CENTS} cents)` });
+      structurallySound = false;
+      return;
+    }
+    const def = account(line.account);
+    if (def.cashFlowRole === 'cash') {
+      if (line.cashFlow === undefined) {
+        issues.push({ code: 'CASH_LINE_UNCLASSIFIED', message: `${at}: a cash line must name its cash flow statement line` });
+        structurallySound = false;
+      } else if (!isCashFlowLineId(line.cashFlow)) {
+        issues.push({ code: 'UNKNOWN_CASH_FLOW_LINE', message: `${at}: unknown cash flow line "${String(line.cashFlow)}"` });
+        structurallySound = false;
+      }
+    } else if (line.cashFlow !== undefined) {
+      issues.push({ code: 'NONCASH_LINE_CLASSIFIED', message: `${at}: only a cash line has a cash flow classification` });
+    }
+    if (def.systemOnly && origin !== 'system') {
+      issues.push({ code: 'SYSTEM_ACCOUNT', message: `${at}: ${def.name} is computed by the engine and cannot be posted directly` });
+    }
+    if (def.id === 'retainedEarnings' && origin !== 'system' && !(entry.purpose === 'dividendDeclaration' && line.side === 'debit')) {
+      issues.push({ code: 'RETAINED_EARNINGS_POSTING', message: `${at}: retained earnings changes only through net income and declared dividends` });
+    }
+    if (line.side === 'debit') debits += line.amount; else credits += line.amount;
+  });
+
+  if (!structurallySound) return issues;
+  if (debits !== credits) {
+    issues.push({ code: 'UNBALANCED_ENTRY', message: `${where}: debits ${debits} ≠ credits ${credits} (cents)` });
+    return issues;
+  }
+
+  const { direct, implied } = entryFlows(entry);
+  if (direct.operating !== implied.operating) {
+    issues.push({
+      code: 'OPERATING_CASH_MISCLASSIFIED',
+      message: `${where}: operating cash ${direct.operating} does not match the operating accounts' implied ${implied.operating} (cents); the indirect and direct methods would disagree`,
+    });
+  }
+  for (const act of ['investing', 'financing'] as const) {
+    if (!between(direct[act], 0, implied[act])) {
+      issues.push({
+        code: 'CASH_ACTIVITY_MISCLASSIFIED',
+        message: `${where}: ${act} cash ${direct[act]} is not supported by the entry's ${act} accounts (implied ${implied[act]} cents)`,
+      });
+    }
+  }
+  return issues;
+}

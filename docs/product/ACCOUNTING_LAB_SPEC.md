@@ -1,6 +1,6 @@
 # Accounting Lab proposal
 
-**Status:** Phase 2 proposal. **Not implemented.** Scheduled for roadmap Phase 5 (REMEDIATION_PLAN §F), after the existing modules are corrected and the content standard exists.
+**Status:** Phase 2 proposal, approved. **Phase 5A: the core engine is implemented** (`src/lib/accounting/`, tests `npm run verify:accounting`); the as-built rules are in §10. The screen, the full transaction catalogue (§5) and the explanations (§6) are not implemented (Phase 5B onwards).
 
 **Goal.** A playground where a student changes an individual transaction and immediately sees its effect on the income statement, balance sheet and cash flow statement, with the accounting equation visibly holding after every change.
 
@@ -26,7 +26,7 @@ Visual layout is out of scope here (redesign is roadmap Phase 7). The interactio
 
 Following Spire's existing pattern:
 
-- `src/lib/accounting.ts`: a pure engine. Input: opening balances, a list of transactions, settings. Output: journal, trial balance, three statements, invariant checks. No React.
+- `src/lib/accounting.ts`: a pure engine. Input: opening balances, a list of transactions, settings. Output: journal, trial balance, three statements, invariant checks. No React. **As built (Phase 5A):** a folder, `src/lib/accounting/`, imported as `src/lib/accounting` (§10.1).
 - `src/modules/AccountingLab.tsx`: the screen.
 - State: the transaction list and settings persisted in App-level state like other modules.
 - Each transaction type is a function that returns one or more **journal entries** (lists of debit and credit lines). Statements are derived from the journal only; no statement is edited directly. This guarantees consistency.
@@ -303,13 +303,141 @@ Money is stored in integer cents to make equality exact.
 
 ## 9. Open questions
 
-| # | Question | Recommendation |
+| # | Question | Recommendation | Phase 5A |
+|---|---|---|---|
+| L1 | Allow negative cash, or block the transaction? | Allow with a warning | Implemented as recommended (warning `NEGATIVE_CASH`) |
+| L2 | Interest on opening or average debt balance? | Opening balance for the first version, stated | Not reached: interest (§5.9) is Phase 5B |
+| L3 | Tax benefit on losses? | No, for the first version; disclose | Implemented as recommended |
+| L4 | IFRS classification toggle? | Not in the first version | US GAAP only |
+| L5 | Combine common stock and paid-in capital? | Yes, for the first version | One account |
+| L6 | Load a real company's statements from Vantage data (PRODUCT_SPEC P7)? | Later; the first version uses the simple opening position | Not reached |
+| L7 | Inventory costing methods (FIFO, LIFO, weighted average)? | Later; the first version uses the student-entered cost per sale | Student-entered cost per sale |
+| L8 | Multiple periods (closing entries, opening a second year)? | Later | One period only |
+
+Phase 5A treats the recommendations as the approved first-version answers. Questions the spec does not settle, and the choices made for them, are in §10.9.
+
+---
+
+## 10. Phase 5A as built (core engine)
+
+The engine only: no screen, no explanations, and a deliberately small transaction set. Everything here is tested by `npm run verify:accounting` (§10.8), which runs in CI.
+
+### 10.1 Architecture
+
+`src/lib/accounting/`, imported as `src/lib/accounting`. Pure TypeScript: no React, no clock, no randomness, no imports from outside the folder (asserted).
+
+| Module | Responsibility |
+|---|---|
+| `money.ts` | Integer cents, conversion, the rounding policy (§10.3) |
+| `chart.ts` | The 19 accounts of §2 with classification, normal side, statement, cash-flow role and income-statement group; the cash flow line catalogue |
+| `journal.ts` | Journal entries and lines; structural validation; each entry's direct and implied cash effects |
+| `transactions.ts` | The foundational transaction set (§10.5): inputs to journal entries; input validation; business constraints |
+| `statements.ts` | Trial balance, income statement, balance sheet, cash flow statement (indirect and direct), retained earnings reconciliation and the invariant checks, all from one ledger |
+| `ledger.ts` | Opening position, settings, posting, rejection, warnings, replay and state reconstruction |
+
+**State.** The accounting state is the opening balances, the settings and the ordered list of accepted journal entries (plus the dividends declared by accepted transactions and their ids). Balances, statements and invariant results (`state.report`) are derived from it; no statement total is stored or edited. Every state is deep-frozen.
+
+**Posting** (`postTransaction(state, tx)`) is pure. It returns a new state, or the same state object with the reasons. A transaction is accepted only if: its id is new; its inputs build journal entries; every entry passes the structural rules; it meets its business constraints; and, after tentatively posting it, every invariant (§10.6) holds on the complete, tax-adjusted statements.
+
+**History.** `replay({ opening, settings, transactions })` posts a list in order and records each step (accepted or rejected, entries, errors, warnings, state after). `stateAt(run, k)` is the state after k steps; it equals replaying the first k transactions. A rejected step keeps the previous state object, so later steps see the ledger as if it had not been entered. Editing, reordering or deleting a transaction is a new replay of the edited list.
+
+### 10.2 Accounting policies and assumptions
+
+- **Basis:** accrual accounting, US GAAP classification, one period, perpetual inventory at the cost the student enters (§4.1).
+- **Opening position:** balance sheet accounts only; income statement accounts open at zero (one period). The opening position must balance exactly. Negative opening values are accepted (an accumulated deficit, an overdraft with its warning). `withBalancingEquity` adjusts the equity account the caller names; the spec does not say which (§10.9).
+- **Chart of accounts:** §2, unchanged. Common stock and paid-in capital are one account (L5). Notes payable is not split into current and noncurrent, and the balance sheet has no current/noncurrent subtotals: the spec has no maturity information (§10.9). Accumulated depreciation is shown as a negative line among the assets, so the lines add to total assets.
+- **Cash flow classification (§4.2, US GAAP):** every line on Cash names its cash flow line (receipts from customers, payments to suppliers, payments for operating expenses, interest paid, income taxes paid, purchase of equipment, borrowing, repayment, share issuance, dividends paid). Interest and income taxes paid are operating; dividends paid are financing.
+- **Indirect method:** derived from balance changes by each account's cash-flow role: net income (income statement accounts), noncash add-back (accumulated depreciation), operating working capital (receivables, inventory, prepaid, payables, interest payable, income tax payable), investing (PP&E), financing (notes, dividends payable, shares, retained earnings). **Direct method:** the sum of the cash lines. Investing and financing are always presented directly.
+- **Consistency of each entry's classification:** operating cash must equal the change implied by the operating accounts, so the two methods agree entry by entry. Investing and financing cash must lie between zero and what the entry's investing or financing accounts imply; the unsettled part is a **noncash investing or financing activity**, disclosed and never a cash flow (equipment bought with a note: investing −30,000 and financing +30,000 disclosed, no cash line).
+- **Income tax (§4.3):** with tax on, the engine writes one adjusting entry for the period to date, Dr Income tax expense / Cr Income tax payable, for max(0, pre-tax income) × rate. It is recomputed whenever the journal changes, so the statements after any transaction are complete. Current tax only; no deferred tax; no benefit on a loss (L3). No transaction may post to income tax expense. Tax off: no entry. A separate transaction pays the tax.
+- **Retained earnings:** changes only through net income and declared dividends. Only a dividend declaration may debit it; nothing may credit it directly. The balance sheet shows the ledger balance plus net income for the period (no closing entries in one period). The reconciliation takes dividends declared from the transactions' inputs, independently of the ledger.
+- **Dividends:** cash dividends only; declared and paid (two entries), or declared only (a liability). No legal-restriction check on retained earnings (§5.10).
+
+### 10.3 Precision and rounding
+
+1. Every stored amount is an integer number of cents (a JavaScript safe integer). Equality is exact; the engine has no floating-point tolerance (asserted).
+2. A dollar value from outside the engine is converted once (`toCents`), rounding half away from zero to the cent, after reducing binary noise to 15 significant digits (1.005 → 1.01).
+3. A derived amount (depreciation for part of a year, tax at a rate) is computed exactly in integer (BigInt) arithmetic and rounded once, half away from zero, where it becomes a journal line. It is never rounded again: every total is an exact integer sum.
+4. A rate is held in parts per million (six decimal places; 21% = 210,000).
+5. Income tax is rounded once for the period, not per transaction (three 1¢ sales at 50% give 2¢, not 3¢).
+6. One journal line is at most 10 trillion dollars (10^15 cents); a transaction that would take any balance or total outside the exact range is rejected, never rounded.
+
+### 10.4 Identities, constraints and warnings
+
+| Kind | Examples | Result |
 |---|---|---|
-| L1 | Allow negative cash, or block the transaction? | Allow with a warning |
-| L2 | Interest on opening or average debt balance? | Opening balance for the first version, stated |
-| L3 | Tax benefit on losses? | No, for the first version; disclose |
-| L4 | IFRS classification toggle? | Not in the first version |
-| L5 | Combine common stock and paid-in capital? | Yes, for the first version |
-| L6 | Load a real company's statements from Vantage data (PRODUCT_SPEC P7)? | Later; the first version uses the simple opening position |
-| L7 | Inventory costing methods (FIFO, LIFO, weighted average)? | Later; the first version uses the student-entered cost per sale |
-| L8 | Multiple periods (closing entries, opening a second year)? | Later |
+| Structural rule (identity or bookkeeping structure) | Debits ≠ credits; fewer than two lines; a zero, negative or fractional line amount; unknown account; a cash line without a cash flow line, or a non-cash line with one; posting to income tax expense; posting to retained earnings outside a dividend; cash classification inconsistent with the entry's accounts | Rejected |
+| Input validation | A negative amount where the transaction cannot mean one (a negative "amount raised" would be a buyback); salvage above cost; useful life outside 1–100 years; months outside 0–12; an unknown option | Rejected |
+| Business constraint (stated by the spec) | Debt repaid above debt outstanding (§5.8) | Rejected |
+| Invariant after posting | Any identity in §10.6 failing on the resulting statements (cannot happen through the API; tested with a corrupted state) | Rejected |
+| Unusual but legitimate result | Negative cash (L1); receivables below zero (§5.7); inventory below zero (§5.6); any other asset or liability below zero (payables or tax overpaid); accumulated depreciation above cost | Accepted with a warning, raised only when the step made the balance negative or more negative |
+| Negative accounting values | A net loss, an accumulated deficit, negative equity, negative operating cash flow, a dividend beyond retained earnings | Accepted, no warning |
+
+A transaction whose amounts are all zero is accepted with no journal entry and the note `NO_ACCOUNTING_EFFECT`; zero-amount lines inside a transaction are dropped (a sale at zero cost writes only the revenue entry). A raw journal entry with a zero line is rejected.
+
+### 10.5 Foundational transactions
+
+The minimum set that exercises every part of the engine. The full catalogue is Phase 5B.
+
+| Kind | Journal entries | Cash flow line |
+|---|---|---|
+| `issueEquity` (§5.1) | Dr Cash / Cr Common stock and APIC | Proceeds from issuing shares |
+| `borrow` (§5.2) | Dr Cash / Cr Notes payable | Proceeds from borrowing |
+| `repayDebt` (§5.8) | Dr Notes payable / Cr Cash | Repayment of debt |
+| `purchaseEquipment` (§5.3) cash / credit | Dr PP&E / Cr Cash, or Cr Notes payable | Purchase of equipment, or noncash disclosure |
+| `depreciate` (§5.4) | Dr Depreciation expense / Cr Accumulated depreciation; (cost − salvage) ÷ life × months/12 | None (added back) |
+| `purchaseInventory` (§5.5) account / cash | Dr Inventory / Cr Accounts payable, or Cr Cash | Payments to suppliers (cash) |
+| `paySupplier` (§5.5) | Dr Accounts payable / Cr Cash | Payments to suppliers |
+| `sale` (§5.6, §5.12) credit / cash | Dr Receivables or Cash / Cr Revenue; Dr COGS / Cr Inventory | Receipts from customers (cash) |
+| `collectReceivable` (§5.7) | Dr Cash / Cr Accounts receivable | Receipts from customers |
+| `payOperatingExpense` | Dr Insurance and other operating expense / Cr Cash | Payments for operating expenses |
+| `dividend` (§5.10) paid / declared | Dr Retained earnings / Cr Dividends payable; Dr Dividends payable / Cr Cash | Dividends paid |
+| `payIncomeTax` (§5.12) | Dr Income tax payable / Cr Cash | Income taxes paid |
+| `journal` | Any lines (engine tests and Phase 5B building block) | As tagged, subject to §10.2 |
+
+`depreciate` takes its cost, salvage and life as inputs; linking it to a recorded equipment purchase is Phase 5B. Interest (§5.9) and prepaid expenses (§5.11) are Phase 5B; the tests post interest paid as a raw journal entry to check its operating classification.
+
+### 10.6 Invariants
+
+Checked on the complete statements after every accepted transaction (and at the opening position). A failure rejects the transaction. Each check recomputes from the report's own lines, so a statement that drifted from its lines, or two statements that disagree, fail (§10.8 M).
+
+| Id | Rule |
+|---|---|
+| `safe-integers` | Every amount is a whole number of cents |
+| `balanced-entries` | Every journal entry, the engine's tax entry included, passes the structural rules (debits = credits) |
+| `trial-balance` | Total debits = total credits |
+| `statement-arithmetic` | Every subtotal equals the sum of its lines (income statement chain, balance sheet totals, each cash flow section, closing cash, trial balance columns) |
+| `accounting-equation` | Total assets = total liabilities + total equity |
+| `earnings-link` | Balance sheet retained earnings = opening + net income − dividends declared, and the reconciliation's net income = the income statement's |
+| `cash-link` | Opening cash + net change = closing cash = balance sheet cash |
+| `category-totals` | Operating + investing + financing = net change, by both methods |
+| `method-agreement` | Operating cash flow, indirect = direct |
+| `noncash-neutral` | Noncash investing + noncash financing = 0 (noncash activity creates no cash flow) |
+| `income-tax` | Tax expense = max(0, pre-tax income) × rate, rounded once; 0 with tax off |
+
+### 10.7 Benchmarks
+
+- **Per transaction:** every §5 example the foundational set covers gives exactly the stated statement changes (§5.1–5.8, 5.10, 5.12; 5.4 and 5.6 also with tax on at 25%).
+- **Integrated year:** 15 transactions with tax at 25%, hand-calculated in the test: revenue 38,000; net income 7,200; total assets 203,600 = liabilities 51,400 + equity 152,200; operating cash flow 16,600 by both methods; investing −30,000; financing +75,000; closing cash 161,600; noncash equipment for a note 12,000; trial balance 245,400 on each side. The same year with tax off: net income 9,600, operating cash flow 17,600.
+- **Independent oracle:** 300 seeded sequences of 30 random transactions (tax on in half, at six rates including 6.5% and 33.3333%), with 10% injected invalid transactions. An oracle written from §5, which never builds a journal entry, predicts 22 balances, statement totals and cash flows after every accepted step; the engine matched it in all 7,776 accepted states, accepted and rejected exactly where it did, rejected all 904 invalid transactions without changing the state, and every invariant held throughout.
+
+### 10.8 Test coverage (`npm run verify:accounting`, 249 assertions)
+
+A money and rounding; B chart of accounts; C opening balances and settings; D rejection of invalid entries and transactions (each asserting the state object and content are unchanged); E per-transaction benchmarks; F integrated year; G seeded property tests against the oracle; H immutability; I rounding in transactions and tax; J zero values; K negative values and warnings; L history, replay and determinism (repeat runs, JSON round trip, every prefix, rejected steps, edits, reordering, deletion, commuting transactions, duplicate ids); M statement reconciliation, and tampered reports each caught by the intended invariant; N engine purity.
+
+Failure detection was checked by mutating the engine in a working copy (restored afterwards): rounding half-even instead of half away (9 failures); interest payable classified as financing (2); a tax benefit on losses (5); dividends paid tagged operating (rejected by the structural rule, run aborted with exit 2); retained earnings on the balance sheet without net income (rejected by the invariant gate, exit 2); the invariant gate removed (1).
+
+### 10.9 Decisions required for Phase 5B
+
+Choices the spec does not make. Phase 5A either avoided them or took the least committal option, as stated.
+
+1. **Balancing equity account** for an edited opening position (§3): `withBalancingEquity` takes the account from the caller; the editor needs a rule (retained earnings or paid-in capital).
+2. **Current and noncurrent classification** of notes payable and any balance sheet subtotals: not presented.
+3. **Overpaying payables or taxes:** accepted with a warning, by analogy with §5.7; the spec is silent.
+4. **Paying a previously declared dividend** as its own transaction, and whether paying more than is declared is rejected or warned: not implemented.
+5. **Depreciation linked to a recorded purchase**, and whether depreciation beyond cost is rejected or warned (warned now); rounding residuals when a cost is spread over several periods (one period only now).
+6. **Default tax rate** when the student turns tax on: the spec sets none; the engine's placeholder is 0%.
+7. **Interest basis** (L2) and the accrue/pay split (§5.9); prepaid recognition (§5.11).
+8. **Cash flow line direction:** a cash line may carry an inflow or outflow on any line of its activity (a net figure), so a raw entry could mislabel within an activity (for example a share issuance tagged "dividends paid"). The foundational transactions tag correctly; whether raw entries are exposed to students at all decides whether a direction rule is needed.
+9. **Declared but unpaid dividends** are not listed as a noncash financing activity (they net to zero within financing); US GAAP practice discloses them. Decide with the disclosure panel.
+10. **Explanations (§6)** and the deeper panels: not started.

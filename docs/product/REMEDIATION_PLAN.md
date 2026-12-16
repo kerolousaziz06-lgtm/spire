@@ -385,6 +385,7 @@ Split into independent pieces:
 - **Why here:** it is new functionality; existing modules should be trustworthy first, and it reuses the content standard and scenario store.
 - **Dependencies:** Phase 3 (content standard), 4a (scenario store), approval of the Lab's open questions.
 - **Done when:** every transaction passes the invariant tests (ACCOUNTING_LAB_SPEC §8).
+- **Status (Phase 5A): core engine done.** Journal-driven engine in `src/lib/accounting/` with the foundational transaction set, all three statements, retained earnings reconciliation, invariants after every accepted transaction, rejection without side effects, and replay (`verify:accounting`, 249 assertions, in CI). As built: ACCOUNTING_LAB_SPEC §10. Not started: the screen, the full transaction catalogue and explanations (Phase 5B onwards); decisions needed first are in ACCOUNTING_LAB_SPEC §10.9.
 
 ### Phase 6: Cross-module experiences
 
@@ -402,6 +403,9 @@ Split into independent pieces:
 ## G. Backlog found during implementation
 
 Issues found while doing a phase, outside that phase's scope. Each item names the phase it belongs to.
+
+**Required pre-release corrections.** Must be fixed before any public release, whatever phase is current:
+- **M&A acquisition premium with no valid target price** (found in Phase 4D, below): `runMna` returns a premium of 0 and the offer field reads "0.0% premium" when no premium can be measured. It must be a missing value ("Not available" with its reason, CALCULATION_SPEC §1.1), never 0. Recorded as required in Phase 5A; not fixed there (outside its scope).
 
 **Found in Phase 3C (input parsing, units and dates):**
 - **Cross-format paste confirmation (§8.1):** needs approval. In `eu` mode, pasting a US-formatted "331,839" reads as 331.839, as that format defines.
@@ -514,6 +518,9 @@ Issues found while doing a phase, outside that phase's scope. Each item names th
 - **M&A missing EPS:** standalone and pro forma EPS fall back to 0 when a share count is zero or less; accretion is correctly withheld.
 - **Screener provenance (§9):** rows carry no filing date or stale-input reason, so a blank cannot say why it is blank.
 - **Phone width, Ledger (Phase 7; layout predates 4D):** the entry panel leaves almost no room for the content at 375 px.
+
+**Found in Phase 5A (Accounting Lab engine):**
+- **Decisions for Phase 5B** are listed in ACCOUNTING_LAB_SPEC §10.9 (balancing equity account, current/noncurrent debt, overpayments, paying declared dividends, linked depreciation, default tax rate, interest basis, cash flow line direction for raw entries, disclosure of unpaid dividends).
 
 **Found in Phase 4C (Vantage education):**
 - **Phone width, Vantage (Phase 7; layout predates 4C):** the input sidebar covers the content at 375 px until collapsed, and the content column is then about 200 px wide, so open panels are very long.

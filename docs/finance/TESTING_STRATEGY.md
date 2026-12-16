@@ -70,6 +70,7 @@ npm run verify:harness   # the harness's own exit-code logic
 npm run verify:math      # the financial verification suite
 npm run verify:data      # the data checks catch each known fault
 npm run verify:learn     # the educational framework
+npm run verify:accounting   # the Accounting Lab engine (Phase 5A)
 npm run fixture:dataset -- /tmp/x --fault market-outage   # a broken dataset to try the gate on
 npm run build
 
@@ -86,6 +87,7 @@ Check the result with `echo $?` after `npm run verify:math`: it should print 0. 
 
 - `.github/workflows/verify.yml` runs on every push and pull request with read-only permissions and no secrets. Its steps are `npm ci`, `npx tsc -b`, `npm run verify:harness`, `npm run verify:math` and `npm run build`, in that order. Any non-zero exit fails the job, and no step uses `continue-on-error`.
 - Since Phase 3B, `verify.yml` also runs `npm run verify:data` in the same job, and a second job, `pipeline-fixtures`, runs `ingest/test_pipeline.py` against a Postgres service container that exists only for the job (no secrets, no network fetches, read-only permissions). A third job, `publish-gate`, runs the refresh workflow's export validation on synthetic files: a deliberately broken dataset must be refused with exit 1, and a dry-run publish step runs only after the valid one passes.
+- Since Phase 5A, `verify.yml` also runs `npm run verify:accounting` (the Accounting Lab engine) after `verify:learn` and before the build, in the same job.
 - Since Phase 3B finalisation, the price and market fetch steps in `refresh-data.yml` no longer use `continue-on-error`; no workflow step does. A failed fetch, or market coverage below 95%, stops the run before export.
 - Since the lifecycle safeguard, `refresh-data.yml` ingests from `ingest/universe.csv` (by CIK) and fetches market data only for the companies ingested. A company-level identity or retrieval failure quarantines that company within the 2% ceiling. A systemic failure (no ticker map, a broadly failing map, a malformed registry, a database error, the ceiling exceeded) still exits non-zero before export. The export receives the previous dataset (`PREVIOUS_DATA`) to archive an inactive company's last file.
 - Since Phase 3B, `refresh-data.yml` copies the published data to `$RUNNER_TEMP` before export, runs `ingest/validate_pipeline.py` after the analytical views are built, and runs `npm run validate:data` against the copy after the export and the company-count guard. Either failing stops the job before build and commit.
@@ -152,7 +154,7 @@ Totals must equal the sum of their parts exactly (to the cent, or to a stated fl
 - Ledger Sankey in = out (existing `flowImbalance`).
 - DCF: PV explicit + PV terminal = EV; EV − net debt = equity.
 - FCFF − after-tax interest = OCF − capex.
-- Accounting Lab invariants (ACCOUNTING_LAB_SPEC §8).
+- Accounting Lab invariants (ACCOUNTING_LAB_SPEC §8). **Implemented in Phase 5A** (`verify:accounting`; §4.8).
 
 ### 4.4 Input validation tests
 
@@ -239,6 +241,23 @@ Once tooling is approved:
 - Every range input has an accessible name.
 
 ---
+
+### 4.8 Accounting Lab engine (Phase 5A)
+
+**Status: implemented in Phase 5A.** `npm run verify:accounting` (`scripts/verify-accounting.ts`, 249 assertions, minimum 249) runs in the `verify` job. It covers ACCOUNTING_LAB_SPEC §8 for the engine; the browser tests listed there wait for the screen.
+
+| Layer | What it checks |
+|---|---|
+| Unit (formulas) | Integer cents, half-away-from-zero rounding, rates in parts per million, exact BigInt products, straight-line depreciation, tax rounding once per period |
+| Per-transaction | Each ACCOUNTING_LAB_SPEC §5 example covered by the foundational set gives exactly its stated statement changes, with tax off and, for 5.4 and 5.6, tax on |
+| Reconciliation | A 15-transaction year hand-calculated in the test (full income statement, balance sheet, both cash flow methods, trial balance, retained earnings, noncash disclosure), tax on and off; every invariant after every step |
+| Property | 300 seeded sequences × 30 transactions, 10% injected invalid; an independent oracle written from §5 predicts 22 figures after every accepted step; every invalid transaction rejected with the state unchanged |
+| Edge cases | Opening-balance validation; zero amounts; negative cash, equity, receivables and inventory (accepted with warnings); tax on with a loss; rejection codes for every structural rule; overflow |
+| Replay | Determinism, JSON round trip, every prefix equals the recorded state, rejected steps, edits, reordering, deletion |
+| Tamper | A report with one figure altered fails the intended invariant (11 cases), so the checker is not tautological |
+| Source | The engine imports no React, DOM, storage, clock or randomness, and has no floating-point tolerance |
+
+Failure detection was demonstrated by six engine mutations in a working copy (ACCOUNTING_LAB_SPEC §10.8): each made the suite exit 1 or 2.
 
 ## 5. Test catalogue for confirmed findings
 
