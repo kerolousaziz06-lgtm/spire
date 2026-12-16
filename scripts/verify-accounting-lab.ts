@@ -67,7 +67,8 @@ const say = (name: string, ok: boolean, detail = '') => console.log(`  ${h.check
 const json = (x: unknown) => JSON.stringify(x);
 const usd = (d: number) => Math.round(d * 100);
 const bs = (r: Report, k: string) => r.balanceSheet.assets.concat(r.balanceSheet.liabilities, r.balanceSheet.equity).find((l) => l.key === k)?.amount;
-const allOk = (r: Report) => r.invariants.length === 12 && r.invariants.every((i) => i.ok);
+// 5E.2: was length === 12 (three invariants added: allowance-bounds, treasury-bounds, gain-loss-neutrality).
+const allOk = (r: Report) => r.invariants.length === 15 && r.invariants.every((i) => i.ok);
 const ok = (r: ActionResult): r is Extract<ActionResult, { ok: true }> => r.ok;
 const codes = (r: ActionResult) => (r.ok ? [] : r.errors.map((e) => e.code));
 const withTax = (doc: LabDocument, rate = 0.25): LabDocument => ({ ...doc, settings: { incomeTax: { enabled: true, rate } } });
@@ -90,7 +91,7 @@ console.log('A  sample positions');
 h.section('A  sample positions');
 {
   const s = evaluate(SIMPLE_DOCUMENT);
-  say('the simple company (spec §3) replays: cash 100,000 funded by shares, 12 checks hold',
+  say('the simple company (spec §3) replays: cash 100,000 funded by shares, 15 checks hold (5E.2: was 12)',
     s.ok && bs(s.run.final.report, 'cash') === usd(100000) && bs(s.run.final.report, 'commonStockAndApic') === usd(100000) && allOk(s.run.final.report));
   say('the default document is the simple company with tax off at the illustrative 25%',
     DEFAULT_LAB_DOCUMENT === SIMPLE_DOCUMENT && SIMPLE_DOCUMENT.settings.incomeTax.enabled === false && SIMPLE_DOCUMENT.settings.incomeTax.rate === 0.25);
@@ -100,7 +101,7 @@ h.section('A  sample positions');
   say('sample business: total assets 101,000 (current 61,000, noncurrent 40,000)',
     !!r && r.balanceSheet.totalAssets === usd(101000) && r.balanceSheet.totalCurrentAssets === usd(61000) && r.balanceSheet.totalNoncurrentAssets === usd(40000));
   // Liabilities 5,000 + 6,000 + 24,000 + 2,000 = 37,000; equity 50,000 + 14,000 = 64,000.
-  say('sample business: liabilities 37,000 + equity 64,000 = 101,000; 12 checks hold',
+  say('sample business: liabilities 37,000 + equity 64,000 = 101,000; 15 checks hold (5E.2: was 12)',
     !!r && r.balanceSheet.totalLiabilities === usd(37000) && r.balanceSheet.totalEquity === usd(64000) && r.balanceSheet.totalLiabilitiesAndEquity === usd(101000) && allOk(r));
   say('sample business has one record of each kind for linked transactions',
     !!r && r.subledgers.assets.length === 1 && r.subledgers.loans.length === 1 && r.subledgers.prepaids.length === 1 && r.subledgers.dividends.length === 1);
@@ -208,7 +209,7 @@ h.section('C  linked records');
   d = add(d, 'payDividend', { declarationId: 't10', amount: 8000 });
   dv = recordChoices('dividend', runOf(d).final.report, d);
   say('once fully paid it is no longer offered for payment', dv.length === 0);
-  say('all 12 checks held after every step of this sequence', runOf(d).history.every((x) => allOk(x.state.report)));
+  say('all 15 checks (5E.2: was 12) held after every step of this sequence', runOf(d).history.every((x) => allOk(x.state.report)));
   const labels = recordLabels(d);
   say('record labels cover every record created', ['t1', 't3', 't8', 't10'].every((id) => labels.has(id)));
   const sample = runOf(SAMPLE_BUSINESS_DOCUMENT).final.report;
@@ -702,7 +703,8 @@ h.section('M  rendered screen');
     html.includes('$172,800.00') && html.includes('$70,800.00') && html.includes('$102,000.00'));
   say('statement figures come straight from the report: NI 6,000.00, cash now 109,800.00, gross profit 30,000.00',
     html.includes('>6,000.00<') && html.includes('109,800.00') && html.includes('>30,000.00<'));
-  say('"12 of 12 checks hold" is shown, from the engine\'s invariants', html.includes('12 of 12 checks hold'));
+  // 5E.2: was "12 of 12 checks hold".
+  say('"15 of 15 checks hold" is shown, from the engine\'s invariants', html.includes('15 of 15 checks hold'));
   say('the latest transaction is selected with its change column', html.includes('Change<br/>from #16') && html.includes('#16 Pay income tax: $1,200.00'));
   say('the cash flow ties are shown as checks that hold', html.includes('equals cash on the balance sheet') && html.includes('is the same by the indirect'));
   say('unpaid dividends are disclosed apart from financing cash flows', html.includes('Dividends declared this year 4,000.00: paid in cash 2,500.00, still owed 1,500.00'));
@@ -811,8 +813,8 @@ h.section('O  explanations');
 
   const broke = add(SIMPLE_DOCUMENT, 'payOperatingExpense', { amount: 150000 });
   const br = textOf(explainStep(broke, 1).e);
-  say('distress is named apart from inconsistency: negative cash, equity and loss, all 12 checks hold',
-    br.includes('Financial distress is not an accounting error') && br.includes('cash is −$50,000.00') && br.includes('a loss of $150,000.00') && br.includes('all 12 checks still hold'));
+  say('distress is named apart from inconsistency: negative cash, equity and loss, all 15 checks hold (5E.2: was 12)',
+    br.includes('Financial distress is not an accounting error') && br.includes('cash is −$50,000.00') && br.includes('a loss of $150,000.00') && br.includes('all 15 checks still hold'));
   const real = runOf(SIMPLE_DOCUMENT).final.report;
   const faked = { ...real, invariants: real.invariants.map((i, k) => (k === 0 ? { ...i, ok: false } : i)) };
   say('a failing check is called an inconsistency in the books', textOf(explainReconciliation(faked)).includes('inconsistency in the books'));
@@ -849,8 +851,8 @@ h.section('P  experiments');
     return runOf(d).final.report;
   };
   say('the five experiments are offered', EXPERIMENTS.map((e) => e.id).join() === 'cashPoor,depreciation,borrowing,prepaid,dividends');
-  say('every starting position replays with all 12 checks and no transactions', EXPERIMENTS.every((e) => e.start.transactions.length === 0 && allOk(runOf(e.start).final.report)));
-  say('every step of every experiment is accepted with all 12 checks holding', EXPERIMENTS.every((e) => e.steps.every((_, i) => allOk(play(e, {}, i + 1)))));
+  say('every starting position replays with all 15 checks (5E.2: was 12) and no transactions', EXPERIMENTS.every((e) => e.start.transactions.length === 0 && allOk(runOf(e.start).final.report)));
+  say('every step of every experiment is accepted with all 15 checks (5E.2: was 12) holding', EXPERIMENTS.every((e) => e.steps.every((_, i) => allOk(play(e, {}, i + 1)))));
 
   // 1. Cash 30,000: profit 35,000 − 20,000 − 5,000 = 10,000; cash 30,000 − 20,000 − 5,000 + 10,000 = 15,000.
   const c = play(exp('cashPoor'));

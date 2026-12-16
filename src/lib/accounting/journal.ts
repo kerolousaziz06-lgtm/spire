@@ -27,11 +27,18 @@
 //     only to accounts marked `raw` in the chart: never to a subledger or
 //     engine account, so it cannot bypass a record or the tax policy;
 //   - cash classification is consistent with the accounts in the entry
-//     (entryFlows below).
+//     (entryFlows below);
+//   - a line may name an activity (`activity`) only where the chart allows
+//     that account to be tagged, never on a cash line and never in a raw
+//     entry; a tag on accumulated depreciation must be the removal of an
+//     asset's depreciation in the same entry as the removal of its cost
+//     (a disposal), so a tag cannot move operating cash between activities
+//     in any other way (Phase 5E.2).
 //
 // Cash classification. Each line on a non-cash account implies a cash
-// effect of minus its signed debit, assigned to the activity of the
-// account's cash-flow role (chart.ts). Because debits equal credits, the
+// effect of minus its signed debit, assigned to the line's activity: its
+// tag, else the account's lineActivity, else the activity of the account's
+// cash-flow role (chart.ts). Because debits equal credits, the
 // implied effects sum to the change in Cash, which is how the indirect
 // method works. The direct effects are the cash lines, by the activity of
 // the line they name. For each entry:
@@ -60,10 +67,12 @@ export interface JournalLine {
   cashFlow?: CashFlowLineId;
   /** The subledger record (asset, loan, prepayment, declaration) this line belongs to. */
   ref?: string;
+  /** Phase 5E.2: the line's cash flow activity where it differs from its account's (allowed tags only, chart.ts). */
+  activity?: Activity;
 }
 
 /** Why an entry exists. Only the engine writes `incomeTax` and `taxReclassification`. */
-export type EntryPurpose = 'transaction' | 'dividendDeclaration' | 'incomeTax' | 'taxReclassification';
+export type EntryPurpose = 'transaction' | 'dividendDeclaration' | 'incomeTax' | 'taxReclassification' | 'treasuryReissuance';
 
 /** Who wrote it: a catalogue transaction, a raw journal entry, or the engine. */
 export type EntryOrigin = 'transaction' | 'raw' | 'system';
@@ -98,7 +107,9 @@ export type IssueCode =
   | 'REF_NOT_ALLOWED'
   | 'RAW_ACCOUNT_NOT_ALLOWED'
   | 'CASH_FLOW_DIRECTION'
-  | 'CASH_FLOW_COUNTERPART';
+  | 'CASH_FLOW_COUNTERPART'
+  | 'ACTIVITY_OVERRIDE_NOT_ALLOWED'
+  | 'ACTIVITY_OVERRIDE_CONTEXT';
 
 export interface Issue {
   code: string;
@@ -111,6 +122,13 @@ export function signedDebit(line: JournalLine): Cents {
 }
 
 export type ActivityAmounts = Record<Activity, Cents>;
+
+/** The activity a non-cash line's cash effect belongs to (null for a cash line). */
+export function lineActivityOf(line: JournalLine): Activity | null {
+  const def = account(line.account);
+  if (def.cashFlowRole === 'cash') return null;
+  return line.activity ?? def.lineActivity ?? activityOfRole(def.cashFlowRole);
+}
 const zeroActivities = (): ActivityAmounts => ({ operating: 0, investing: 0, financing: 0 });
 
 /** Direct (cash lines) and implied (non-cash lines) cash effects of one entry, by activity. */
@@ -122,7 +140,7 @@ export function entryFlows(entry: JournalEntry): { direct: ActivityAmounts; impl
     if (def.cashFlowRole === 'cash') {
       if (line.cashFlow) direct[cashFlowLine(line.cashFlow).activity] += signedDebit(line);
     } else {
-      const act = activityOfRole(def.cashFlowRole);
+      const act = lineActivityOf(line);
       if (act) implied[act] -= signedDebit(line);
     }
   }
@@ -213,11 +231,24 @@ export function validateEntry(entry: JournalEntry): Issue[] {
     if (origin === 'raw' && !def.raw) {
       issues.push({ code: 'RAW_ACCOUNT_NOT_ALLOWED', message: `${at}: a raw journal entry cannot post to ${def.name}; use its transaction` });
     }
+    if (line.activity !== undefined) {
+      const allowed = origin !== 'raw' && def.cashFlowRole !== 'cash' && (def.activityOverrides ?? []).includes(line.activity);
+      if (!allowed) {
+        issues.push({ code: 'ACTIVITY_OVERRIDE_NOT_ALLOWED', message: `${at}: a line on ${def.name} cannot be classified as ${String(line.activity)}${origin === 'raw' ? ' in a manual entry' : ''}` });
+      } else if (def.id === 'accumulatedDepreciation' && !(line.side === 'debit'
+        && entry.lines.some((l) => l.account === 'propertyPlantEquipment' && l.side === 'credit' && l.ref === line.ref))) {
+        issues.push({ code: 'ACTIVITY_OVERRIDE_CONTEXT', message: `${at}: accumulated depreciation is investing only when it is removed together with the cost of the same asset (a disposal)` });
+      }
+    }
     if (def.systemOnly && origin !== 'system') {
       issues.push({ code: 'SYSTEM_ACCOUNT', message: `${at}: ${def.name} is computed by the engine and cannot be posted directly` });
     }
-    if (def.id === 'retainedEarnings' && origin !== 'system' && !(entry.purpose === 'dividendDeclaration' && line.side === 'debit')) {
-      issues.push({ code: 'RETAINED_EARNINGS_POSTING', message: `${at}: retained earnings changes only through net income and declared dividends` });
+    // Phase 5E.2: one further debit is allowed, and only in a reissue of treasury shares below cost that also credits
+    // treasury stock (ASC 505-30-30-10: the shortfall beyond earlier reissuance gains goes to retained earnings).
+    const treasuryCharge = entry.purpose === 'treasuryReissuance' && origin === 'transaction' && line.side === 'debit'
+      && entry.lines.some((l) => l.account === 'treasuryStock' && l.side === 'credit');
+    if (def.id === 'retainedEarnings' && origin !== 'system' && !(entry.purpose === 'dividendDeclaration' && line.side === 'debit') && !treasuryCharge) {
+      issues.push({ code: 'RETAINED_EARNINGS_POSTING', message: `${at}: retained earnings changes only through net income, declared dividends and treasury shares reissued below cost` });
     }
     if (line.side === 'debit') debits += line.amount; else credits += line.amount;
   });

@@ -51,8 +51,8 @@ import {
 } from '../src/lib/accounting';
 
 // 5A: 249. 5B: 388 (sections A–N updated, section O added; no check removed).
-// 5E.2: + the legacy fingerprint (1).
-const MIN_ASSERTIONS = 389;
+// 5D: 388. 5E.2: + legacy fingerprint (1), Tier 1 chart (8), line-level classification (8).
+const MIN_ASSERTIONS = 405;
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
 const say = (name: string, ok: boolean) => console.log(`  ${h.check(name, ok)}  ${name}`);
@@ -94,7 +94,8 @@ const wc = (r: Report, k: AccountId) => {
   return line.amount;
 };
 // 5A: 11 invariants. 5B adds the twelfth, subledger-reconciliation.
-const allOk = (r: Report) => r.invariants.every((i) => i.ok) && r.invariants.length === 12;
+// 5E.2: was length === 12; + allowance-bounds, treasury-bounds, gain-loss-neutrality.
+const allOk = (r: Report) => r.invariants.every((i) => i.ok) && r.invariants.length === 15;
 const codes = (r: PostResult) => (r.status === 'rejected' ? r.errors.map((e) => e.code) : []);
 const warns = (r: PostResult) => (r.status === 'accepted' ? r.warnings.map((w) => w.code) : []);
 
@@ -152,6 +153,9 @@ console.log('A. money: integer cents and the rounding policy');
 h.section('B. chart of accounts');
 console.log('B. chart of accounts and cash flow lines');
 {
+  // 5E.2: the Phase 5B chart (21 accounts) is now the core of a larger one; the nine Tier 1 accounts are `optional`
+  // (listed only once used). Every Phase 5B assertion below is kept, unchanged, on CORE = the non-optional accounts.
+  const CORE = ACCOUNTS.filter((a) => !a.optional);
   const SPEC_NAMES = [
     'Cash', 'Accounts receivable', 'Inventory', 'Prepaid expenses', 'Property, plant and equipment (gross)',
     'Accumulated depreciation', 'Accounts payable', 'Interest payable', 'Income tax payable', 'Dividends payable',
@@ -161,35 +165,60 @@ console.log('B. chart of accounts and cash flow lines');
   // 5A: 19 accounts with one "Notes payable (debt)". 5B: + Income tax receivable (decisions 3 and 6, §10.11)
   // and notes split current / noncurrent (decision 2) = 19 + 1 + 1 = 21.
   SPEC_NAMES.splice(4, 0, 'Income tax receivable');
-  say('21 accounts, in the order of the spec table (§2, amended in §10.11)', ACCOUNTS.length === 21 && json(ACCOUNTS.map((a) => a.name)) === json(SPEC_NAMES));
+  // 5E.2: was ACCOUNTS.length === 21 and ACCOUNTS in that order; the 21 are now CORE, still in that order.
+  say('21 accounts, in the order of the spec table (§2, amended in §10.11)', CORE.length === 21 && json(CORE.map((a) => a.name)) === json(SPEC_NAMES));
   say('account ids are unique', new Set(ACCOUNTS.map((a) => a.id)).size === ACCOUNTS.length);
   say('assets and expenses are debit-normal; contra-assets, liabilities, equity and revenue credit-normal',
-    ACCOUNTS.every((a) => a.normal === (a.classification === 'asset' || a.classification === 'expense' ? 'debit' : 'credit')));
+    CORE.every((a) => a.normal === (a.classification === 'asset' || a.classification === 'expense' ? 'debit' : 'credit')));
+  say('5E.2: the same rule over the whole chart, with treasury stock (contra-equity) debit-normal',
+    ACCOUNTS.every((a) => a.normal === (a.classification === 'asset' || a.classification === 'expense' || a.classification === 'contraEquity' ? 'debit' : 'credit')));
   say('balance sheet: assets, contra-assets, liabilities, equity; income statement: revenue and expenses',
     ACCOUNTS.every((a) => a.statement === (a.classification === 'revenue' || a.classification === 'expense' ? 'IS' : 'BS')));
   say('every income statement account has a group; no balance sheet account has one',
     ACCOUNTS.every((a) => (a.statement === 'IS') === (a.isGroup !== undefined)));
   say('accumulated depreciation is the only contra-asset and the only noncash add-back',
-    ACCOUNTS.filter((a) => a.classification === 'contraAsset').map((a) => a.id).join() === 'accumulatedDepreciation'
+    CORE.filter((a) => a.classification === 'contraAsset').map((a) => a.id).join() === 'accumulatedDepreciation'
+    && CORE.filter((a) => a.cashFlowRole === 'noncashAdjustment').map((a) => a.id).join() === 'accumulatedDepreciation');
+  say('5E.2: contra accounts are accumulated depreciation, the allowance (with receivables in the indirect method) and treasury stock',
+    ACCOUNTS.filter((a) => a.classification.startsWith('contra')).map((a) => a.id).join() === 'allowanceForCreditLosses,accumulatedDepreciation,treasuryStock'
+    && ACCOUNTS.filter((a) => a.indirectGroup).map((a) => `${a.id}>${a.indirectGroup}`).join() === 'allowanceForCreditLosses>accountsReceivable'
     && ACCOUNTS.filter((a) => a.cashFlowRole === 'noncashAdjustment').map((a) => a.id).join() === 'accumulatedDepreciation');
   // 5A: …prepaidExpenses,accountsPayable… — 5B inserts the income tax receivable (an operating tax balance).
   say('operating working capital: receivables, inventory, prepaid, tax receivable, payables, interest and tax payable',
-    ACCOUNTS.filter((a) => a.cashFlowRole === 'workingCapital').map((a) => a.id).join() === 'accountsReceivable,inventory,prepaidExpenses,incomeTaxReceivable,accountsPayable,interestPayable,incomeTaxPayable');
+    CORE.filter((a) => a.cashFlowRole === 'workingCapital').map((a) => a.id).join() === 'accountsReceivable,inventory,prepaidExpenses,incomeTaxReceivable,accountsPayable,interestPayable,incomeTaxPayable');
+  say('5E.2: working capital adds the allowance, accrued liabilities, deferred revenue and customer deposits',
+    ACCOUNTS.filter((a) => a.cashFlowRole === 'workingCapital').map((a) => a.id).join() === 'accountsReceivable,allowanceForCreditLosses,inventory,prepaidExpenses,incomeTaxReceivable,accountsPayable,accruedLiabilities,interestPayable,incomeTaxPayable,deferredRevenue,customerDeposits');
   // 5A: dividendsPayable,notesPayable,… — 5B: both notes accounts are financing.
   say('investing: PP&E; financing: dividends payable, current and noncurrent notes, shares, retained earnings',
-    ACCOUNTS.filter((a) => a.cashFlowRole === 'investing').map((a) => a.id).join() === 'propertyPlantEquipment'
-    && ACCOUNTS.filter((a) => a.cashFlowRole === 'financing').map((a) => a.id).join() === 'dividendsPayable,notesPayableCurrent,notesPayableNoncurrent,commonStockAndApic,retainedEarnings');
+    CORE.filter((a) => a.cashFlowRole === 'investing').map((a) => a.id).join() === 'propertyPlantEquipment'
+    && CORE.filter((a) => a.cashFlowRole === 'financing').map((a) => a.id).join() === 'dividendsPayable,notesPayableCurrent,notesPayableNoncurrent,commonStockAndApic,retainedEarnings');
+  say('5E.2: financing adds treasury stock and its paid-in capital; the disposal gain or loss is the only line-level investing default',
+    ACCOUNTS.filter((a) => a.cashFlowRole === 'financing').map((a) => a.id).join() === 'dividendsPayable,notesPayableCurrent,notesPayableNoncurrent,commonStockAndApic,paidInCapitalTreasury,retainedEarnings,treasuryStock'
+    && ACCOUNTS.filter((a) => a.lineActivity).map((a) => `${a.id}:${a.lineActivity}`).join() === 'gainLossOnDisposal:investing'
+    && ACCOUNTS.filter((a) => a.activityOverrides).map((a) => `${a.id}:${a.activityOverrides?.join('|')}`).join() === 'accumulatedDepreciation:investing');
   say('balance sheet sections: 5 current assets, 2 noncurrent, 5 current liabilities, 1 noncurrent, 2 equity',
-    ['currentAsset', 'noncurrentAsset', 'currentLiability', 'noncurrentLiability', 'equity'].map((x) => ACCOUNTS.filter((a) => a.section === x).length).join() === '5,2,5,1,2'
+    ['currentAsset', 'noncurrentAsset', 'currentLiability', 'noncurrentLiability', 'equity'].map((x) => CORE.filter((a) => a.section === x).length).join() === '5,2,5,1,2'
     && ACCOUNTS.filter((a) => a.statement === 'BS').every((a) => a.section !== undefined));
   say('subledgers: PP&E and accumulated depreciation by asset; notes and interest by loan; prepaid; dividends payable',
-    ACCOUNTS.filter((a) => a.subledger).map((a) => `${a.id}:${a.subledger}`).join() ===
+    CORE.filter((a) => a.subledger).map((a) => `${a.id}:${a.subledger}`).join() ===
       'prepaidExpenses:prepaid,propertyPlantEquipment:asset,accumulatedDepreciation:asset,interestPayable:loan,dividendsPayable:dividend,notesPayableCurrent:loan,notesPayableNoncurrent:loan');
   say('raw journal entries may post only to cash, receivables, inventory, payables, paid-in capital, revenue, COGS and other expense',
     ACCOUNTS.filter((a) => a.raw).map((a) => a.id).join() === 'cash,accountsReceivable,inventory,accountsPayable,commonStockAndApic,revenue,costOfGoodsSold,operatingExpense');
+  say('5E.2: sections 6,2,8,1,4 over the whole chart; contracts, deposits and accrued natures have records; no Tier 1 account is raw or system-only',
+    ['currentAsset', 'noncurrentAsset', 'currentLiability', 'noncurrentLiability', 'equity'].map((x) => ACCOUNTS.filter((a) => a.section === x).length).join() === '6,2,8,1,4'
+    && ACCOUNTS.filter((a) => a.optional && a.subledger).map((a) => `${a.id}:${a.subledger}`).join() === 'accruedLiabilities:accrued,deferredRevenue:contract,customerDeposits:deposit'
+    && ACCOUNTS.filter((a) => a.optional).every((a) => !a.raw && !a.systemOnly) && ACCOUNTS.filter((a) => a.optional).length === 9);
   say('every cash flow line has a direction and at least one counterpart account; dividends paid only against dividends payable',
     CASH_FLOW_LINES.every((l) => (l.direction === 'inflow' || l.direction === 'outflow') && l.counterparts.length > 0)
     && CASH_FLOW_LINES.find((l) => l.id === 'dividendsPaid')?.counterparts.join() === 'dividendsPayable');
+  const lineAct = (id: string) => { const l = CASH_FLOW_LINES.find((x) => x.id === id); return l ? `${l.activity}/${l.direction}/${l.counterparts.join('|')}` : ''; };
+  say('5E.2: five new cash flow lines (ACCOUNTS_SPEC §3.1), each optional, each against only its own accounts',
+    json(['paymentsToEmployees', 'refundsToCustomers', 'proceedsFromSaleOfAssets', 'repurchaseOfShares', 'proceedsFromReissuingShares'].map(lineAct))
+      === json(['operating/outflow/wagesExpense|accruedLiabilities', 'operating/outflow/customerDeposits', 'investing/inflow/propertyPlantEquipment', 'financing/outflow/treasuryStock', 'financing/inflow/treasuryStock'])
+    && CASH_FLOW_LINES.filter((l) => l.optional).length === 5 && CASH_FLOW_LINES.filter((l) => !l.optional).length === 10);
+  say('5E.2: customer receipts may also settle deferred revenue or deposits; operating expense payments may settle accruals',
+    lineAct('receiptsFromCustomers') === 'operating/inflow/revenue|accountsReceivable|deferredRevenue|customerDeposits'
+    && lineAct('paymentsForOperatingExpenses') === 'operating/outflow/operatingExpense|prepaidExpenses|accruedLiabilities');
   say('only cash has the cash role; every income statement account flows through net income',
     ACCOUNTS.filter((a) => a.cashFlowRole === 'cash').map((a) => a.id).join() === 'cash'
     && ACCOUNTS.filter((a) => a.statement === 'IS').every((a) => a.cashFlowRole === 'netIncome'));
@@ -884,7 +913,7 @@ console.log('G. seeded random sequences against the independent oracle');
   if (mismatchExamples.length) console.log('    examples:', mismatchExamples.join(' | '));
   console.log(`    ${SEQUENCES} sequences × ${LENGTH} (${richSeqs} from an opening position with records): ${accepted} accepted, ${rejectedValid} rejected by rule, ${invalidRejected}/${invalidTried} invalid rejected, ${warningsSeen} negative-cash warnings`);
   console.log(`    rule rejections seen: ${[...ruleCodes].sort().join(', ')}`);
-  say(`property: every invariant (12) holds in all ${states} accepted states`, states > 5000 && invariantFailures === 0);
+  say(`property: every invariant (15; 5E.2: was 12) holds in all ${states} accepted states`, states > 5000 && invariantFailures === 0);
   say('property: all 21 balances, statement subtotals, cash flows, dividend disclosure and every record equal the oracle', oracleMismatch === 0);
   say('property: the engine accepts and rejects exactly where the oracle does (available balances, linked records, period limits)', oracleDisagreeOnRejection === 0 && rejectedValid > 500);
   const EXPECTED_RULES = ['DEPRECIATION_EXCEEDS_DEPRECIABLE_COST', 'DEPRECIATION_PERIOD_EXCEEDED', 'DIVIDEND_PAYMENT_EXCEEDS_UNPAID', 'INSUFFICIENT_BALANCE',
@@ -1102,14 +1131,17 @@ console.log('M. statement reconciliation; the invariant checker detects tamperin
   const s = run.final.settings;
   // 5A: 13 and 19. 5B: + income tax receivable and the second notes account = 15 and 21.
   say('the balance sheet lists all 15 balance sheet accounts in chart order; the trial balance all 21',
-    json(r.balanceSheet.assets.concat(r.balanceSheet.liabilities, r.balanceSheet.equity).map((l) => l.key)) === json(ACCOUNTS.filter((a) => a.statement === 'BS').map((a) => a.id))
+    // 5E.2: was ACCOUNTS.filter(BS) (all 15 then); the Tier 1 accounts are listed only once used, and this business uses none.
+    json(r.balanceSheet.assets.concat(r.balanceSheet.liabilities, r.balanceSheet.equity).map((l) => l.key)) === json(ACCOUNTS.filter((a) => a.statement === 'BS' && !a.optional).map((a) => a.id))
     && r.trialBalance.rows.length === 21);
+  // 5E.2: was CASH_FLOW_LINES.length (10 then); the five Tier 1 lines are listed only once used.
   say('the cash flow statement lists every defined line, by activity',
-    r.cashFlow.operatingDirect.lines.length + r.cashFlow.investing.lines.length + r.cashFlow.financing.lines.length === CASH_FLOW_LINES.length);
+    r.cashFlow.operatingDirect.lines.length + r.cashFlow.investing.lines.length + r.cashFlow.financing.lines.length === CASH_FLOW_LINES.filter((l) => !l.optional).length);
   say('retained earnings on the balance sheet = closing retained earnings in the reconciliation', bs(r, 'retainedEarnings') === r.retainedEarnings.closing);
   say('ending cash on the cash flow statement = cash on the balance sheet = cash in the trial balance',
     r.cashFlow.closingCash === bs(r, 'cash') && r.trialBalance.rows[0].debit === r.cashFlow.closingCash);
-  say('the untampered report passes all 12 invariants', checkInvariants(r, s).length === 12 && checkInvariants(r, s).every((i) => i.ok));
+  // 5E.2: was 12.
+  say('the untampered report passes all 15 invariants', checkInvariants(r, s).length === 15 && checkInvariants(r, s).every((i) => i.ok));
 
   const tamper = (f: (x: Report) => void) => { const c = JSON.parse(json(r)) as Report; f(c); return checkInvariants(c, s).filter((i) => !i.ok).map((i) => i.id); };
   say('a changed total assets breaks statement arithmetic and the accounting equation',
@@ -1444,6 +1476,40 @@ console.log('O. Phase 5B transaction mechanics (hand calculations from cash 100,
   const without = replay({ settings: TAX(0.25), transactions: YEAR2.filter((t) => t.id !== 'y14') });
   say('deleting the declaration makes its payment invalid (UNKNOWN_RECORD); everything else posts and reconciles',
     without.ok && without.history.filter((x) => x.status === 'rejected').map((x) => `${x.transaction.id}:${x.errors[0].code}`).join() === 'y15:UNKNOWN_RECORD' && allOk(without.final.report));
+}
+
+// ---- P. Phase 5E.2 line-level cash flow classification ------------------------------------------
+h.section('P. line-level cash flow classification (Phase 5E.2)');
+console.log('P. line-level cash flow classification');
+{
+  // Regression equivalence is the sha-256 check at the end of section G (5,596 states) and the Lab corpus check in
+  // verify:accounting-lab. Here: tags cannot be used to move cash between activities or to bypass a check.
+  const tx = (lines: JournalLine[], origin: JournalEntry['origin'] = 'transaction'): JournalEntry => ({ id: 'x#1', transactionId: 'x', memo: 'test', purpose: 'transaction', origin, lines });
+  const issueCodes = (e: JournalEntry) => validateEntry(e).map((i) => i.code);
+  // A disposal: cost 10,000, accumulated depreciation 4,000, proceeds 6,000 (no gain or loss).
+  const disposal: JournalLine[] = [
+    { account: 'cash', side: 'debit', amount: 600000, cashFlow: 'purchaseOfEquipment' },
+    { account: 'accumulatedDepreciation', side: 'debit', amount: 400000, ref: 'a1', activity: 'investing' },
+    { account: 'propertyPlantEquipment', side: 'credit', amount: 1000000, ref: 'a1' },
+  ];
+  say('a raw entry cannot tag a line with an activity', issueCodes(tx([{ account: 'inventory', side: 'debit', amount: 100, activity: 'investing' }, { account: 'accountsPayable', side: 'credit', amount: 100 }], 'raw')).includes('ACTIVITY_OVERRIDE_NOT_ALLOWED'));
+  say('only accounts the chart allows may be tagged (inventory tagged investing is refused)', issueCodes(tx([{ account: 'inventory', side: 'debit', amount: 100, activity: 'investing' }, { account: 'accountsPayable', side: 'credit', amount: 100 }])).includes('ACTIVITY_OVERRIDE_NOT_ALLOWED'));
+  say('a cash line cannot be tagged; its activity is its cash flow line', issueCodes(tx([{ account: 'cash', side: 'debit', amount: 100, cashFlow: 'proceedsFromIssuingShares', activity: 'operating' }, { account: 'commonStockAndApic', side: 'credit', amount: 100 }])).includes('ACTIVITY_OVERRIDE_NOT_ALLOWED'));
+  say('an unknown activity is refused', issueCodes(tx([{ account: 'accumulatedDepreciation', side: 'debit', amount: 100, ref: 'a1', activity: 'magic' as 'investing' }, { account: 'propertyPlantEquipment', side: 'credit', amount: 100, ref: 'a1' }])).includes('ACTIVITY_OVERRIDE_NOT_ALLOWED'));
+  say('accumulated depreciation is investing only beside the removal of the same asset\'s cost',
+    issueCodes(tx([{ account: 'depreciationExpense', side: 'debit', amount: 100 }, { account: 'accumulatedDepreciation', side: 'credit', amount: 100, ref: 'a1', activity: 'investing' }])).includes('ACTIVITY_OVERRIDE_CONTEXT')
+    && issueCodes(tx([{ account: 'accumulatedDepreciation', side: 'debit', amount: 100, ref: 'a1', activity: 'investing' }, { account: 'propertyPlantEquipment', side: 'credit', amount: 100, ref: 'a2' }])).includes('ACTIVITY_OVERRIDE_CONTEXT'));
+  say('a mislabelled disposal is still refused by the cash classification rules (proceeds called an equipment purchase)', issueCodes(tx(disposal)).length > 0);
+  const okDisposal = disposal.map((l) => (l.account === 'cash' ? { ...l, cashFlow: 'proceedsFromSaleOfAssets' as JournalLine['cashFlow'] } : l));
+  const f = entryFlows(tx(okDisposal));
+  say('with the tag, a disposal\'s implied investing effect (10,000 − 4,000) equals its proceeds and nothing is operating',
+    f.implied.investing === 600000 && f.implied.operating === 0 && f.direct.investing === 600000);
+  const untagged = entryFlows(tx(okDisposal.map(({ activity: _a, ...l }) => l)));
+  say('without it, the removed depreciation would wrongly appear as operating cash (−4,000) and investing would be overstated',
+    untagged.implied.operating === -400000 && untagged.implied.investing === 1000000);
+  const before = ledger();
+  const r = postTransaction(before, j('tag1', [{ account: 'cash', side: 'debit', amount: 100, cashFlow: 'receiptsFromCustomers' }, { account: 'revenue', side: 'credit', amount: 100, activity: 'investing' }]));
+  say('posting a tagged raw entry is rejected and leaves the state unchanged', r.status === 'rejected' && r.state === before && codes(r).includes('ACTIVITY_OVERRIDE_NOT_ALLOWED'));
 }
 
 // ----------------------------------------------------------------------------------------------

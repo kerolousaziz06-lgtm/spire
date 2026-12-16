@@ -136,7 +136,8 @@ try {
   log('Opening');
   check('the Lab opens on the simple company: assets $100,000.00 = liabilities $0.00 + equity $100,000.00',
     /Assets \$100,000\.00 = Liabilities \$0\.00 \+ Equity \$100,000\.00/.test(await status()));
-  check('12 of 12 checks hold at the opening', (await status()).includes('12 of 12 checks hold'));
+  // 5E.2: "12 of 12" before the three Tier 1 invariants.
+  check('15 of 15 checks hold at the opening', (await status()).includes('15 of 15 checks hold'));
 
   // ---- income tax on at 25%
   await page.click('.al-tax input[type=checkbox]');
@@ -178,7 +179,7 @@ try {
   const s = await status();
   check('equation bar: assets $172,800.00 = liabilities $70,800.00 + equity $102,000.00 (spec §11.9)',
     /Assets \$172,800\.00 = Liabilities \$70,800\.00 \+ Equity \$102,000\.00/.test(s), s);
-  check('12 of 12 checks hold after the year', s.includes('12 of 12 checks hold'));
+  check('15 of 15 checks hold after the year', s.includes('15 of 15 checks hold'));
   const is = await cardText('Income statement');
   check('income statement: tax 2,000.00 on income before tax 8,000.00, net income 6,000.00 (unchanged by #16)',
     /Income before tax\D*8,000\.00/.test(is) && /Income tax expense\D*2,000\.00/.test(is) && /Net income\D*6,000\.00$/.test(is), is.slice(-200));
@@ -317,8 +318,8 @@ try {
   for (const t of await page.$$('[role=tab]')) if ((await t.evaluate((e) => e.textContent)) === 'Checks') await t.click();
   await (await trigger('Distress or an accounting error?')).click();
   const distress = await text('.al-details .lx-body');
-  check('negative cash is called distress, not an accounting error, with all 12 checks holding',
-    distress.includes('Financial distress is not an accounting error') && distress.includes('all 12 checks still hold') && (await status()).includes('12 of 12 checks hold'), distress.slice(0, 300));
+  check('negative cash is called distress, not an accounting error, with all 15 checks holding',
+    distress.includes('Financial distress is not an accounting error') && distress.includes('all 15 checks still hold') && (await status()).includes('15 of 15 checks hold'), distress.slice(0, 300));
   await shot('07-explanations');
 
   // ---- experiments
@@ -355,7 +356,7 @@ try {
     if (await page.$('.al-exp-confirm')) await clickButton('Replace and start');
     for (const label of steps) { await fillStep(label); const r = await submit(); check(`${title}: “${label}” fills the form and is accepted`, r.ok, r.text); }
     const st = await status();
-    check(`${title}: ${expect.name}`, expect.re.test(st) && st.includes('12 of 12 checks hold'), st);
+    check(`${title}: ${expect.name}`, expect.re.test(st) && st.includes('15 of 15 checks hold'), st);
     await clickButton('Leave experiment');
   };
   await play('Profitable but cash-poor', ['Stock up on account', 'Make a credit sale', 'Pay the supplier', 'Pay running costs', 'Collect part of the money'],

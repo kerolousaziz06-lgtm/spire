@@ -269,20 +269,23 @@ export const CHECK_LABELS: Record<InvariantId, string> = {
   'trial-balance': 'Trial balance: total debits = total credits',
   'statement-arithmetic': 'Every subtotal and total is the sum of the lines above it',
   'accounting-equation': 'Assets = liabilities + equity',
-  'earnings-link': 'Retained earnings: opening + net income − dividends declared = closing',
+  'earnings-link': 'Retained earnings: opening + net income − dividends declared (− any treasury reissuance charge) = closing',
   'cash-link': 'Cash on the cash flow statement = cash on the balance sheet',
   'category-totals': 'Operating + investing + financing = change in cash',
   'method-agreement': 'Operating cash flow is the same by the indirect and direct methods',
   'noncash-neutral': 'Noncash items (accruals, depreciation, declared dividends) move no cash',
   'income-tax': 'Income tax = max(0, pre-tax income) × rate when tax is on, otherwise 0',
-  'subledger-reconciliation': 'Equipment, loan, prepaid and dividend records match the ledger',
+  'subledger-reconciliation': 'Every record (equipment, loans, prepaid, dividends, contracts, deposits, accruals, treasury stock) matches the ledger',
+  'allowance-bounds': 'The allowance for credit losses is between zero and gross receivables (a Lab rule)',
+  'treasury-bounds': 'Treasury stock and paid-in capital from reissuing it are never negative',
+  'gain-loss-neutrality': 'Disposal cash is investing only: the gain or loss is removed from operating cash flow',
 };
 
 export function ChecksPanel({ report }: { report: Report }) {
   return (
     <div className="al-details-body">
       <Explain concept={CONCEPTS.labReconciliation} context={explainReconciliation(report)} trigger="Distress or an accounting error?" />
-      <p className="al-help">The engine checks these after every transaction and refuses any transaction that would break one. They are accounting identities, not Lab rules.</p>
+      <p className="al-help">The engine checks these after every transaction and refuses any transaction that would break one. They are accounting identities, apart from the one marked as a Lab rule.</p>
       <ul className="al-checks">
         {report.invariants.map((i) => (
           <li key={i.id} className={i.ok ? 'is-ok' : 'is-bad'}>

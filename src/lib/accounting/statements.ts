@@ -28,12 +28,20 @@
 //
 // Balances are reported in normal-balance terms: positive means the
 // account's normal side (a debit for Cash, a credit for Notes payable).
+//
+// Phase 5E.2. The indirect method is built from journal lines: each
+// account's line is the sum of the cash effects of its operating lines,
+// and an income statement line classified elsewhere (a gain or loss on
+// disposal, investing) is removed from net income as an adjustment. With
+// no tagged lines this equals each account's change in balance, the
+// Phase 5A method. Accounts and cash flow lines introduced in Phase 5E.2
+// are listed only once the business uses them (chart.ts `optional`).
 // ============================================================
 import {
   ACCOUNTS, CASH_FLOW_LINES, account,
   type AccountId, type Activity, type CashFlowLineId, type IsGroup,
 } from './chart';
-import { entryFlows, signedDebit, validateEntry, type JournalEntry } from './journal';
+import { entryFlows, lineActivityOf, signedDebit, validateEntry, type JournalEntry } from './journal';
 import { applyRatePpm, isCents, type Cents } from './money';
 import { applyEntries, asDebit, type Balances } from './balances';
 import { reconcileRecords, type InterestAccrual, type Records } from './records';
@@ -77,6 +85,10 @@ export interface IncomeStatement {
   grossProfit: Cents;
   operatingExpenses: AmountLine<AccountId>[];
   totalOperatingExpenses: Cents;
+  /** Phase 5E.2: gains and losses on disposal of assets, inside operating income (ASC 360-10-45-5), apart from revenue. */
+  otherOperating: AmountLine<AccountId>[];
+  totalOtherOperating: Cents;
+  /** Gross profit − operating expenses + other operating income (expense). */
   operatingIncome: Cents;
   nonOperatingExpenses: AmountLine<AccountId>[];
   totalNonOperatingExpenses: Cents;
@@ -120,7 +132,13 @@ export interface RetainedEarningsStatement {
   opening: Cents;
   netIncome: Cents;
   dividendsDeclared: Cents;
-  /** opening + net income − dividends declared. */
+  /**
+   * Phase 5E.2: treasury shares reissued below cost, the part of the
+   * shortfall that earlier reissuance gains could not absorb (ASC 505-30).
+   * Zero for a business that has not reissued treasury shares.
+   */
+  treasuryReissuanceCharges: Cents;
+  /** opening + net income − dividends declared − treasury reissuance charges. */
   closing: Cents;
 }
 
@@ -176,7 +194,11 @@ export type InvariantId =
   | 'method-agreement'
   | 'noncash-neutral'
   | 'income-tax'
-  | 'subledger-reconciliation';
+  | 'subledger-reconciliation'
+  // Phase 5E.2 (ACCOUNTS_SPEC §5).
+  | 'allowance-bounds'
+  | 'treasury-bounds'
+  | 'gain-loss-neutrality';
 
 export interface Report {
   /** Accepted transaction entries, then the engine's income tax entry if any. */
@@ -214,30 +236,45 @@ export const TAX_RECLASSIFICATION_ENTRY_ID = 'system:income-tax-receivable';
 
 // ---- income statement ------------------------------------------------------------------------
 
-function isLines(b: Balances, group: IsGroup): AmountLine<AccountId>[] {
-  return ACCOUNTS.filter((a) => a.statement === 'IS' && a.isGroup === group).map((a) => ({ key: a.id, label: a.name, amount: b[a.id] }));
+/** Which optional accounts and cash flow lines a business uses: an opening balance or a journal line. */
+export interface Usage { accounts: ReadonlySet<AccountId>; cashFlows: ReadonlySet<CashFlowLineId> }
+
+export function usageOf(opening: Balances, journal: readonly JournalEntry[]): Usage {
+  const accounts = new Set<AccountId>(ACCOUNTS.filter((a) => opening[a.id] !== 0).map((a) => a.id));
+  const cashFlows = new Set<CashFlowLineId>();
+  for (const e of journal) for (const l of e.lines) { accounts.add(l.account); if (l.cashFlow) cashFlows.add(l.cashFlow); }
+  return { accounts, cashFlows };
+}
+
+const ALL_USED: Usage = { accounts: new Set(ACCOUNTS.map((a) => a.id)), cashFlows: new Set(CASH_FLOW_LINES.map((l) => l.id)) };
+const shownAccount = (u: Usage) => (a: (typeof ACCOUNTS)[number]) => !a.optional || u.accounts.has(a.id);
+
+function isLines(b: Balances, group: IsGroup, u: Usage): AmountLine<AccountId>[] {
+  return ACCOUNTS.filter((a) => a.statement === 'IS' && a.isGroup === group && shownAccount(u)(a)).map((a) => ({ key: a.id, label: a.name, amount: b[a.id] }));
 }
 
 const sum = (xs: readonly { amount: Cents }[]) => xs.reduce((s, x) => s + x.amount, 0);
 
-function incomeStatementOf(b: Balances): IncomeStatement {
-  const revenue = isLines(b, 'revenue');
-  const costOfSales = isLines(b, 'costOfSales');
-  const operatingExpenses = isLines(b, 'operatingExpense');
-  const nonOperatingExpenses = isLines(b, 'nonOperatingExpense');
-  const incomeTax = isLines(b, 'incomeTax');
+function incomeStatementOf(b: Balances, u: Usage = ALL_USED): IncomeStatement {
+  const revenue = isLines(b, 'revenue', u);
+  const costOfSales = isLines(b, 'costOfSales', u);
+  const operatingExpenses = isLines(b, 'operatingExpense', u);
+  const otherOperating = isLines(b, 'otherOperating', u);
+  const nonOperatingExpenses = isLines(b, 'nonOperatingExpense', u);
+  const incomeTax = isLines(b, 'incomeTax', u);
   const totalRevenue = sum(revenue);
   const totalCostOfSales = sum(costOfSales);
   const grossProfit = totalRevenue - totalCostOfSales;
   const totalOperatingExpenses = sum(operatingExpenses);
-  const operatingIncome = grossProfit - totalOperatingExpenses;
+  const totalOtherOperating = sum(otherOperating);
+  const operatingIncome = grossProfit - totalOperatingExpenses + totalOtherOperating;
   const totalNonOperatingExpenses = sum(nonOperatingExpenses);
   const pretaxIncome = operatingIncome - totalNonOperatingExpenses;
   const totalIncomeTax = sum(incomeTax);
   const netIncome = pretaxIncome - totalIncomeTax;
   return {
     revenue, totalRevenue, costOfSales, totalCostOfSales, grossProfit,
-    operatingExpenses, totalOperatingExpenses, operatingIncome,
+    operatingExpenses, totalOperatingExpenses, otherOperating, totalOtherOperating, operatingIncome,
     nonOperatingExpenses, totalNonOperatingExpenses, pretaxIncome,
     incomeTax, totalIncomeTax, netIncome,
   };
@@ -282,9 +319,11 @@ export function buildReport(input: ReportInput): Report {
     });
   }
   const balances = applyEntries(pre, journal.slice(entries.length));
+  const usage = usageOf(opening, journal);
+  const shown = shownAccount(usage);
 
   // Trial balance: each account in the column of its actual side.
-  const rows: TrialBalanceRow[] = ACCOUNTS.map((a) => {
+  const rows: TrialBalanceRow[] = ACCOUNTS.filter(shown).map((a) => {
     const d = asDebit(a.id, balances[a.id]);
     return { account: a.id, label: a.name, debit: d > 0 ? d : 0, credit: d < 0 ? -d : 0 };
   });
@@ -294,20 +333,20 @@ export function buildReport(input: ReportInput): Report {
     totalCredits: rows.reduce((s, r) => s + r.credit, 0),
   };
 
-  const incomeStatement = incomeStatementOf(balances);
+  const incomeStatement = incomeStatementOf(balances, usage);
   const netIncome = incomeStatement.netIncome;
 
   // Balance sheet, current lines before noncurrent.
-  const bsLine = (a: (typeof ACCOUNTS)[number]) => ({ key: a.id, label: a.name, amount: a.classification === 'contraAsset' ? -balances[a.id] : balances[a.id] });
-  const inSection = (sec: string) => ACCOUNTS.filter((a) => a.section === sec).map(bsLine);
+  const bsLine = (a: (typeof ACCOUNTS)[number]) => ({ key: a.id, label: a.name, amount: a.classification === 'contraAsset' || a.classification === 'contraEquity' ? -balances[a.id] : balances[a.id] });
+  const inSection = (sec: string) => ACCOUNTS.filter((a) => a.section === sec && shown(a)).map(bsLine);
   const currentAssets = inSection('currentAsset');
   const noncurrentAssets = inSection('noncurrentAsset');
   const currentLiabilities = inSection('currentLiability');
   const noncurrentLiabilities = inSection('noncurrentLiability');
   const assets = [...currentAssets, ...noncurrentAssets];
   const liabilities = [...currentLiabilities, ...noncurrentLiabilities];
-  const equity = ACCOUNTS.filter((a) => a.classification === 'equity')
-    .map((a) => ({ key: a.id, label: a.name, amount: a.id === 'retainedEarnings' ? balances[a.id] + netIncome : balances[a.id] }));
+  const equity = ACCOUNTS.filter((a) => a.section === 'equity' && shown(a))
+    .map((a) => (a.id === 'retainedEarnings' ? { key: a.id, label: a.name, amount: balances[a.id] + netIncome } : bsLine(a)));
   const totalAssets = sum(assets);
   const totalLiabilities = sum(liabilities);
   const totalEquity = sum(equity);
@@ -320,13 +359,17 @@ export function buildReport(input: ReportInput): Report {
 
   // Retained earnings reconciliation: from the statement inputs, not the ledger balance.
   const reAdjust = input.openingAdjustments.filter((x) => x.account === 'retainedEarnings').reduce((t, x) => t + x.amount, 0);
+  // From the journal, not the records: the records are reconciled to this figure separately (subledger-reconciliation).
+  const treasuryReissuanceCharges = journal.filter((e) => e.purpose === 'treasuryReissuance')
+    .reduce((t, e) => t + e.lines.filter((l) => l.account === 'retainedEarnings' && l.side === 'debit').reduce((u, l) => u + l.amount, 0), 0);
   const retainedEarnings: RetainedEarningsStatement = {
     openingAsStated: opening.retainedEarnings - reAdjust,
     openingAdjustments: reAdjust,
     opening: opening.retainedEarnings,
     netIncome,
     dividendsDeclared,
-    closing: opening.retainedEarnings + netIncome - dividendsDeclared,
+    treasuryReissuanceCharges,
+    closing: opening.retainedEarnings + netIncome - dividendsDeclared - treasuryReissuanceCharges,
   };
 
   // Cash flow statement.
@@ -334,14 +377,33 @@ export function buildReport(input: ReportInput): Report {
   for (const e of journal) for (const l of e.lines) {
     if (l.cashFlow) direct.set(l.cashFlow, (direct.get(l.cashFlow) ?? 0) + signedDebit(l));
   }
-  const directLines = (act: Activity) => CASH_FLOW_LINES.filter((l) => l.activity === act)
+  const directLines = (act: Activity) => CASH_FLOW_LINES.filter((l) => l.activity === act && (!l.optional || usage.cashFlows.has(l.id)))
     .map((l) => ({ key: l.id, label: l.label, amount: direct.get(l.id) ?? 0 }));
-  // Indirect: each account's cash effect is minus its change in debit terms.
-  const effect = (id: AccountId) => -asDebit(id, balances[id] - opening[id]);
-  const noncashAdjustments = ACCOUNTS.filter((a) => a.cashFlowRole === 'noncashAdjustment')
-    .map((a) => ({ key: a.id, label: a.indirectLabel ?? a.name, amount: effect(a.id) }));
-  const workingCapital = ACCOUNTS.filter((a) => a.cashFlowRole === 'workingCapital')
-    .map((a) => ({ key: a.id, label: a.indirectLabel ?? a.name, amount: effect(a.id) }));
+  // Indirect: the cash effect of each operating line (minus its signed debit), by account; an income statement
+  // line whose cash belongs to another activity is taken back out of net income (ACCOUNTS_SPEC §3.2).
+  const opEffect = new Map<AccountId, Cents>();
+  const isAdjustment = new Map<AccountId, Cents>();
+  for (const e of journal) for (const l of e.lines) {
+    const act = lineActivityOf(l);
+    if (act === null) continue;
+    const eff = -signedDebit(l);
+    if (account(l.account).statement === 'IS') { if (act !== 'operating') isAdjustment.set(l.account, (isAdjustment.get(l.account) ?? 0) - eff); }
+    else if (act === 'operating') opEffect.set(l.account, (opEffect.get(l.account) ?? 0) + eff);
+  }
+  const grouped = (a: (typeof ACCOUNTS)[number]) => ACCOUNTS.filter((m) => m.indirectGroup === a.id);
+  const noncashAdjustments = [
+    ...ACCOUNTS.filter((a) => a.cashFlowRole === 'noncashAdjustment' && shown(a))
+      .map((a) => ({ key: a.id, label: a.indirectLabel ?? a.name, amount: opEffect.get(a.id) ?? 0 })),
+    ...ACCOUNTS.filter((a) => a.statement === 'IS' && a.lineActivity !== undefined && a.lineActivity !== 'operating' && shown(a))
+      .map((a) => ({ key: a.id, label: a.indirectLabel ?? a.name, amount: isAdjustment.get(a.id) ?? 0 })),
+  ];
+  const workingCapital = ACCOUNTS.filter((a) => a.cashFlowRole === 'workingCapital' && !a.indirectGroup && shown(a))
+    .map((a) => {
+      const members = grouped(a);
+      const amount = [a, ...members].reduce((t, m) => t + (opEffect.get(m.id) ?? 0), 0);
+      const label = members.some(shown) ? a.indirectLabelGrouped ?? a.indirectLabel ?? a.name : a.indirectLabel ?? a.name;
+      return { key: a.id, label, amount };
+    });
   const operatingIndirectTotal = netIncome + sum(noncashAdjustments) + sum(workingCapital);
   const opDirect = directLines('operating');
   const inv = directLines('investing');
@@ -426,7 +488,8 @@ export function checkInvariants(r: Report, s: ResolvedSettings): InvariantResult
     ['cost of sales', is.totalCostOfSales === sum(is.costOfSales)],
     ['gross profit', is.grossProfit === is.totalRevenue - is.totalCostOfSales],
     ['operating expenses', is.totalOperatingExpenses === sum(is.operatingExpenses)],
-    ['operating income', is.operatingIncome === is.grossProfit - is.totalOperatingExpenses],
+    ['other operating', is.totalOtherOperating === sum(is.otherOperating)],
+    ['operating income', is.operatingIncome === is.grossProfit - is.totalOperatingExpenses + is.totalOtherOperating],
     ['non-operating', is.totalNonOperatingExpenses === sum(is.nonOperatingExpenses)],
     ['pre-tax income', is.pretaxIncome === is.operatingIncome - is.totalNonOperatingExpenses],
     ['income tax', is.totalIncomeTax === sum(is.incomeTax)],
@@ -455,7 +518,7 @@ export function checkInvariants(r: Report, s: ResolvedSettings): InvariantResult
 
   const bsRe = bs.equity.find((l) => l.key === 'retainedEarnings')?.amount;
   add('earnings-link', bsRe === r.retainedEarnings.closing && r.retainedEarnings.netIncome === is.netIncome,
-    `retained earnings ${r.retainedEarnings.opening} + net income ${is.netIncome} − dividends declared ${r.retainedEarnings.dividendsDeclared} = ${r.retainedEarnings.closing}; balance sheet ${bsRe}`);
+    `retained earnings ${r.retainedEarnings.opening} + net income ${is.netIncome} − dividends declared ${r.retainedEarnings.dividendsDeclared}${r.retainedEarnings.treasuryReissuanceCharges ? ` − treasury reissuance charges ${r.retainedEarnings.treasuryReissuanceCharges}` : ''} = ${r.retainedEarnings.closing}; balance sheet ${bsRe}`);
 
   const bsCash = bs.assets.find((l) => l.key === 'cash')?.amount;
   add('cash-link', cf.openingCash + cf.netChange === cf.closingCash && cf.closingCash === bsCash,
@@ -478,6 +541,7 @@ export function checkInvariants(r: Report, s: ResolvedSettings): InvariantResult
   const declaredRecords = r.subledgers.dividends.filter((d) => d.origin === 'period').reduce((t, d) => t + d.declared, 0);
   if (declaredRecords !== r.dividendsDeclared) recon.push(`dividends declared ${r.dividendsDeclared}, declarations recorded ${declaredRecords}`);
   if (r.retainedEarnings.dividendsDeclared !== r.dividendsDeclared) recon.push('retained earnings statement dividends differ from the declarations');
+  if (r.retainedEarnings.treasuryReissuanceCharges !== r.subledgers.treasury.retainedEarningsCharged) recon.push(`treasury reissuance charges ${r.retainedEarnings.treasuryReissuanceCharges} in the journal, ${r.subledgers.treasury.retainedEarningsCharged} in the treasury record`);
   add('subledger-reconciliation', recon.length === 0,
     recon.length === 0 ? `${r.subledgers.assets.length} assets, ${r.subledgers.loans.length} loans, ${r.subledgers.prepaids.length} prepayments, ${r.subledgers.dividends.length} declarations reconcile to the ledger` : recon.join('; '));
 
@@ -486,6 +550,27 @@ export function checkInvariants(r: Report, s: ResolvedSettings): InvariantResult
     s.incomeTaxEnabled
       ? `tax ${is.totalIncomeTax} = max(0, ${is.pretaxIncome}) × ${s.incomeTaxRatePpm / 1e4}% rounded = ${expectedTax}`
       : `tax off: tax expense ${is.totalIncomeTax} = 0`);
+
+  // Phase 5E.2. The allowance is a contra account: never negative, never more than the receivables it reduces
+  // (ACCOUNTS_SPEC §4.3). Nothing clamps it: a transaction that would break this is refused.
+  const ar = r.balances.accountsReceivable;
+  const allowance = r.balances.allowanceForCreditLosses;
+  add('allowance-bounds', allowance >= 0 && allowance <= ar,
+    `0 ≤ allowance for credit losses ${allowance} ≤ gross receivables ${ar}`);
+
+  // Treasury stock at cost and the paid-in capital from its reissuance are never negative.
+  const ts = r.balances.treasuryStock;
+  const apicT = r.balances.paidInCapitalTreasury;
+  add('treasury-bounds', ts >= 0 && apicT >= 0,
+    `treasury stock ${ts} ≥ 0; paid-in capital from treasury reissuance ${apicT} ≥ 0`);
+
+  // Cash from a disposal is reported only in investing: the indirect method removes exactly the gain or loss, and
+  // the depreciation add-back is exactly the period's depreciation expense (none of the depreciation a disposal removes).
+  const lineOf = (k: AccountId) => cf.operatingIndirect.noncashAdjustments.find((l) => l.key === k)?.amount ?? 0;
+  const gl = r.balances.gainLossOnDisposal;
+  const dep = r.balances.depreciationExpense;
+  add('gain-loss-neutrality', lineOf('gainLossOnDisposal') === -gl && lineOf('accumulatedDepreciation') === dep,
+    `indirect adjustment ${lineOf('gainLossOnDisposal')} = −(gain or loss ${gl}); depreciation add-back ${lineOf('accumulatedDepreciation')} = depreciation expense ${dep}`);
 
   return out;
 }

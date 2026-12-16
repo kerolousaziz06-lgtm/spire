@@ -182,7 +182,7 @@ export function balanceWarnings(before: Balances, after: Balances): Issue[] {
 export function availableBalanceViolations(before: Balances, after: Balances): Issue[] {
   const out: Issue[] = [];
   for (const a of ACCOUNTS) {
-    if (a.statement !== 'BS' || a.id === 'cash' || a.classification === 'equity') continue;
+    if (a.statement !== 'BS' || a.id === 'cash' || (a.classification === 'equity' && a.id !== 'paidInCapitalTreasury')) continue;
     if (after[a.id] < 0 && after[a.id] < before[a.id]) {
       out.push({ code: 'INSUFFICIENT_BALANCE', message: `${a.name} would fall to ${formatCents(after[a.id])}; a transaction cannot use more than is there` });
     }
@@ -215,7 +215,7 @@ export function validateOpening(input: OpeningPosition | OpeningBalances): {
       errors.push({ code: 'OPENING_INCOME_ACCOUNT', message: `${def.name} must open at zero: the Lab covers one period, so income statement accounts start empty` });
       continue;
     }
-    if (def.statement === 'BS' && def.id !== 'cash' && def.classification !== 'equity' && v < 0) {
+    if (def.statement === 'BS' && def.id !== 'cash' && (def.classification !== 'equity' || def.id === 'paidInCapitalTreasury') && v < 0) {
       errors.push({ code: 'OPENING_NEGATIVE_BALANCE', message: `Opening ${def.name} cannot be negative` });
       continue;
     }
@@ -243,7 +243,12 @@ export function validateOpening(input: OpeningPosition | OpeningBalances): {
   if (gap !== 0) {
     return fail([{ code: 'OPENING_UNBALANCED', message: `Opening balances do not balance: assets − (liabilities + equity) = ${formatCents(gap)}. Add an explicit opening equity adjustment if that is intended.` }]);
   }
+  // Treasury stock and its paid-in capital have no records to enter: they are taken from the opening balances.
+  rec.records.treasury = { cost: b.treasuryStock, gains: b.paidInCapitalTreasury, retainedEarningsCharged: 0, opening: { cost: b.treasuryStock, gains: b.paidInCapitalTreasury } };
   const recon: Issue[] = [];
+  if (b.allowanceForCreditLosses > b.accountsReceivable) {
+    recon.push({ code: 'OPENING_ALLOWANCE_EXCEEDS_RECEIVABLES', message: `The opening allowance for credit losses (${formatCents(b.allowanceForCreditLosses)}) cannot exceed gross receivables (${formatCents(b.accountsReceivable)})` });
+  }
   for (const [id, total] of Object.entries(recordTotals(rec.records)) as [AccountId, Cents][]) {
     if (b[id] !== total) recon.push({ code: 'OPENING_RECORDS_MISMATCH', message: `Opening ${account(id).name} is ${formatCents(b[id])} but its records total ${formatCents(total)}` });
   }

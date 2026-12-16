@@ -20,6 +20,12 @@
 // transaction takes the difference from the previous cumulative amount.
 // The parts therefore add up exactly to the base: after the last month the
 // total is the base, with no rounding residue, and it can never exceed it.
+//
+// Phase 5E.2 adds contracts (deferred revenue), customer deposits, accrued
+// liabilities by nature, credit-loss counters, treasury stock and asset
+// disposals. Contracts, deposits and accrued natures reconcile line by
+// line like the others; treasury stock and its paid-in capital reconcile in
+// total and to the retained earnings charges in the journal.
 // ============================================================
 import { account, type AccountId } from './chart';
 import { normalDelta } from './balances';
@@ -52,6 +58,19 @@ export interface AssetRecord {
   periodMonths: number;
   accumulatedDepreciation: Cents;
   opening: { cost: Cents; accumulatedDepreciation: Cents };
+  /** Phase 5E.2: set when the asset is disposed of; cost and accumulated depreciation are then 0. */
+  disposal?: AssetDisposal;
+}
+
+/** What a disposal removed and what it was sold for (ASC 360-10-40: gain or loss = proceeds − carrying amount). */
+export interface AssetDisposal {
+  entryId: string;
+  proceeds: Cents;
+  cost: Cents;
+  accumulatedDepreciation: Cents;
+  carryingAmount: Cents;
+  /** Positive for a gain, negative for a loss. */
+  gainLoss: Cents;
 }
 
 export interface LoanRecord {
@@ -90,14 +109,76 @@ export interface DividendRecord {
   opening: { unpaid: Cents };
 }
 
+/** Consideration received for service transferred evenly over stated months (ASC 606 contract liability). */
+export interface ContractRecord {
+  id: string;
+  origin: 'opening' | 'advance';
+  scheduleBase: Cents;
+  scheduleMonths: number;
+  monthsRecognized: number;
+  remaining: Cents;
+  opening: { remaining: Cents };
+}
+
+/** Money received before a contract exists (ASC 606-10-25-8): a liability until applied or refunded. */
+export interface DepositRecord {
+  id: string;
+  origin: 'opening' | 'receipt';
+  received: Cents;
+  applied: Cents;
+  refunded: Cents;
+  unapplied: Cents;
+  opening: { unapplied: Cents };
+}
+
+export type AccruedNature = 'wages' | 'other';
+export const ACCRUED_NATURES: readonly AccruedNature[] = Object.freeze(['wages', 'other'] as AccruedNature[]);
+
+/** Accrued liabilities by nature; journal lines carry the nature as their ref. */
+export interface AccruedRecord {
+  wages: Cents;
+  other: Cents;
+  opening: { wages: Cents; other: Cents };
+}
+
+/** Receivables written off and recovered in this period (a recovery cannot exceed what was written off). */
+export interface CreditLossRecord {
+  writtenOff: Cents;
+  recovered: Cents;
+}
+
+/**
+ * Treasury stock under the cost method (ASC 505-30-30), one class of
+ * shares. `gains` is the cumulative paid-in capital from reissuing treasury
+ * shares above cost: the only paid-in capital a later reissue below cost
+ * may absorb; any shortfall beyond it is charged to retained earnings.
+ */
+export interface TreasuryRecord {
+  cost: Cents;
+  gains: Cents;
+  /** Reissuance shortfalls charged to retained earnings in this period. */
+  retainedEarningsCharged: Cents;
+  opening: { cost: Cents; gains: Cents };
+}
+
 export interface Records {
   assets: AssetRecord[];
   loans: LoanRecord[];
   prepaids: PrepaidRecord[];
   dividends: DividendRecord[];
+  contracts: ContractRecord[];
+  deposits: DepositRecord[];
+  accrued: AccruedRecord;
+  creditLosses: CreditLossRecord;
+  treasury: TreasuryRecord;
 }
 
-export const emptyRecords = (): Records => ({ assets: [], loans: [], prepaids: [], dividends: [] });
+export const emptyRecords = (): Records => ({
+  assets: [], loans: [], prepaids: [], dividends: [], contracts: [], deposits: [],
+  accrued: { wages: 0, other: 0, opening: { wages: 0, other: 0 } },
+  creditLosses: { writtenOff: 0, recovered: 0 },
+  treasury: { cost: 0, gains: 0, retainedEarningsCharged: 0, opening: { cost: 0, gains: 0 } },
+});
 
 /** Longest useful life accepted, in years, and the longest prepaid coverage, in months. */
 export const MAX_USEFUL_LIFE_YEARS = 100;
@@ -115,7 +196,7 @@ export function interestFor(principal: Cents, annualRatePpm: number, months: num
 }
 
 export function allRecordIds(r: Records): string[] {
-  return [...r.assets, ...r.loans, ...r.prepaids, ...r.dividends].map((x) => x.id);
+  return [...r.assets, ...r.loans, ...r.prepaids, ...r.dividends, ...r.contracts, ...r.deposits].map((x) => x.id);
 }
 
 // ---- opening records ---------------------------------------------------------------------
@@ -151,11 +232,29 @@ export interface OpeningDividend {
   unpaid: Cents;
 }
 
+export interface OpeningContract {
+  id: string;
+  /** Deferred revenue for this contract at the start of the period. */
+  remaining: Cents;
+  /** Months of service left to transfer (1 to 12). */
+  remainingMonths: number;
+}
+
+export interface OpeningDeposit {
+  id: string;
+  unapplied: Cents;
+}
+
 export interface OpeningRecords {
   assets?: OpeningAsset[];
   loans?: OpeningLoan[];
   prepaids?: OpeningPrepaid[];
   dividends?: OpeningDividend[];
+  /** Phase 5E.2. */
+  contracts?: OpeningContract[];
+  deposits?: OpeningDeposit[];
+  /** Opening accrued liabilities by nature; together they must equal the opening balance. */
+  accrued?: { wages: Cents; other: Cents };
 }
 
 const nonNegCents = (v: unknown): v is Cents => isCents(v) && v >= 0 && v <= MAX_LINE_CENTS;
@@ -215,6 +314,28 @@ export function openingRecords(o: OpeningRecords | undefined): { records: Record
     if (!nonNegCents(d.unpaid) || d.unpaid === 0) { bad(d.id, 'unpaid amount must be positive whole cents'); continue; }
     records.dividends.push({ id: d.id, origin: 'opening', declared: 0, paid: 0, unpaid: d.unpaid, opening: { unpaid: d.unpaid } });
   }
+  for (const c of o.contracts ?? []) {
+    if (!idOk(c?.id, 'contract')) continue;
+    if (!nonNegCents(c.remaining) || c.remaining === 0) { bad(c.id, 'deferred revenue must be positive whole cents'); continue; }
+    if (!intIn(c.remainingMonths, 1, MAX_PREPAID_MONTHS)) { bad(c.id, `remaining service must be 1 to ${MAX_PREPAID_MONTHS} months`); continue; }
+    records.contracts.push({
+      id: c.id, origin: 'opening', scheduleBase: c.remaining, scheduleMonths: c.remainingMonths, monthsRecognized: 0,
+      remaining: c.remaining, opening: { remaining: c.remaining },
+    });
+  }
+  for (const d of o.deposits ?? []) {
+    if (!idOk(d?.id, 'deposit')) continue;
+    if (!nonNegCents(d.unapplied) || d.unapplied === 0) { bad(d.id, 'unapplied deposit must be positive whole cents'); continue; }
+    records.deposits.push({ id: d.id, origin: 'opening', received: 0, applied: 0, refunded: 0, unapplied: d.unapplied, opening: { unapplied: d.unapplied } });
+  }
+  if (o.accrued !== undefined) {
+    const a = o.accrued;
+    if (!a || typeof a !== 'object' || !nonNegCents(a.wages) || !nonNegCents(a.other)) {
+      errors.push({ code: 'INVALID_OPENING_RECORD', message: 'Opening accrued wages and other accrued expenses must be whole, non-negative cents' });
+    } else {
+      records.accrued = { wages: a.wages, other: a.other, opening: { wages: a.wages, other: a.other } };
+    }
+  }
   return { records, errors };
 }
 
@@ -231,6 +352,11 @@ export function recordTotals(r: Records): Partial<Record<AccountId, Cents>> {
     interestPayable: s(r.loans, (l) => l.accruedInterest),
     prepaidExpenses: s(r.prepaids, (p) => p.remaining),
     dividendsPayable: s(r.dividends, (d) => d.unpaid),
+    deferredRevenue: s(r.contracts, (c) => c.remaining),
+    customerDeposits: s(r.deposits, (d) => d.unapplied),
+    accruedLiabilities: r.accrued.wages + r.accrued.other,
+    treasuryStock: r.treasury.cost,
+    paidInCapitalTreasury: r.treasury.gains,
   };
 }
 
@@ -242,6 +368,9 @@ function recordBalances(r: Records): Map<string, Cents> {
   for (const l of r.loans) { put('notesPayableCurrent', l.id, l.current); put('notesPayableNoncurrent', l.id, l.noncurrent); put('interestPayable', l.id, l.accruedInterest); }
   for (const p of r.prepaids) put('prepaidExpenses', p.id, p.remaining);
   for (const d of r.dividends) put('dividendsPayable', d.id, d.unpaid);
+  for (const c of r.contracts) put('deferredRevenue', c.id, c.remaining);
+  for (const d of r.deposits) put('customerDeposits', d.id, d.unapplied);
+  for (const n of ACCRUED_NATURES) put('accruedLiabilities', n, r.accrued[n]);
   return m;
 }
 
@@ -252,6 +381,9 @@ function recordOpenings(r: Records): Map<string, Cents> {
   for (const l of r.loans) { put('notesPayableCurrent', l.id, l.opening.current); put('notesPayableNoncurrent', l.id, l.opening.noncurrent); put('interestPayable', l.id, l.opening.accruedInterest); }
   for (const p of r.prepaids) put('prepaidExpenses', p.id, p.opening.remaining);
   for (const d of r.dividends) put('dividendsPayable', d.id, d.opening.unpaid);
+  for (const c of r.contracts) put('deferredRevenue', c.id, c.opening.remaining);
+  for (const d of r.deposits) put('customerDeposits', d.id, d.opening.unapplied);
+  for (const n of ACCRUED_NATURES) put('accruedLiabilities', n, r.accrued.opening[n]);
   return m;
 }
 
