@@ -1,5 +1,5 @@
 // ============================================================
-// verify-accounting.ts -- Phase 5A: Accounting Lab core engine.
+// verify-accounting.ts -- Accounting Lab engine (Phases 5A and 5B).
 //
 //   npm run verify:accounting
 //
@@ -28,19 +28,28 @@
 //   L  transaction history, replay and determinism
 //   M  statement reconciliation; the invariant checker detects tampering
 //   N  engine purity (source checks)
+//   O  Phase 5B transaction mechanics: linked records, partial settlements,
+//      prepaid recognition, depreciation limits, interest, dividends, tax,
+//      opening positions, raw entries, an integrated year and replay
+//
+// Phase 5B changed some Phase 5A inputs and expectations (approved
+// decisions, ACCOUNTING_LAB_SPEC §10.11). Each change keeps its 5A value in
+// a comment beside the new derivation, marked "5A:".
 // ============================================================
 import { readFileSync, readdirSync } from 'node:fs';
 import { createHarness, EXIT_ABORTED } from './verify/harness';
 import { mulberry32 } from '../src/lib/montecarlo';
 import {
-  ACCOUNTS, CASH_FLOW_LINES, DEFAULT_OPENING, DEFAULT_SETTINGS, INCOME_TAX_ENTRY_ID, MAX_LINE_CENTS,
-  applyRatePpm, checkInvariants, createLedger, divRoundHalfAwayFromZero, formatCents, fromCents, isCents,
-  openingImbalance, postTransaction, prorate, rateToPpm, replay, stateAt, toCents, withBalancingEquity,
-  type AccountId, type JournalLine, type LedgerSettings, type LedgerState, type OpeningBalances,
-  type PostResult, type Report, type Transaction,
+  ACCOUNTS, CASH_FLOW_LINES, DEFAULT_OPENING, DEFAULT_SETTINGS, ILLUSTRATIVE_TAX_RATE, INCOME_TAX_ENTRY_ID, MAX_LINE_CENTS,
+  TAX_RECLASSIFICATION_ENTRY_ID, applyRatePpm, checkInvariants, createLedger, divRoundHalfAwayFromZero, entryFlows, formatCents,
+  fromCents, isCents, openingImbalance, postTransaction, prorate, rateToPpm, replay, stateAt, toCents, validateEntry,
+  withBalancingEquity,
+  type AccountId, type JournalEntry, type JournalLine, type LedgerSettings, type LedgerState, type OpeningBalances,
+  type OpeningPosition, type PostResult, type Report, type Transaction,
 } from '../src/lib/accounting';
 
-const MIN_ASSERTIONS = 249;
+// 5A: 249. 5B: 388 (sections A–N updated, section O added; no check removed).
+const MIN_ASSERTIONS = 388;
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
 const say = (name: string, ok: boolean) => console.log(`  ${h.check(name, ok)}  ${name}`);
@@ -50,7 +59,7 @@ const usd = (d: number) => d * 100;
 const json = (x: unknown) => JSON.stringify(x);
 const TAX = (rate: number): LedgerSettings => ({ incomeTax: { enabled: true, rate } });
 
-function ledger(opening: OpeningBalances = DEFAULT_OPENING, settings: LedgerSettings = DEFAULT_SETTINGS): LedgerState {
+function ledger(opening: OpeningPosition | OpeningBalances = DEFAULT_OPENING, settings: LedgerSettings = DEFAULT_SETTINGS): LedgerState {
   const c = createLedger(opening, settings);
   if (!c.ok) throw new Error(`ledger: ${json(c.errors)}`);
   return c.state;
@@ -81,7 +90,8 @@ const wc = (r: Report, k: AccountId) => {
   if (!line) throw new Error(`no indirect line ${k}`);
   return line.amount;
 };
-const allOk = (r: Report) => r.invariants.every((i) => i.ok) && r.invariants.length === 11;
+// 5A: 11 invariants. 5B adds the twelfth, subledger-reconciliation.
+const allOk = (r: Report) => r.invariants.every((i) => i.ok) && r.invariants.length === 12;
 const codes = (r: PostResult) => (r.status === 'rejected' ? r.errors.map((e) => e.code) : []);
 const warns = (r: PostResult) => (r.status === 'accepted' ? r.warnings.map((w) => w.code) : []);
 
@@ -95,6 +105,9 @@ function rejects(label: string, state: LedgerState, tx: Transaction, code: strin
 
 const S0 = ledger();
 const j = (id: string, lines: JournalLine[], memo = 'test entry'): Transaction => ({ id, kind: 'journal', memo, lines });
+/** Equipment bought for cash (5B: an identifiable asset with salvage and life). */
+const equip = (id: string, cost: number, usefulLifeYears = 5, salvage = 0): Transaction => ({ id, kind: 'purchaseEquipment', cost, salvage, usefulLifeYears, payment: 'cash' });
+const borrowN = (id: string, amount: number, annualRate = 0.06): Transaction => ({ id, kind: 'borrow', amount, classification: 'noncurrent', annualRate });
 
 // ---- A. money ---------------------------------------------------------------------------------
 h.section('A. money and rounding policy');
@@ -139,10 +152,13 @@ console.log('B. chart of accounts and cash flow lines');
   const SPEC_NAMES = [
     'Cash', 'Accounts receivable', 'Inventory', 'Prepaid expenses', 'Property, plant and equipment (gross)',
     'Accumulated depreciation', 'Accounts payable', 'Interest payable', 'Income tax payable', 'Dividends payable',
-    'Notes payable (debt)', 'Common stock and additional paid-in capital', 'Retained earnings', 'Revenue',
+    'Notes payable, current', 'Notes payable, noncurrent', 'Common stock and additional paid-in capital', 'Retained earnings', 'Revenue',
     'Cost of goods sold', 'Depreciation expense', 'Insurance and other operating expense', 'Interest expense', 'Income tax expense',
   ];
-  say('19 accounts, in the order of the spec table (§2)', json(ACCOUNTS.map((a) => a.name)) === json(SPEC_NAMES));
+  // 5A: 19 accounts with one "Notes payable (debt)". 5B: + Income tax receivable (decisions 3 and 6, §10.11)
+  // and notes split current / noncurrent (decision 2) = 19 + 1 + 1 = 21.
+  SPEC_NAMES.splice(4, 0, 'Income tax receivable');
+  say('21 accounts, in the order of the spec table (§2, amended in §10.11)', ACCOUNTS.length === 21 && json(ACCOUNTS.map((a) => a.name)) === json(SPEC_NAMES));
   say('account ids are unique', new Set(ACCOUNTS.map((a) => a.id)).size === ACCOUNTS.length);
   say('assets and expenses are debit-normal; contra-assets, liabilities, equity and revenue credit-normal',
     ACCOUNTS.every((a) => a.normal === (a.classification === 'asset' || a.classification === 'expense' ? 'debit' : 'credit')));
@@ -153,15 +169,29 @@ console.log('B. chart of accounts and cash flow lines');
   say('accumulated depreciation is the only contra-asset and the only noncash add-back',
     ACCOUNTS.filter((a) => a.classification === 'contraAsset').map((a) => a.id).join() === 'accumulatedDepreciation'
     && ACCOUNTS.filter((a) => a.cashFlowRole === 'noncashAdjustment').map((a) => a.id).join() === 'accumulatedDepreciation');
-  say('operating working capital: receivables, inventory, prepaid, payables, interest and tax payable',
-    ACCOUNTS.filter((a) => a.cashFlowRole === 'workingCapital').map((a) => a.id).join() === 'accountsReceivable,inventory,prepaidExpenses,accountsPayable,interestPayable,incomeTaxPayable');
-  say('investing: PP&E; financing: dividends payable, notes, shares, retained earnings',
+  // 5A: …prepaidExpenses,accountsPayable… — 5B inserts the income tax receivable (an operating tax balance).
+  say('operating working capital: receivables, inventory, prepaid, tax receivable, payables, interest and tax payable',
+    ACCOUNTS.filter((a) => a.cashFlowRole === 'workingCapital').map((a) => a.id).join() === 'accountsReceivable,inventory,prepaidExpenses,incomeTaxReceivable,accountsPayable,interestPayable,incomeTaxPayable');
+  // 5A: dividendsPayable,notesPayable,… — 5B: both notes accounts are financing.
+  say('investing: PP&E; financing: dividends payable, current and noncurrent notes, shares, retained earnings',
     ACCOUNTS.filter((a) => a.cashFlowRole === 'investing').map((a) => a.id).join() === 'propertyPlantEquipment'
-    && ACCOUNTS.filter((a) => a.cashFlowRole === 'financing').map((a) => a.id).join() === 'dividendsPayable,notesPayable,commonStockAndApic,retainedEarnings');
+    && ACCOUNTS.filter((a) => a.cashFlowRole === 'financing').map((a) => a.id).join() === 'dividendsPayable,notesPayableCurrent,notesPayableNoncurrent,commonStockAndApic,retainedEarnings');
+  say('balance sheet sections: 5 current assets, 2 noncurrent, 5 current liabilities, 1 noncurrent, 2 equity',
+    ['currentAsset', 'noncurrentAsset', 'currentLiability', 'noncurrentLiability', 'equity'].map((x) => ACCOUNTS.filter((a) => a.section === x).length).join() === '5,2,5,1,2'
+    && ACCOUNTS.filter((a) => a.statement === 'BS').every((a) => a.section !== undefined));
+  say('subledgers: PP&E and accumulated depreciation by asset; notes and interest by loan; prepaid; dividends payable',
+    ACCOUNTS.filter((a) => a.subledger).map((a) => `${a.id}:${a.subledger}`).join() ===
+      'prepaidExpenses:prepaid,propertyPlantEquipment:asset,accumulatedDepreciation:asset,interestPayable:loan,dividendsPayable:dividend,notesPayableCurrent:loan,notesPayableNoncurrent:loan');
+  say('raw journal entries may post only to cash, receivables, inventory, payables, paid-in capital, revenue, COGS and other expense',
+    ACCOUNTS.filter((a) => a.raw).map((a) => a.id).join() === 'cash,accountsReceivable,inventory,accountsPayable,commonStockAndApic,revenue,costOfGoodsSold,operatingExpense');
+  say('every cash flow line has a direction and at least one counterpart account; dividends paid only against dividends payable',
+    CASH_FLOW_LINES.every((l) => (l.direction === 'inflow' || l.direction === 'outflow') && l.counterparts.length > 0)
+    && CASH_FLOW_LINES.find((l) => l.id === 'dividendsPaid')?.counterparts.join() === 'dividendsPayable');
   say('only cash has the cash role; every income statement account flows through net income',
     ACCOUNTS.filter((a) => a.cashFlowRole === 'cash').map((a) => a.id).join() === 'cash'
     && ACCOUNTS.filter((a) => a.statement === 'IS').every((a) => a.cashFlowRole === 'netIncome'));
-  say('income tax expense is the only system-only account', ACCOUNTS.filter((a) => a.systemOnly).map((a) => a.id).join() === 'incomeTaxExpense');
+  // 5A: incomeTaxExpense only. 5B: the income tax receivable is written only by the engine's reclassification.
+  say('income tax receivable and income tax expense are the only system-only accounts', ACCOUNTS.filter((a) => a.systemOnly).map((a) => a.id).join() === 'incomeTaxReceivable,incomeTaxExpense');
   const act = (id: string) => CASH_FLOW_LINES.find((l) => l.id === id)?.activity;
   say('US GAAP (§4.2): interest paid and income taxes paid are operating; dividends paid financing',
     act('interestPaid') === 'operating' && act('incomeTaxesPaid') === 'operating' && act('dividendsPaid') === 'financing');
@@ -175,12 +205,15 @@ h.section('C. opening balances and settings');
 console.log('C. opening balances and settings');
 {
   const r = S0.report;
-  say('default opening (§3): cash 100,000 and shares 100,000, nothing else', json(DEFAULT_OPENING) === json({ cash: usd(100000), commonStockAndApic: usd(100000) }));
+  // 5A: DEFAULT_OPENING was the balances object itself; 5B wraps it in an opening position.
+  say('default opening (§3): cash 100,000 and shares 100,000, nothing else', json(DEFAULT_OPENING) === json({ balances: { cash: usd(100000), commonStockAndApic: usd(100000) } }));
   say('opening balance sheet: assets 100,000 = liabilities 0 + equity 100,000',
     r.balanceSheet.totalAssets === usd(100000) && r.balanceSheet.totalLiabilities === 0 && r.balanceSheet.totalEquity === usd(100000));
   say('opening: no income, no cash flow, no journal entries', r.incomeStatement.netIncome === 0 && r.cashFlow.netChange === 0 && r.journal.length === 0);
   say('opening: every invariant holds', allOk(r));
   say('tax is off by default (§4.3)', DEFAULT_SETTINGS.incomeTax.enabled === false && S0.settings.incomeTaxEnabled === false);
+  // 5A: default rate 0. 5B (decision 6): 25% illustrative and editable when tax is turned on.
+  say('the default rate, used when tax is turned on, is the illustrative 25%', ILLUSTRATIVE_TAX_RATE === 0.25 && DEFAULT_SETTINGS.incomeTax.rate === 0.25 && S0.settings.incomeTaxRatePpm === 250000);
 
   const unb = createLedger({ cash: usd(100000), commonStockAndApic: usd(90000) });
   say('an unbalanced opening position is rejected (OPENING_UNBALANCED, gap 10,000.00)',
@@ -203,22 +236,39 @@ console.log('C. opening balances and settings');
     def.ok && def.warnings.length === 0 && def.state.report.balanceSheet.totalEquity === usd(50000));
   say('the retained earnings statement opens at −30,000', def.ok && def.state.report.retainedEarnings.opening === usd(-30000) && allOk(def.state.report));
   // Overdraft at the start: cash −1,000 + PP&E 11,000 = notes 10,000.
-  const od = createLedger({ cash: usd(-1000), propertyPlantEquipment: usd(11000), notesPayable: usd(10000) });
+  // 5A: plain balances with notesPayable. 5B: PP&E and notes need their records (asset, loan).
+  const od = createLedger({
+    balances: { cash: usd(-1000), propertyPlantEquipment: usd(11000), notesPayableNoncurrent: usd(10000) },
+    assets: [{ id: 'oa', cost: usd(11000), accumulatedDepreciation: 0, salvage: 0, remainingLifeMonths: 60 }],
+    loans: [{ id: 'ol', current: 0, noncurrent: usd(10000), annualRate: 0.05, accruedInterest: 0 }],
+  });
   say('opening negative cash is accepted with the overdraft warning (L1)', od.ok && od.warnings.map((w) => w.code).join() === 'NEGATIVE_CASH');
   // Contra-asset at the start: cash 60,000 + PP&E 50,000 − AD 10,000 = 100,000.
-  const ad = createLedger({ cash: usd(60000), propertyPlantEquipment: usd(50000), accumulatedDepreciation: usd(10000), commonStockAndApic: usd(100000) });
+  const ad = createLedger({
+    balances: { cash: usd(60000), propertyPlantEquipment: usd(50000), accumulatedDepreciation: usd(10000), commonStockAndApic: usd(100000) },
+    assets: [{ id: 'oa', cost: usd(50000), accumulatedDepreciation: usd(10000), salvage: 0, remainingLifeMonths: 48 }],
+  });
   say('opening accumulated depreciation is deducted: total assets 100,000, shown as −10,000',
     ad.ok && ad.state.report.balanceSheet.totalAssets === usd(100000) && bs(ad.state.report, 'accumulatedDepreciation') === usd(-10000));
 
-  const gap = { cash: usd(120000), propertyPlantEquipment: usd(30000), notesPayable: usd(40000), commonStockAndApic: usd(100000) };
+  const gap: OpeningPosition = {
+    balances: { cash: usd(120000), propertyPlantEquipment: usd(30000), notesPayableNoncurrent: usd(40000), commonStockAndApic: usd(100000) },
+    assets: [{ id: 'ga', cost: usd(30000), accumulatedDepreciation: 0, salvage: 0, remainingLifeMonths: 60 }],
+    loans: [{ id: 'gl', current: 0, noncurrent: usd(40000), annualRate: 0.05, accruedInterest: 0 }],
+  };
   say('openingImbalance: 150,000 − 140,000 = 10,000', openingImbalance(gap) === usd(10000));
   const fixedStock = withBalancingEquity(gap, 'commonStockAndApic');
   const fixedRe = withBalancingEquity(gap, 'retainedEarnings');
-  say('withBalancingEquity: shares become 110,000, or retained earnings 10,000; both balance',
-    fixedStock.commonStockAndApic === usd(110000) && fixedRe.retainedEarnings === usd(10000)
-    && createLedger(fixedStock).ok && createLedger(fixedRe).ok);
+  const ls = createLedger(fixedStock);
+  const lr = createLedger(fixedRe);
+  // 5A: withBalancingEquity returned edited balances (shares 110,000 / RE 10,000). 5B (decision 1): it adds an
+  // explicitly identified adjustment of +10,000 and leaves the stated balances alone; the balance sheet still
+  // shows shares 100,000 + 10,000 = 110,000, or retained earnings 0 + 10,000 = 10,000.
+  say('withBalancingEquity: an explicit +10,000 adjustment; shares 110,000, or retained earnings 10,000; both balance',
+    fixedStock.equityAdjustments?.length === 1 && fixedStock.equityAdjustments[0].amount === usd(10000) && fixedStock.balances.commonStockAndApic === usd(100000)
+    && ls.ok && bs(ls.state.report, 'commonStockAndApic') === usd(110000) && lr.ok && bs(lr.state.report, 'retainedEarnings') === usd(10000));
   say('withBalancingEquity takes a negative gap too (RE −10,000)',
-    withBalancingEquity({ cash: usd(90000), commonStockAndApic: usd(100000) }, 'retainedEarnings').retainedEarnings === usd(-10000));
+    withBalancingEquity({ cash: usd(90000), commonStockAndApic: usd(100000) }, 'retainedEarnings').equityAdjustments?.[0].amount === usd(-10000));
 
   say('a tax rate above 100% is rejected', !createLedger(DEFAULT_OPENING, TAX(1.5)).ok);
   say('a negative or NaN tax rate is rejected', !createLedger(DEFAULT_OPENING, TAX(-0.01)).ok && !createLedger(DEFAULT_OPENING, TAX(NaN)).ok);
@@ -230,7 +280,8 @@ console.log('C. opening balances and settings');
 h.section('D. rejection of invalid entries');
 console.log('D. invalid entries and transactions are rejected, state unchanged');
 {
-  const S = postAll(S0, [{ id: 'b', kind: 'borrow', amount: usd(40000) }]);
+  // 5A: S = one 40,000 loan. 5B: the loan carries a classification and a rate, and S also holds asset 'eq'.
+  const S = postAll(S0, [borrowN('b', usd(40000)), equip('eq', usd(30000))]);
   rejects('unbalanced entry', S, j('x1', [{ account: 'cash', side: 'debit', amount: 100, cashFlow: 'proceedsFromIssuingShares' }, { account: 'commonStockAndApic', side: 'credit', amount: 99 }]), 'UNBALANCED_ENTRY');
   rejects('single line', S, j('x2', [{ account: 'cash', side: 'debit', amount: 100, cashFlow: 'proceedsFromIssuingShares' }]), 'ENTRY_TOO_FEW_LINES');
   rejects('zero line', S, j('x3', [{ account: 'cash', side: 'debit', amount: 0, cashFlow: 'proceedsFromIssuingShares' }, { account: 'commonStockAndApic', side: 'credit', amount: 0 }]), 'NONPOSITIVE_LINE');
@@ -243,21 +294,26 @@ console.log('D. invalid entries and transactions are rejected, state unchanged')
   rejects('non-cash line with a cash flow line', S, j('x10', [{ account: 'inventory', side: 'debit', amount: 100, cashFlow: 'paymentsToSuppliers' }, { account: 'accountsPayable', side: 'credit', amount: 100 }]), 'NONCASH_LINE_CLASSIFIED');
   rejects('posting to income tax expense (engine only)', S, j('x11', [{ account: 'incomeTaxExpense', side: 'debit', amount: 100 }, { account: 'incomeTaxPayable', side: 'credit', amount: 100 }]), 'SYSTEM_ACCOUNT');
   rejects('posting to retained earnings outside a dividend', S, j('x12', [{ account: 'retainedEarnings', side: 'debit', amount: 100 }, { account: 'cash', side: 'credit', amount: 100, cashFlow: 'dividendsPaid' }]), 'RETAINED_EARNINGS_POSTING');
-  rejects('repaying debt tagged as an operating payment', S, j('x13', [{ account: 'notesPayable', side: 'debit', amount: 100 }, { account: 'cash', side: 'credit', amount: 100, cashFlow: 'paymentsForOperatingExpenses' }]), 'OPERATING_CASH_MISCLASSIFIED');
+  rejects('repaying debt tagged as an operating payment', S, j('x13', [{ account: 'notesPayableNoncurrent', side: 'debit', amount: 100, ref: 'b' }, { account: 'cash', side: 'credit', amount: 100, cashFlow: 'paymentsForOperatingExpenses' }]), 'OPERATING_CASH_MISCLASSIFIED');
   rejects('a cash sale tagged as share proceeds', S, j('x14', [{ account: 'cash', side: 'debit', amount: 100, cashFlow: 'proceedsFromIssuingShares' }, { account: 'revenue', side: 'credit', amount: 100 }]), 'OPERATING_CASH_MISCLASSIFIED');
   rejects('buying equipment tagged as borrowing (investing vs financing)', S, j('x15', [{ account: 'propertyPlantEquipment', side: 'debit', amount: 100 }, { account: 'cash', side: 'credit', amount: 100, cashFlow: 'repaymentOfDebt' }]), 'CASH_ACTIVITY_MISCLASSIFIED');
   rejects('line above the supported maximum', S, j('x16', [{ account: 'cash', side: 'debit', amount: MAX_LINE_CENTS + 1, cashFlow: 'proceedsFromIssuingShares' }, { account: 'commonStockAndApic', side: 'credit', amount: MAX_LINE_CENTS + 1 }]), 'AMOUNT_TOO_LARGE');
-  rejects('duplicate transaction id', S, { id: 'b', kind: 'borrow', amount: 100 }, 'DUPLICATE_ID');
-  rejects('empty transaction id', S, { id: ' ', kind: 'borrow', amount: 100 }, 'INVALID_ID');
+  rejects('duplicate transaction id', S, borrowN('b', 100), 'DUPLICATE_ID');
+  rejects('empty transaction id', S, borrowN(' ', 100), 'INVALID_ID');
   rejects('unknown transaction kind', S, { id: 'x17', kind: 'barter' } as unknown as Transaction, 'UNKNOWN_TRANSACTION');
   rejects('negative share issuance (a buyback is a different transaction)', S, { id: 'x18', kind: 'issueEquity', amount: -100 }, 'NEGATIVE_INPUT');
-  rejects('non-integer cents in a transaction', S, { id: 'x19', kind: 'borrow', amount: 99.5 }, 'INVALID_INPUT');
-  rejects('unknown payment option', S, { id: 'x20', kind: 'purchaseEquipment', cost: 100, payment: 'barter' as 'cash' }, 'INVALID_INPUT');
-  rejects('salvage above cost', S, { id: 'x21', kind: 'depreciate', cost: 100, salvage: 200, usefulLifeYears: 5, months: 12 }, 'SALVAGE_EXCEEDS_COST');
-  rejects('useful life of zero years', S, { id: 'x22', kind: 'depreciate', cost: 100, salvage: 0, usefulLifeYears: 0, months: 12 }, 'INVALID_INPUT');
-  rejects('13 months in a one-year period', S, { id: 'x23', kind: 'depreciate', cost: 100, salvage: 0, usefulLifeYears: 5, months: 13 }, 'INVALID_INPUT');
-  rejects('repaying more than is owed (§5.8)', S, { id: 'x24', kind: 'repayDebt', amount: usd(40000) + 1 }, 'REPAYMENT_EXCEEDS_DEBT');
-  rejects('repaying debt when none is owed', S0, { id: 'x25', kind: 'repayDebt', amount: 1 }, 'REPAYMENT_EXCEEDS_DEBT');
+  rejects('non-integer cents in a transaction', S, borrowN('x19', 99.5), 'INVALID_INPUT');
+  rejects('unknown payment option', S, { id: 'x20', kind: 'purchaseEquipment', cost: 100, salvage: 0, usefulLifeYears: 5, payment: 'barter' as 'cash' }, 'INVALID_INPUT');
+  // 5A: salvage, life and the 13-month limit were inputs of depreciate. 5B (decision 5): salvage and life belong to
+  // the purchase that creates the asset; depreciation names the asset and a number of months.
+  rejects('salvage above cost', S, equip('x21', 100, 5, 200), 'SALVAGE_EXCEEDS_COST');
+  rejects('useful life of zero years', S, equip('x22', 100, 0), 'INVALID_INPUT');
+  rejects('13 months in a one-year period', S, { id: 'x23', kind: 'depreciate', assetId: 'eq', months: 13 }, 'INVALID_INPUT');
+  rejects('repaying more than is owed (§5.8)', S, { id: 'x24', kind: 'repayDebt', loanId: 'b', portion: 'noncurrent', amount: usd(40000) + 1 }, 'REPAYMENT_EXCEEDS_DEBT');
+  // 5A: S0 with no debt at all → REPAYMENT_EXCEEDS_DEBT. 5B: repayment names a loan; the 40,000 loan has no current
+  // portion, so repaying 1¢ of it is still REPAYMENT_EXCEEDS_DEBT, and naming a loan that does not exist is UNKNOWN_RECORD.
+  rejects('repaying debt when none is owed (the loan\'s current portion is 0)', S, { id: 'x25', kind: 'repayDebt', loanId: 'b', portion: 'current', amount: 1 }, 'REPAYMENT_EXCEEDS_DEBT');
+  rejects('repaying a loan that does not exist', S0, { id: 'x26', kind: 'repayDebt', loanId: 'b', portion: 'noncurrent', amount: 1 }, 'UNKNOWN_RECORD');
   const huge = postAll(S0, [{ id: 'h1', kind: 'issueEquity', amount: MAX_LINE_CENTS }, { id: 'h2', kind: 'issueEquity', amount: MAX_LINE_CENTS }]);
   const r3 = postTransaction(huge, { id: 'h3', kind: 'issueEquity', amount: MAX_LINE_CENTS });
   say('a balance beyond the exact range is rejected, not rounded', r3.status === 'rejected' && r3.state === huge);
@@ -269,23 +325,33 @@ console.log('D. invalid entries and transactions are rejected, state unchanged')
   say('the invariant gate rejects a posting whose statements would break an identity (INVARIANT_VIOLATION: earnings-link)',
     g.status === 'rejected' && g.state === corrupt && g.errors.some((e) => e.code === 'INVARIANT_VIOLATION' && e.message.startsWith('earnings-link')));
 
-  const exact = postTransaction(S, { id: 'r', kind: 'repayDebt', amount: usd(40000) });
-  say('repaying exactly what is owed is accepted (boundary); notes payable 0', exact.status === 'accepted' && bs(exact.state.report, 'notesPayable') === 0);
-  // Interest paid is operating under US GAAP (§4.2, §5.9): 2,400 out of operating.
-  const int = postTransaction(S, j('i', [{ account: 'interestExpense', side: 'debit', amount: usd(2400) }, { account: 'cash', side: 'credit', amount: usd(2400), cashFlow: 'interestPaid' }]));
-  say('a valid raw entry is accepted: interest paid 2,400 is an operating outflow, NI −2,400',
+  const exact = postTransaction(S, { id: 'r', kind: 'repayDebt', loanId: 'b', portion: 'noncurrent', amount: usd(40000) });
+  say('repaying exactly what is owed is accepted (boundary); notes payable 0', exact.status === 'accepted' && bs(exact.state.report, 'notesPayableNoncurrent') === 0);
+  // Interest paid is operating under US GAAP (§4.2, §5.9): 40,000 × 6% × 12/12 = 2,400 out of operating.
+  // 5A: posted as a raw entry (Dr interest expense / Cr cash). 5B (decisions 7 and 9): interest is a linked
+  // transaction on the loan, and a raw entry may not post to interest expense.
+  const int = postTransaction(S, { id: 'i', kind: 'accrueInterest', loanId: 'b', principal: usd(40000), months: 12, settlement: 'paid' });
+  say('interest paid 2,400 (40,000 × 6% × 12/12) is an operating outflow, NI −2,400',
     int.status === 'accepted' && cfl(int.state.report, 'interestPaid') === usd(-2400)
     && int.state.report.cashFlow.operatingIndirect.total === usd(-2400) && int.state.report.incomeStatement.netIncome === usd(-2400));
+  rejects('a raw entry to interest expense (use the interest transaction)', S, j('ri', [{ account: 'interestExpense', side: 'debit', amount: usd(2400) }, { account: 'cash', side: 'credit', amount: usd(2400), cashFlow: 'interestPaid' }]), 'RAW_ACCOUNT_NOT_ALLOWED');
+  const rawSale = postTransaction(S, j('rs', [{ account: 'cash', side: 'debit', amount: usd(700), cashFlow: 'receiptsFromCustomers' }, { account: 'revenue', side: 'credit', amount: usd(700) }]));
+  say('a valid raw entry is accepted: a cash sale of 700 is an operating receipt, NI +700',
+    rawSale.status === 'accepted' && cfl(rawSale.state.report, 'receiptsFromCustomers') === usd(700) && rawSale.state.report.incomeStatement.netIncome === usd(700) && allOk(rawSale.state.report));
   // Equipment 30,000: 10,000 cash and a 20,000 note.
-  const mixed = postTransaction(S0, j('m', [
-    { account: 'propertyPlantEquipment', side: 'debit', amount: usd(30000) },
+  // 5A: posted as a raw entry. 5B: a raw entry may not post to PP&E or notes (their records would not reconcile),
+  // so the classification rule for a partly financed purchase is checked on the entry itself.
+  const mixedLines: JournalLine[] = [
+    { account: 'propertyPlantEquipment', side: 'debit', amount: usd(30000), ref: 'm' },
     { account: 'cash', side: 'credit', amount: usd(10000), cashFlow: 'purchaseOfEquipment' },
-    { account: 'notesPayable', side: 'credit', amount: usd(20000) },
-  ]));
+    { account: 'notesPayableNoncurrent', side: 'credit', amount: usd(20000), ref: 'm' },
+  ];
+  rejects('a partly financed purchase as a raw entry', S0, j('m', mixedLines), 'RAW_ACCOUNT_NOT_ALLOWED');
+  const mixed: JournalEntry = { id: 'm#1', transactionId: 'm', memo: 'mixed', purpose: 'transaction', origin: 'transaction', lines: mixedLines };
+  const mf = entryFlows(mixed);
   say('a partly cash, partly financed purchase: investing −10,000; noncash investing −20,000 / financing +20,000',
-    mixed.status === 'accepted' && mixed.state.report.cashFlow.investing.total === usd(-10000)
-    && mixed.state.report.cashFlow.financing.total === 0
-    && mixed.state.report.cashFlow.noncash.investing === usd(-20000) && mixed.state.report.cashFlow.noncash.financing === usd(20000));
+    validateEntry(mixed).length === 0 && mf.direct.investing === usd(-10000) && mf.direct.financing === 0
+    && mf.implied.investing - mf.direct.investing === usd(-20000) && mf.implied.financing - mf.direct.financing === usd(20000));
 }
 
 // ---- E. per-transaction benchmarks -----------------------------------------------------------
@@ -301,14 +367,14 @@ console.log('E. per-transaction benchmarks (spec §5 examples, from cash 100,000
     && r.cashFlow.operatingIndirect.total === 0 && r.cashFlow.investing.total === 0);
 
   // 5.2 Debt issuance 40,000.
-  r = postAll(S0, [{ id: 'd', kind: 'borrow', amount: usd(40000) }]).report;
+  r = postAll(S0, [borrowN('d', usd(40000))]).report;
   say('5.2 borrow 40,000: cash 140,000, notes payable 40,000, equity unchanged at 100,000',
-    bs(r, 'cash') === usd(140000) && bs(r, 'notesPayable') === usd(40000) && r.balanceSheet.totalEquity === usd(100000));
+    bs(r, 'cash') === usd(140000) && bs(r, 'notesPayableNoncurrent') === usd(40000) && r.balanceSheet.totalEquity === usd(100000));
   say('5.2 cash flow: proceeds from borrowing +40,000 (financing); NI 0',
     cfl(r, 'proceedsFromBorrowing') === usd(40000) && r.cashFlow.financing.total === usd(40000) && r.incomeStatement.netIncome === 0);
 
   // 5.3 Equipment 30,000 for cash.
-  const equipCash = postAll(S0, [{ id: 'p', kind: 'purchaseEquipment', cost: usd(30000), payment: 'cash' }]);
+  const equipCash = postAll(S0, [equip('p', usd(30000))]);
   r = equipCash.report;
   say('5.3 equipment for cash: PP&E 30,000, cash 70,000, total assets unchanged at 100,000, no expense',
     bs(r, 'propertyPlantEquipment') === usd(30000) && bs(r, 'cash') === usd(70000) && r.balanceSheet.totalAssets === usd(100000) && r.incomeStatement.netIncome === 0);
@@ -316,15 +382,16 @@ console.log('E. per-transaction benchmarks (spec §5 examples, from cash 100,000
     cfl(r, 'purchaseOfEquipment') === usd(-30000) && r.cashFlow.investing.total === usd(-30000) && r.cashFlow.noncash.items.length === 0);
 
   // 5.3 on credit: Dr PP&E / Cr Notes payable.
-  r = postAll(S0, [{ id: 'p', kind: 'purchaseEquipment', cost: usd(30000), payment: 'credit' }]).report;
+  r = postAll(S0, [{ id: 'p', kind: 'purchaseEquipment', cost: usd(30000), salvage: 0, usefulLifeYears: 5, payment: 'credit', loan: { classification: 'noncurrent', annualRate: 0.07 } }]).report;
   say('5.3 on credit: PP&E 30,000, notes payable 30,000, cash still 100,000, total assets 130,000',
-    bs(r, 'propertyPlantEquipment') === usd(30000) && bs(r, 'notesPayable') === usd(30000) && bs(r, 'cash') === usd(100000) && r.balanceSheet.totalAssets === usd(130000));
+    bs(r, 'propertyPlantEquipment') === usd(30000) && bs(r, 'notesPayableNoncurrent') === usd(30000) && bs(r, 'cash') === usd(100000) && r.balanceSheet.totalAssets === usd(130000));
   say('5.3 on credit: no cash flow line at all; noncash investing −30,000 and financing +30,000 disclosed',
     r.cashFlow.netChange === 0 && r.cashFlow.investing.total === 0 && r.cashFlow.financing.total === 0
     && r.cashFlow.noncash.items.length === 1 && r.cashFlow.noncash.investing === usd(-30000) && r.cashFlow.noncash.financing === usd(30000));
 
   // 5.4 Depreciation: (30,000 − 0) ÷ 5 × 12/12 = 6,000.
-  const dep: Transaction = { id: 'dep', kind: 'depreciate', cost: usd(30000), salvage: 0, usefulLifeYears: 5, months: 12 };
+  // 5A: depreciate carried cost, salvage and life. 5B: it names asset 'p' (30,000, salvage 0, 5 years).
+  const dep: Transaction = { id: 'dep', kind: 'depreciate', assetId: 'p', months: 12 };
   r = postAll(equipCash, [dep]).report;
   say('5.4 depreciation 6,000: expense 6,000, NI −6,000',
     r.incomeStatement.operatingExpenses.find((l) => l.key === 'depreciationExpense')?.amount === usd(6000) && r.incomeStatement.netIncome === usd(-6000));
@@ -335,7 +402,8 @@ console.log('E. per-transaction benchmarks (spec §5 examples, from cash 100,000
     && r.cashFlow.operatingIndirect.total === 0 && r.cashFlow.operatingDirect.total === 0);
   // 5.4 with tax on at 25%: a cash sale of 20,000 (no COGS) first, so there is income to shield.
   // Before depreciation: PTI 20,000, tax 5,000, NI 15,000. After: PTI 14,000, tax 3,500, NI 10,500.
-  const taxed = postAll(ledger(DEFAULT_OPENING, TAX(0.25)), [{ id: 's', kind: 'sale', price: usd(20000), costOfGoods: 0, payment: 'cash' }]);
+  // 5B: the asset is bought (for cash, no income effect) before the sale so depreciation has an asset to name.
+  const taxed = postAll(ledger(DEFAULT_OPENING, TAX(0.25)), [equip('p', usd(30000)), { id: 's', kind: 'sale', price: usd(20000), costOfGoods: 0, payment: 'cash' }]);
   const shielded = postAll(taxed, [dep]).report;
   say('5.4 with tax 25%: before depreciation tax 5,000 and NI 15,000',
     taxed.report.incomeStatement.totalIncomeTax === usd(5000) && taxed.report.incomeStatement.netIncome === usd(15000));
@@ -384,9 +452,9 @@ console.log('E. per-transaction benchmarks (spec §5 examples, from cash 100,000
     && wc(r, 'accountsReceivable') - wc(credSale.report, 'accountsReceivable') === usd(15000));
 
   // 5.8 Repay 10,000 of 40,000.
-  r = postAll(S0, [{ id: 'b', kind: 'borrow', amount: usd(40000) }, { id: 'r', kind: 'repayDebt', amount: usd(10000) }]).report;
+  r = postAll(S0, [borrowN('b', usd(40000)), { id: 'r', kind: 'repayDebt', loanId: 'b', portion: 'noncurrent', amount: usd(10000) }]).report;
   say('5.8 repay 10,000: notes payable 30,000, cash 130,000, no expense',
-    bs(r, 'notesPayable') === usd(30000) && bs(r, 'cash') === usd(130000) && r.incomeStatement.netIncome === 0);
+    bs(r, 'notesPayableNoncurrent') === usd(30000) && bs(r, 'cash') === usd(130000) && r.incomeStatement.netIncome === 0);
   say('5.8 financing: borrowing +40,000, repayment −10,000', cfl(r, 'repaymentOfDebt') === usd(-10000) && r.cashFlow.financing.total === usd(30000));
 
   // 5.10 Dividends 5,000.
@@ -425,19 +493,20 @@ h.section('F. integrated hand-calculated year');
 console.log('F. integrated hand-calculated year (tax 25%, then tax off)');
 const YEAR: Transaction[] = [
   { id: 't01', kind: 'issueEquity', amount: usd(50000) },                                          // cash 150,000
-  { id: 't02', kind: 'borrow', amount: usd(40000) },                                               // cash 190,000; notes 40,000
-  { id: 't03', kind: 'purchaseEquipment', cost: usd(30000), payment: 'cash' },                     // cash 160,000; PP&E 30,000
+  borrowN('t02', usd(40000)),                                                                      // cash 190,000; notes 40,000 (noncurrent, 6%)
+  equip('t03', usd(30000)),                                                                        // cash 160,000; PP&E 30,000 (5 years, salvage 0)
   { id: 't04', kind: 'purchaseInventory', cost: usd(20000), payment: 'account' },                  // inventory 20,000; AP 20,000
   { id: 't05', kind: 'sale', price: usd(18000), costOfGoods: usd(12000), payment: 'credit' },      // AR 18,000; inventory 8,000
   { id: 't06', kind: 'collectReceivable', amount: usd(15000) },                                    // cash 175,000; AR 3,000
   { id: 't07', kind: 'paySupplier', amount: usd(12000) },                                          // cash 163,000; AP 8,000
   { id: 't08', kind: 'sale', price: usd(20000), costOfGoods: usd(5000), payment: 'cash' },         // cash 183,000; inventory 3,000
   { id: 't09', kind: 'payOperatingExpense', amount: usd(3000) },                                   // cash 180,000
-  { id: 't10', kind: 'depreciate', cost: usd(30000), salvage: 0, usefulLifeYears: 5, months: 12 }, // AD 6,000
-  j('t11', [{ account: 'interestExpense', side: 'debit', amount: usd(2400) }, { account: 'cash', side: 'credit', amount: usd(2400), cashFlow: 'interestPaid' }], 'Interest paid'), // cash 177,600
-  { id: 't12', kind: 'repayDebt', amount: usd(10000) },                                            // cash 167,600; notes 30,000
+  { id: 't10', kind: 'depreciate', assetId: 't03', months: 12 },                                  // AD 6,000 (30,000 ÷ 60 × 12)
+  // 5A: t11 was a raw entry, Dr interest expense / Cr cash 2,400. 5B: interest on loan t02, 40,000 × 6% × 12/12 = 2,400, paid.
+  { id: 't11', kind: 'accrueInterest', loanId: 't02', principal: usd(40000), months: 12, settlement: 'paid' }, // cash 177,600
+  { id: 't12', kind: 'repayDebt', loanId: 't02', portion: 'noncurrent', amount: usd(10000) },     // cash 167,600; notes 30,000
   { id: 't13', kind: 'dividend', amount: usd(5000), settlement: 'paid' },                          // cash 162,600
-  { id: 't14', kind: 'purchaseEquipment', cost: usd(12000), payment: 'credit' },                   // PP&E 42,000; notes 42,000
+  { id: 't14', kind: 'purchaseEquipment', cost: usd(12000), salvage: 0, usefulLifeYears: 3, payment: 'credit', loan: { classification: 'noncurrent', annualRate: 0.05 } }, // PP&E 42,000; notes 42,000
   { id: 't15', kind: 'payIncomeTax', amount: usd(1000) },                                          // cash 161,600
 ];
 {
@@ -461,7 +530,7 @@ const YEAR: Transaction[] = [
     && bs(r, 'propertyPlantEquipment') === usd(42000) && bs(r, 'accumulatedDepreciation') === usd(-6000) && r.balanceSheet.totalAssets === usd(203600));
   // Liabilities: AP 8,000 + tax payable (2,400 − 1,000) 1,400 + notes (40,000 − 10,000 + 12,000) 42,000 = 51,400.
   say('BS liabilities: payables 8,000, tax payable 1,400, notes 42,000; total 51,400',
-    bs(r, 'accountsPayable') === usd(8000) && bs(r, 'incomeTaxPayable') === usd(1400) && bs(r, 'notesPayable') === usd(42000) && r.balanceSheet.totalLiabilities === usd(51400));
+    bs(r, 'accountsPayable') === usd(8000) && bs(r, 'incomeTaxPayable') === usd(1400) && bs(r, 'notesPayableNoncurrent') === usd(42000) && r.balanceSheet.totalLiabilities === usd(51400));
   // Equity: shares 150,000 + RE (0 + 7,200 − 5,000) 2,200 = 152,200; 51,400 + 152,200 = 203,600.
   say('BS equity: shares 150,000, retained earnings 2,200; total 152,200; L + E = 203,600',
     bs(r, 'commonStockAndApic') === usd(150000) && bs(r, 'retainedEarnings') === usd(2200)
@@ -490,6 +559,15 @@ const YEAR: Transaction[] = [
   say('trial balance: debits 245,400 = credits 245,400 (retained earnings, debited by the dividend, sits in the debit column)',
     r.trialBalance.totalDebits === usd(245400) && r.trialBalance.totalCredits === usd(245400)
     && r.trialBalance.rows.find((x) => x.account === 'retainedEarnings')?.debit === usd(5000));
+  // Current: cash 161,600 + AR 3,000 + inventory 3,000 = 167,600; noncurrent 42,000 − 6,000 = 36,000.
+  // Current liabilities AP 8,000 + tax 1,400 = 9,400; noncurrent notes 42,000.
+  say('BS subtotals: current assets 167,600 + noncurrent 36,000; current liabilities 9,400 + noncurrent 42,000',
+    r.balanceSheet.totalCurrentAssets === usd(167600) && r.balanceSheet.totalNoncurrentAssets === usd(36000)
+    && r.balanceSheet.totalCurrentLiabilities === usd(9400) && r.balanceSheet.totalNoncurrentLiabilities === usd(42000));
+  say('records: asset t03 has AD 6,000 after 12 of 60 months; loan t02 owes 30,000; loan t14 owes 12,000; interest basis disclosed',
+    json(r.subledgers.assets.map((a) => [a.id, a.accumulatedDepreciation, a.monthsTaken])) === json([['t03', usd(6000), 12], ['t14', 0, 0]])
+    && json(r.subledgers.loans.map((l) => [l.id, l.noncurrent, l.accruedInterest])) === json([['t02', usd(30000), 0], ['t14', usd(12000), 0]])
+    && json(r.disclosures.interest.map((a) => [a.loanId, a.principal, a.annualRatePpm, a.months, a.amount])) === json([['t02', usd(40000), 60000, 12, usd(2400)]]));
   say('the engine\'s tax entry is the last journal entry: Dr tax expense / Cr tax payable 2,400',
     r.journal[r.journal.length - 1].id === INCOME_TAX_ENTRY_ID && r.journal[r.journal.length - 1].lines[0].amount === usd(2400));
 
@@ -513,124 +591,297 @@ const YEAR: Transaction[] = [
 h.section('G. seeded random sequences (independent oracle)');
 console.log('G. seeded random sequences against the independent oracle');
 {
-  // The oracle tracks balances directly from the transaction definitions (spec §5); it never builds an entry.
-  type O = Record<'cash' | 'ar' | 'inv' | 'ppe' | 'ad' | 'ap' | 'taxPay' | 'divPay' | 'notes' | 'stock' | 'rev' | 'cogs' | 'dep' | 'opex' | 'int' | 'divDecl'
-    | 'opCash' | 'invCash' | 'finCash' | 'noncashInv', number>;
-  const fresh = (): O => ({ cash: usd(100000), ar: 0, inv: 0, ppe: 0, ad: 0, ap: 0, taxPay: 0, divPay: 0, notes: 0, stock: usd(100000), rev: 0, cogs: 0, dep: 0, opex: 0, int: 0, divDecl: 0, opCash: 0, invCash: 0, finCash: 0, noncashInv: 0 });
-  /** Applies a transaction; returns false where the spec says it is rejected. */
-  function oracle(o: O, t: Transaction): boolean {
+  // The oracle tracks balances and records directly from the transaction definitions (spec §5, §10.11); it never
+  // builds a journal entry. 5A: 13 kinds, notes as one balance, no records, warnings instead of the 5B rejections.
+  // 5B: 19 kinds, linked records, the available-balance rules, and a rich opening position in every fifth sequence.
+  interface OAsset { base: number; n: number; taken: number; period: number; ad: number }
+  interface OLoan { ppm: number; c: number; nc: number; acc: number; peak: number; months: number }
+  interface OPrepaid { base: number; n: number; done: number; rem: number }
+  interface ODiv { period: boolean; declared: number; unpaid: number }
+  interface O {
+    cash: number; ar: number; inv: number; prepaid: number; ppe: number; ad: number; ap: number; intPay: number; divPay: number;
+    notesC: number; notesN: number; stock: number; re0: number; rev: number; cogs: number; dep: number; opex: number; int: number;
+    taxPaid: number; divDecl: number; opCash: number; invCash: number; finCash: number; noncashInv: number;
+    assets: Map<string, OAsset>; loans: Map<string, OLoan>; prepaids: Map<string, OPrepaid>; divs: Map<string, ODiv>;
+  }
+  const RICH: OpeningPosition = {
+    // Assets 50,000 + 5,000 + 4,000 + 1,200 + 60,000 − 15,000 = 105,200 = liabilities 45,500 + equity 59,700.
+    balances: {
+      cash: usd(50000), accountsReceivable: usd(5000), inventory: usd(4000), prepaidExpenses: usd(1200), propertyPlantEquipment: usd(60000),
+      accumulatedDepreciation: usd(15000), accountsPayable: usd(3000), interestPayable: usd(500), dividendsPayable: usd(2000),
+      notesPayableCurrent: usd(10000), notesPayableNoncurrent: usd(30000), commonStockAndApic: usd(50000), retainedEarnings: usd(9700),
+    },
+    assets: [{ id: 'oa1', cost: usd(60000), accumulatedDepreciation: usd(15000), salvage: usd(5000), remainingLifeMonths: 40 }],
+    loans: [{ id: 'ol1', current: usd(10000), noncurrent: usd(30000), annualRate: 0.07, accruedInterest: usd(500) }],
+    prepaids: [{ id: 'op1', remaining: usd(1200), remainingMonths: 6 }],
+    dividends: [{ id: 'od1', unpaid: usd(2000) }],
+  };
+  function fresh(rich: boolean): O {
+    const o: O = {
+      cash: usd(100000), ar: 0, inv: 0, prepaid: 0, ppe: 0, ad: 0, ap: 0, intPay: 0, divPay: 0, notesC: 0, notesN: 0, stock: usd(100000), re0: 0,
+      rev: 0, cogs: 0, dep: 0, opex: 0, int: 0, taxPaid: 0, divDecl: 0, opCash: 0, invCash: 0, finCash: 0, noncashInv: 0,
+      assets: new Map(), loans: new Map(), prepaids: new Map(), divs: new Map(),
+    };
+    if (!rich) return o;
+    Object.assign(o, { cash: usd(50000), ar: usd(5000), inv: usd(4000), prepaid: usd(1200), ppe: usd(60000), ad: usd(15000), ap: usd(3000),
+      intPay: usd(500), divPay: usd(2000), notesC: usd(10000), notesN: usd(30000), stock: usd(50000), re0: usd(9700) });
+    o.assets.set('oa1', { base: usd(40000), n: 40, taken: 0, period: 0, ad: usd(15000) });
+    o.loans.set('ol1', { ppm: 70000, c: usd(10000), nc: usd(30000), acc: usd(500), peak: usd(40000), months: 0 });
+    o.prepaids.set('op1', { base: usd(1200), n: 6, done: 0, rem: usd(1200) });
+    o.divs.set('od1', { period: false, declared: 0, unpaid: usd(2000) });
+    return o;
+  }
+  const share = (base: number, done: number, m: number, n: number) => Math.round((base * (done + m)) / n) - Math.round((base * done) / n);
+  const pti = (o: O) => o.rev - o.cogs - o.dep - o.opex - o.int;
+  const taxOf = (o: O, on: boolean, ppm: number) => (on ? Math.round((Math.max(0, pti(o)) * ppm) / 1e6) : 0);
+
+  /** Applies a transaction; returns false where the approved rules reject it. */
+  function oracle(o: O, t: Transaction, taxOn: boolean, ppm: number): boolean {
     switch (t.kind) {
       case 'issueEquity': o.cash += t.amount; o.stock += t.amount; o.finCash += t.amount; return true;
-      case 'borrow': o.cash += t.amount; o.notes += t.amount; o.finCash += t.amount; return true;
-      case 'repayDebt': if (t.amount > o.notes) return false; o.cash -= t.amount; o.notes -= t.amount; o.finCash -= t.amount; return true;
-      case 'purchaseEquipment': o.ppe += t.cost; if (t.payment === 'cash') { o.cash -= t.cost; o.invCash -= t.cost; } else { o.notes += t.cost; o.noncashInv -= t.cost; } return true;
-      case 'depreciate': { const d = Math.round(((t.cost - t.salvage) * t.months) / (t.usefulLifeYears * 12)); o.dep += d; o.ad += d; return true; }
+      case 'borrow':
+        if (t.amount === 0) return true;
+        o.cash += t.amount; o.finCash += t.amount;
+        if (t.classification === 'current') o.notesC += t.amount; else o.notesN += t.amount;
+        o.loans.set(t.id, { ppm: Math.round(t.annualRate * 1e6), c: t.classification === 'current' ? t.amount : 0, nc: t.classification === 'current' ? 0 : t.amount, acc: 0, peak: t.amount, months: 0 });
+        return true;
+      case 'repayDebt': {
+        const l = o.loans.get(t.loanId); if (!l) return false;
+        const k = t.portion === 'current' ? 'c' : 'nc';
+        if (t.amount > l[k]) return false;
+        l[k] -= t.amount; if (k === 'c') o.notesC -= t.amount; else o.notesN -= t.amount;
+        o.cash -= t.amount; o.finCash -= t.amount; return true;
+      }
+      case 'reclassifyDebt': {
+        const l = o.loans.get(t.loanId); if (!l || t.amount > l.nc) return false;
+        l.nc -= t.amount; l.c += t.amount; o.notesN -= t.amount; o.notesC += t.amount; return true;
+      }
+      case 'accrueInterest': {
+        const l = o.loans.get(t.loanId); if (!l || t.principal > l.peak || l.months + t.months > 12) return false;
+        if (t.principal === 0 || t.months === 0) return true;
+        const i = Math.round((t.principal * l.ppm * t.months) / 12e6);
+        l.months += t.months; o.int += i;
+        if (t.settlement === 'accrued') { l.acc += i; o.intPay += i; } else { o.cash -= i; o.opCash -= i; }
+        return true;
+      }
+      case 'payInterest': {
+        const l = o.loans.get(t.loanId); if (!l || t.amount > l.acc) return false;
+        l.acc -= t.amount; o.intPay -= t.amount; o.cash -= t.amount; o.opCash -= t.amount; return true;
+      }
+      case 'purchaseEquipment':
+        if (t.cost === 0) return true;
+        o.ppe += t.cost;
+        o.assets.set(t.id, { base: t.cost - t.salvage, n: t.usefulLifeYears * 12, taken: 0, period: 0, ad: 0 });
+        if (t.payment === 'cash') { o.cash -= t.cost; o.invCash -= t.cost; return true; }
+        o.noncashInv -= t.cost;
+        if (t.loan.classification === 'current') o.notesC += t.cost; else o.notesN += t.cost;
+        o.loans.set(t.id, { ppm: Math.round(t.loan.annualRate * 1e6), c: t.loan.classification === 'current' ? t.cost : 0, nc: t.loan.classification === 'current' ? 0 : t.cost, acc: 0, peak: t.cost, months: 0 });
+        return true;
+      case 'depreciate': {
+        const a = o.assets.get(t.assetId); if (!a || a.taken + t.months > a.n || a.period + t.months > 12) return false;
+        if (t.months === 0) return true;
+        const d = share(a.base, a.taken, t.months, a.n);
+        a.taken += t.months; a.period += t.months; a.ad += d; o.ad += d; o.dep += d; return true;
+      }
       case 'purchaseInventory': o.inv += t.cost; if (t.payment === 'cash') { o.cash -= t.cost; o.opCash -= t.cost; } else o.ap += t.cost; return true;
-      case 'paySupplier': o.ap -= t.amount; o.cash -= t.amount; o.opCash -= t.amount; return true;
-      case 'sale': o.rev += t.price; o.cogs += t.costOfGoods; o.inv -= t.costOfGoods; if (t.payment === 'cash') { o.cash += t.price; o.opCash += t.price; } else o.ar += t.price; return true;
-      case 'collectReceivable': o.cash += t.amount; o.ar -= t.amount; o.opCash += t.amount; return true;
+      case 'paySupplier': if (t.amount > o.ap) return false; o.ap -= t.amount; o.cash -= t.amount; o.opCash -= t.amount; return true;
+      case 'sale': if (t.costOfGoods > o.inv) return false; o.rev += t.price; o.cogs += t.costOfGoods; o.inv -= t.costOfGoods; if (t.payment === 'cash') { o.cash += t.price; o.opCash += t.price; } else o.ar += t.price; return true;
+      case 'collectReceivable': if (t.amount > o.ar) return false; o.cash += t.amount; o.ar -= t.amount; o.opCash += t.amount; return true;
       case 'payOperatingExpense': o.opex += t.amount; o.cash -= t.amount; o.opCash -= t.amount; return true;
-      case 'dividend': o.divDecl += t.amount; if (t.settlement === 'paid') { o.cash -= t.amount; o.finCash -= t.amount; } else o.divPay += t.amount; return true;
-      case 'payIncomeTax': o.taxPay -= t.amount; o.cash -= t.amount; o.opCash -= t.amount; return true;
-      case 'journal': o.int += usd(1); o.cash -= usd(1); o.opCash -= usd(1); return true; // only interest-paid entries are generated
+      case 'prepayExpense':
+        if (t.amount === 0) return true;
+        o.prepaid += t.amount; o.cash -= t.amount; o.opCash -= t.amount;
+        o.prepaids.set(t.id, { base: t.amount, n: t.coverageMonths, done: 0, rem: t.amount }); return true;
+      case 'recognizePrepaid': {
+        const p = o.prepaids.get(t.prepaidId); if (!p || p.done + t.months > p.n) return false;
+        if (t.months === 0) return true;
+        const x = share(p.base, p.done, t.months, p.n);
+        p.done += t.months; p.rem -= x; o.prepaid -= x; o.opex += x; return true;
+      }
+      case 'dividend':
+        if (t.amount === 0) return true;
+        o.divDecl += t.amount;
+        if (t.settlement === 'paid') { o.cash -= t.amount; o.finCash -= t.amount; } else o.divPay += t.amount;
+        o.divs.set(t.id, { period: true, declared: t.amount, unpaid: t.settlement === 'paid' ? 0 : t.amount }); return true;
+      case 'payDividend': {
+        const d = o.divs.get(t.declarationId); if (!d || t.amount > d.unpaid) return false;
+        d.unpaid -= t.amount; o.divPay -= t.amount; o.cash -= t.amount; o.finCash -= t.amount; return true;
+      }
+      case 'payIncomeTax': {
+        if (t.amount > Math.max(0, taxOf(o, taxOn, ppm) - o.taxPaid)) return false;
+        o.taxPaid += t.amount; o.cash -= t.amount; o.opCash -= t.amount; return true;
+      }
+      case 'journal': {
+        // Generated raw entries: a cash sale, inventory on account, a cash operating expense, a supplier payment.
+        const a = t.lines[0].amount;
+        if (t.memo === 'raw-sale') { o.cash += a; o.rev += a; o.opCash += a; }
+        else if (t.memo === 'raw-inventory') { o.inv += a; o.ap += a; }
+        else if (t.memo === 'raw-expense') { o.opex += a; o.cash -= a; o.opCash -= a; }
+        else { if (a > o.ap) return false; o.ap -= a; o.cash -= a; o.opCash -= a; }
+        return true;
+      }
     }
   }
+
   const rand = mulberry32(20261216);
   const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)];
   const amt = () => (rand() < 0.08 ? 0 : Math.floor(rand() * usd(60000)) + (rand() < 0.3 ? 0 : 1));
+  /** An amount against an available balance: exactly it, part of it, 1¢ over, or unrelated. */
+  const upTo = (x: number) => { const r = rand(); return r < 0.25 ? x : r < 0.6 ? Math.floor(rand() * (x + 1)) : r < 0.75 ? x + 1 : amt(); };
+  const months = () => Math.floor(rand() * 13);
   const RATES = [0, 0.21, 0.25, 0.35, 0.065, 0.333333];
-  function randomTx(id: string): Transaction {
-    switch (Math.floor(rand() * 13)) {
+  const LOAN_RATES = [0, 0.05, 0.06, 0.075, 0.125];
+  const cls = () => pick(['current', 'noncurrent'] as const);
+  const idOf = <T,>(m: Map<string, T>) => (m.size === 0 || rand() < 0.05 ? 'nope' : pick([...m.keys()]));
+  function randomTx(id: string, o: O, taxOn: boolean, ppm: number): Transaction {
+    switch (Math.floor(rand() * 19)) {
       case 0: return { id, kind: 'issueEquity', amount: amt() };
-      case 1: return { id, kind: 'borrow', amount: amt() };
-      case 2: return { id, kind: 'repayDebt', amount: amt() };
-      case 3: return { id, kind: 'purchaseEquipment', cost: amt(), payment: pick(['cash', 'credit'] as const) };
-      case 4: { const cost = amt(); return { id, kind: 'depreciate', cost, salvage: Math.floor(rand() * (cost + 1) * 0.2), usefulLifeYears: 1 + Math.floor(rand() * 15), months: Math.floor(rand() * 13) }; }
-      case 5: return { id, kind: 'purchaseInventory', cost: amt(), payment: pick(['cash', 'account'] as const) };
-      case 6: return { id, kind: 'paySupplier', amount: amt() };
-      case 7: return { id, kind: 'sale', price: amt(), costOfGoods: amt(), payment: pick(['cash', 'credit'] as const) };
-      case 8: return { id, kind: 'collectReceivable', amount: amt() };
-      case 9: return { id, kind: 'payOperatingExpense', amount: amt() };
-      case 10: return { id, kind: 'dividend', amount: amt(), settlement: pick(['paid', 'declared'] as const) };
-      case 11: return { id, kind: 'payIncomeTax', amount: amt() };
-      default: return j(id, [{ account: 'interestExpense', side: 'debit', amount: usd(1) }, { account: 'cash', side: 'credit', amount: usd(1), cashFlow: 'interestPaid' }], 'interest');
+      case 1: return { id, kind: 'borrow', amount: amt(), classification: cls(), annualRate: pick(LOAN_RATES) };
+      case 2: { const l = idOf(o.loans); const portion = cls(); const x = o.loans.get(l); return { id, kind: 'repayDebt', loanId: l, portion, amount: upTo(x ? (portion === 'current' ? x.c : x.nc) : 0) }; }
+      case 3: { const l = idOf(o.loans); return { id, kind: 'reclassifyDebt', loanId: l, amount: upTo(o.loans.get(l)?.nc ?? 0) }; }
+      case 4: {
+        const cost = amt(); const salvage = Math.floor(rand() * (cost + 1) * 0.2); const usefulLifeYears = 1 + Math.floor(rand() * 15);
+        return rand() < 0.5 ? { id, kind: 'purchaseEquipment', cost, salvage, usefulLifeYears, payment: 'cash' }
+          : { id, kind: 'purchaseEquipment', cost, salvage, usefulLifeYears, payment: 'credit', loan: { classification: cls(), annualRate: pick(LOAN_RATES) } };
+      }
+      case 5: return { id, kind: 'depreciate', assetId: idOf(o.assets), months: months() };
+      case 6: return { id, kind: 'purchaseInventory', cost: amt(), payment: pick(['cash', 'account'] as const) };
+      case 7: return { id, kind: 'paySupplier', amount: upTo(o.ap) };
+      case 8: return { id, kind: 'sale', price: amt(), costOfGoods: upTo(o.inv), payment: pick(['cash', 'credit'] as const) };
+      case 9: return { id, kind: 'collectReceivable', amount: upTo(o.ar) };
+      case 10: return { id, kind: 'payOperatingExpense', amount: amt() };
+      case 11: return { id, kind: 'prepayExpense', amount: amt(), coverageMonths: 1 + Math.floor(rand() * 12) };
+      case 12: return { id, kind: 'recognizePrepaid', prepaidId: idOf(o.prepaids), months: months() };
+      case 13: { const l = idOf(o.loans); return { id, kind: 'accrueInterest', loanId: l, principal: upTo(o.loans.get(l)?.peak ?? 0), months: months(), settlement: pick(['accrued', 'paid'] as const) }; }
+      case 14: { const l = idOf(o.loans); return { id, kind: 'payInterest', loanId: l, amount: upTo(o.loans.get(l)?.acc ?? 0) }; }
+      case 15: return { id, kind: 'dividend', amount: amt(), settlement: pick(['paid', 'declared'] as const) };
+      case 16: { const d = idOf(o.divs); return { id, kind: 'payDividend', declarationId: d, amount: upTo(o.divs.get(d)?.unpaid ?? 0) }; }
+      case 17: return { id, kind: 'payIncomeTax', amount: upTo(Math.max(0, taxOf(o, taxOn, ppm) - o.taxPaid)) };
+      default: {
+        const a = 1 + Math.floor(rand() * usd(5000));
+        return pick<Transaction>([
+          j(id, [{ account: 'cash', side: 'debit', amount: a, cashFlow: 'receiptsFromCustomers' }, { account: 'revenue', side: 'credit', amount: a }], 'raw-sale'),
+          j(id, [{ account: 'inventory', side: 'debit', amount: a }, { account: 'accountsPayable', side: 'credit', amount: a }], 'raw-inventory'),
+          j(id, [{ account: 'operatingExpense', side: 'debit', amount: a }, { account: 'cash', side: 'credit', amount: a, cashFlow: 'paymentsForOperatingExpenses' }], 'raw-expense'),
+          j(id, [{ account: 'accountsPayable', side: 'debit', amount: a }, { account: 'cash', side: 'credit', amount: a, cashFlow: 'paymentsToSuppliers' }], 'raw-supplier'),
+        ]);
+      }
     }
   }
   function invalidTx(id: string): Transaction {
     return pick<Transaction>([
-      j(id, [{ account: 'cash', side: 'debit', amount: 500, cashFlow: 'proceedsFromBorrowing' }, { account: 'notesPayable', side: 'credit', amount: 499 }]),
+      j(id, [{ account: 'cash', side: 'debit', amount: 500, cashFlow: 'proceedsFromIssuingShares' }, { account: 'commonStockAndApic', side: 'credit', amount: 499 }]),
       j(id, [{ account: 'cash', side: 'debit', amount: 500, cashFlow: 'proceedsFromBorrowing' }, { account: 'revenue', side: 'credit', amount: 500 }]),
-      j(id, [{ account: 'propertyPlantEquipment', side: 'debit', amount: 500 }, { account: 'cash', side: 'credit', amount: 500, cashFlow: 'dividendsPaid' }]),
+      j(id, [{ account: 'propertyPlantEquipment', side: 'debit', amount: 500, ref: 'x' }, { account: 'cash', side: 'credit', amount: 500, cashFlow: 'purchaseOfEquipment' }]),
       j(id, [{ account: 'incomeTaxExpense', side: 'debit', amount: 500 }, { account: 'cash', side: 'credit', amount: 500, cashFlow: 'incomeTaxesPaid' }]),
+      // A fictitious cash flow: "received from customers" with no revenue or receivable behind it.
+      j(id, [{ account: 'cash', side: 'debit', amount: 500, cashFlow: 'receiptsFromCustomers' }, { account: 'commonStockAndApic', side: 'credit', amount: 500 }]),
+      // An inflow line on a cash credit.
+      j(id, [{ account: 'revenue', side: 'debit', amount: 500 }, { account: 'cash', side: 'credit', amount: 500, cashFlow: 'receiptsFromCustomers' }]),
       { id, kind: 'issueEquity', amount: -500 },
-      { id, kind: 'borrow', amount: 0.5 },
-      { id, kind: 'depreciate', cost: 100, salvage: 101, usefulLifeYears: 3, months: 12 },
+      borrowN(id, 0.5),
+      equip(id, 100, 3, 101),
+      { id, kind: 'depreciate', assetId: 'no-such-asset', months: 1 },
+      { id, kind: 'recognizePrepaid', prepaidId: 'op1', months: 13 },
+      { id, kind: 'payDividend', declarationId: 'od1', amount: -1 },
+      { id, kind: 'prepayExpense', amount: 100, coverageMonths: 0 },
+      { id, kind: 'borrow', amount: 100, classification: 'longTerm' as 'current', annualRate: 0.05 },
     ]);
   }
 
   const SEQUENCES = 300;
   const LENGTH = 30;
-  let states = 0, accepted = 0, rejectedValid = 0, invalidRejected = 0, invalidTried = 0;
-  let invariantFailures = 0, oracleMismatch = 0, rejectionMutated = 0, oracleDisagreeOnRejection = 0, warningsSeen = 0;
+  let states = 0, accepted = 0, rejectedValid = 0, invalidRejected = 0, invalidTried = 0, richSeqs = 0;
+  let invariantFailures = 0, oracleMismatch = 0, rejectionMutated = 0, oracleDisagreeOnRejection = 0, warningsSeen = 0, replayMismatch = 0;
+  const ruleCodes = new Set<string>();
   const mismatchExamples: string[] = [];
   for (let s = 0; s < SEQUENCES; s++) {
     const taxOn = s % 2 === 1;
+    const rich = s % 5 === 4;
+    if (rich) richSeqs++;
     const rate = pick(RATES);
     const ppm = Math.round(rate * 1e6);
-    let state = ledger(DEFAULT_OPENING, taxOn ? TAX(rate) : DEFAULT_SETTINGS);
-    const o = fresh();
+    const settings = taxOn ? TAX(rate) : DEFAULT_SETTINGS;
+    const opening = rich ? RICH : DEFAULT_OPENING;
+    let state = ledger(opening, settings);
+    const o = fresh(rich);
+    const posted: Transaction[] = [];
     for (let k = 0; k < LENGTH; k++) {
       const bad = rand() < 0.1;
-      const tx = bad ? invalidTx(`s${s}k${k}`) : randomTx(`s${s}k${k}`);
+      const tx = bad ? invalidTx(`s${s}k${k}`) : randomTx(`s${s}k${k}`, o, taxOn, ppm);
+      posted.push(tx);
       const before = json(state);
       const r = postTransaction(state, tx);
       if (bad) {
         invalidTried++;
         if (r.status === 'rejected') invalidRejected++;
+        else if (mismatchExamples.length < 3) mismatchExamples.push(`invalid accepted: ${json(tx)}`);
         if (r.state !== state || json(r.state) !== before) rejectionMutated++;
         continue;
       }
-      const expectOk = oracle(o, tx);
-      if ((r.status === 'accepted') !== expectOk) { oracleDisagreeOnRejection++; if (mismatchExamples.length < 3) mismatchExamples.push(`${tx.id} ${tx.kind} ${json(codes(r))}`); }
-      if (r.status === 'rejected') { rejectedValid++; if (r.state !== state || json(r.state) !== before) rejectionMutated++; continue; }
+      const expectOk = oracle(o, tx, taxOn, ppm);
+      if ((r.status === 'accepted') !== expectOk) { oracleDisagreeOnRejection++; if (mismatchExamples.length < 3) mismatchExamples.push(`${tx.id} ${tx.kind} oracle ${expectOk} ${json(codes(r))}`); }
+      if (r.status === 'rejected') { rejectedValid++; codes(r).forEach((c) => ruleCodes.add(c)); if (r.state !== state || json(r.state) !== before) rejectionMutated++; continue; }
       accepted++;
       state = r.state;
       states++;
-      warningsSeen += r.warnings.length;
+      warningsSeen += r.warnings.filter((w) => w.code === 'NEGATIVE_CASH').length;
       const rep = state.report;
       if (!allOk(rep)) invariantFailures++;
       // Oracle statements.
-      const pti = o.rev - o.cogs - o.dep - o.opex - o.int;
-      const tax = taxOn ? Math.round((Math.max(0, pti) * ppm) / 1e6) : 0;
-      const ni = pti - tax;
-      const taxPay = o.taxPay + tax;
-      const assets = o.cash + o.ar + o.inv + o.ppe - o.ad;
-      const liabilities = o.ap + taxPay + o.divPay + o.notes;
-      const equity = o.stock + ni - o.divDecl;
+      const tax = taxOf(o, taxOn, ppm);
+      const ni = pti(o) - tax;
+      const taxPay = Math.max(0, tax - o.taxPaid);
+      const taxRecv = Math.max(0, o.taxPaid - tax);
+      const curA = o.cash + o.ar + o.inv + o.prepaid + taxRecv;
+      const curL = o.ap + o.intPay + taxPay + o.divPay + o.notesC;
+      const periodDivs = [...o.divs.values()].filter((d) => d.period);
+      const b = rep.balances;
       const checks: [string, number, number][] = [
-        ['cash', rep.balances.cash, o.cash], ['ar', rep.balances.accountsReceivable, o.ar], ['inventory', rep.balances.inventory, o.inv],
-        ['ppe', rep.balances.propertyPlantEquipment, o.ppe], ['ad', rep.balances.accumulatedDepreciation, o.ad], ['ap', rep.balances.accountsPayable, o.ap],
-        ['notes', rep.balances.notesPayable, o.notes], ['divPay', rep.balances.dividendsPayable, o.divPay], ['taxPay', rep.balances.incomeTaxPayable, taxPay],
-        ['pti', rep.incomeStatement.pretaxIncome, pti], ['tax', rep.incomeStatement.totalIncomeTax, tax], ['ni', rep.incomeStatement.netIncome, ni],
-        ['assets', rep.balanceSheet.totalAssets, assets], ['liabilities', rep.balanceSheet.totalLiabilities, liabilities], ['equity', rep.balanceSheet.totalEquity, equity],
-        ['re', bs(rep, 'retainedEarnings'), ni - o.divDecl],
+        ['cash', b.cash, o.cash], ['ar', b.accountsReceivable, o.ar], ['inventory', b.inventory, o.inv], ['prepaid', b.prepaidExpenses, o.prepaid],
+        ['taxRecv', b.incomeTaxReceivable, taxRecv], ['ppe', b.propertyPlantEquipment, o.ppe], ['ad', b.accumulatedDepreciation, o.ad],
+        ['ap', b.accountsPayable, o.ap], ['intPay', b.interestPayable, o.intPay], ['taxPay', b.incomeTaxPayable, taxPay], ['divPay', b.dividendsPayable, o.divPay],
+        ['notesC', b.notesPayableCurrent, o.notesC], ['notesN', b.notesPayableNoncurrent, o.notesN], ['stock', b.commonStockAndApic, o.stock],
+        ['reLedger', b.retainedEarnings, o.re0 - o.divDecl], ['rev', b.revenue, o.rev], ['cogs', b.costOfGoodsSold, o.cogs], ['dep', b.depreciationExpense, o.dep],
+        ['opex', b.operatingExpense, o.opex], ['int', b.interestExpense, o.int], ['taxExp', b.incomeTaxExpense, tax],
+        ['pti', rep.incomeStatement.pretaxIncome, pti(o)], ['ni', rep.incomeStatement.netIncome, ni],
+        ['curA', rep.balanceSheet.totalCurrentAssets, curA], ['ncA', rep.balanceSheet.totalNoncurrentAssets, o.ppe - o.ad],
+        ['curL', rep.balanceSheet.totalCurrentLiabilities, curL], ['ncL', rep.balanceSheet.totalNoncurrentLiabilities, o.notesN],
+        ['equity', rep.balanceSheet.totalEquity, o.stock + o.re0 + ni - o.divDecl], ['re', bs(rep, 'retainedEarnings'), o.re0 + ni - o.divDecl],
         ['opCash', rep.cashFlow.operatingDirect.total, o.opCash], ['opIndirect', rep.cashFlow.operatingIndirect.total, o.opCash],
         ['invCash', rep.cashFlow.investing.total, o.invCash], ['finCash', rep.cashFlow.financing.total, o.finCash],
         ['noncashInv', rep.cashFlow.noncash.investing, o.noncashInv], ['closingCash', rep.cashFlow.closingCash, o.cash],
+        ['divDeclared', rep.cashFlow.dividends.declared, o.divDecl], ['divUnpaid', rep.cashFlow.dividends.unpaidAtEnd, periodDivs.reduce((t, d) => t + d.unpaid, 0)],
       ];
+      // Every record, value by value.
+      for (const a of rep.subledgers.assets) { const x = o.assets.get(a.id); checks.push([`asset ${a.id}`, a.accumulatedDepreciation * 1000 + a.monthsTaken, x ? x.ad * 1000 + x.taken : NaN]); }
+      for (const l of rep.subledgers.loans) { const x = o.loans.get(l.id); checks.push([`loan ${l.id}`, json([l.current, l.noncurrent, l.accruedInterest, l.interestMonths]) === json(x ? [x.c, x.nc, x.acc, x.months] : []) ? 1 : 0, 1]); }
+      for (const p of rep.subledgers.prepaids) { const x = o.prepaids.get(p.id); checks.push([`prepaid ${p.id}`, p.remaining * 100 + p.monthsRecognized, x ? x.rem * 100 + x.done : NaN]); }
+      for (const d of rep.subledgers.dividends) { const x = o.divs.get(d.id); checks.push([`dividend ${d.id}`, d.unpaid, x ? x.unpaid : NaN]); }
+      checks.push(['record counts', rep.subledgers.assets.length * 1e6 + rep.subledgers.loans.length * 1e4 + rep.subledgers.prepaids.length * 100 + rep.subledgers.dividends.length,
+        o.assets.size * 1e6 + o.loans.size * 1e4 + o.prepaids.size * 100 + o.divs.size]);
       for (const [name, got, want] of checks) {
         if (got !== want) { oracleMismatch++; if (mismatchExamples.length < 3) mismatchExamples.push(`${tx.id} ${name}: engine ${got}, oracle ${want}`); }
       }
     }
+    // Reconstructibility: replaying the whole list (rejections included) gives the same state, records and all.
+    const rr = replay({ opening, settings, transactions: posted });
+    if (!rr.ok || json(rr.final) !== json(state)) replayMismatch++;
   }
   if (mismatchExamples.length) console.log('    examples:', mismatchExamples.join(' | '));
-  console.log(`    ${SEQUENCES} sequences × ${LENGTH}: ${accepted} accepted, ${rejectedValid} rejected by rule, ${invalidRejected}/${invalidTried} invalid rejected, ${warningsSeen} warnings`);
-  say(`property: every invariant holds in all ${states} accepted states`, states > 5000 && invariantFailures === 0);
-  say('property: 22 balances, statement totals and cash flows equal the oracle in every accepted state', oracleMismatch === 0);
-  say('property: the engine accepts and rejects exactly where the oracle does (debt repayment rule)', oracleDisagreeOnRejection === 0 && rejectedValid > 0);
+  console.log(`    ${SEQUENCES} sequences × ${LENGTH} (${richSeqs} from an opening position with records): ${accepted} accepted, ${rejectedValid} rejected by rule, ${invalidRejected}/${invalidTried} invalid rejected, ${warningsSeen} negative-cash warnings`);
+  console.log(`    rule rejections seen: ${[...ruleCodes].sort().join(', ')}`);
+  say(`property: every invariant (12) holds in all ${states} accepted states`, states > 5000 && invariantFailures === 0);
+  say('property: all 21 balances, statement subtotals, cash flows, dividend disclosure and every record equal the oracle', oracleMismatch === 0);
+  say('property: the engine accepts and rejects exactly where the oracle does (available balances, linked records, period limits)', oracleDisagreeOnRejection === 0 && rejectedValid > 500);
+  const EXPECTED_RULES = ['DEPRECIATION_EXCEEDS_DEPRECIABLE_COST', 'DEPRECIATION_PERIOD_EXCEEDED', 'DIVIDEND_PAYMENT_EXCEEDS_UNPAID', 'INSUFFICIENT_BALANCE',
+    'INTEREST_PAYMENT_EXCEEDS_ACCRUED', 'INTEREST_PERIOD_EXCEEDED', 'INTEREST_PRINCIPAL_EXCEEDS_LOAN', 'INVENTORY_OVERSOLD', 'PAYABLE_OVERPAID',
+    'PREPAID_RECOGNITION_EXCEEDS_REMAINING', 'RECEIVABLE_OVERCOLLECTED', 'RECLASSIFICATION_EXCEEDS_DEBT', 'REPAYMENT_EXCEEDS_DEBT', 'TAX_OVERPAID', 'UNKNOWN_RECORD'];
+  say('property: the sequences exercised every available-balance and linked-record rule', EXPECTED_RULES.every((c) => ruleCodes.has(c)));
   say(`property: all ${invalidTried} injected invalid transactions are rejected`, invalidTried > 500 && invalidRejected === invalidTried);
   say('property: no rejection changed the state (same object, same content)', rejectionMutated === 0);
-  say('property: the sequences exercised warnings (negative balances are accepted, not rejected)', warningsSeen > 100);
+  say('property: replaying each sequence reconstructs the identical final state, records included', replayMismatch === 0);
+  say('property: the sequences exercised the negative-cash warning (negative cash is accepted, not rejected)', warningsSeen > 100);
 }
 
 // ---- H. immutability -----------------------------------------------------------------------------
@@ -642,7 +893,8 @@ console.log('H. immutability of accepted and rejected states');
   const st = run.final;
   say('state, report, balances, entries and lines are frozen',
     Object.isFrozen(st) && Object.isFrozen(st.report) && Object.isFrozen(st.report.balances) && Object.isFrozen(st.entries)
-    && Object.isFrozen(st.entries[0]) && Object.isFrozen(st.entries[0].lines[0]) && Object.isFrozen(st.report.cashFlow.investing.lines));
+    && Object.isFrozen(st.entries[0]) && Object.isFrozen(st.entries[0].lines[0]) && Object.isFrozen(st.report.cashFlow.investing.lines)
+    && Object.isFrozen(st.records) && Object.isFrozen(st.records.assets[0]) && Object.isFrozen(st.records.loans[0].accruals));
   let threw = false;
   try { (st.report.balances as Record<string, number>).cash = 1; } catch { threw = true; }
   say('writing to a balance throws (strict mode) and the balance is unchanged', threw && st.report.balances.cash === usd(161600));
@@ -661,7 +913,8 @@ h.section('I. rounding in transactions');
 console.log('I. rounding in transactions and tax');
 {
   const depOf = (cost: number, salvage: number, years: number, months: number) => {
-    const s = postAll(S0, [{ id: 'd', kind: 'depreciate', cost, salvage, usefulLifeYears: years, months }]);
+    // 5A: one depreciate transaction carrying the terms. 5B: buy the asset, then depreciate it.
+    const s = postAll(S0, [equip('p', cost, years, salvage), { id: 'd', kind: 'depreciate', assetId: 'p', months }]);
     return s.report.balances.depreciationExpense;
   };
   say('10,000.00 over 3 years × 12/12 = 3,333.33', depOf(usd(10000), 0, 3, 12) === 333333);
@@ -694,13 +947,15 @@ console.log('J. zero values');
     z.status === 'accepted' && json(z.state.report) === before && z.state.entries.length === 0 && z.state.accepted.join() === 'z');
   const z2 = postTransaction(S0, { id: 'z2', kind: 'dividend', amount: 0, settlement: 'paid' });
   say('a zero dividend has no effect and declares nothing', z2.status === 'accepted' && z2.state.dividendsDeclared === 0 && json(z2.state.report) === before);
-  const z3 = postTransaction(S0, { id: 'z3', kind: 'depreciate', cost: usd(30000), salvage: 0, usefulLifeYears: 5, months: 0 });
+  const z3 = postTransaction(postAll(S0, [equip('p', usd(30000))]), { id: 'z3', kind: 'depreciate', assetId: 'p', months: 0 });
   say('depreciation for 0 months has no effect', z3.status === 'accepted' && z3.entries.length === 0);
   const s1 = postTransaction(S0, { id: 's', kind: 'sale', price: usd(1000), costOfGoods: 0, payment: 'cash' });
   say('a sale with zero cost writes only the revenue entry', s1.status === 'accepted' && s1.entries.length === 1 && s1.entries[0].lines.every((l) => l.account !== 'costOfGoodsSold'));
-  const s2 = postTransaction(S0, { id: 's', kind: 'sale', price: 0, costOfGoods: usd(500), payment: 'credit' });
-  say('a sale at zero price writes only the cost entry: NI −500, inventory −500 (with the oversold warning)',
-    s2.status === 'accepted' && s2.entries.length === 1 && s2.state.report.incomeStatement.netIncome === usd(-500) && warns(s2).includes('INVENTORY_OVERSOLD'));
+  // 5A: from S0 (no inventory), accepted with the oversold warning, inventory −500. 5B (decision 11): overselling is
+  // rejected, so 500 of inventory is bought on account first; the sale then takes inventory to 0.
+  const s2 = postTransaction(postAll(S0, [{ id: 'i', kind: 'purchaseInventory', cost: usd(500), payment: 'account' }]), { id: 's', kind: 'sale', price: 0, costOfGoods: usd(500), payment: 'credit' });
+  say('a sale at zero price writes only the cost entry: NI −500, inventory 500 → 0',
+    s2.status === 'accepted' && s2.entries.length === 1 && s2.state.report.incomeStatement.netIncome === usd(-500) && bs(s2.state.report, 'inventory') === 0);
   const t0 = ledger(DEFAULT_OPENING, TAX(0.25));
   say('tax on with zero pre-tax income: no tax entry, invariants hold', t0.report.journal.length === 0 && t0.report.incomeStatement.totalIncomeTax === 0 && allOk(t0.report));
   const zr = postTransaction(ledger(DEFAULT_OPENING, TAX(0)), { id: 's', kind: 'sale', price: usd(100), costOfGoods: 0, payment: 'cash' });
@@ -726,18 +981,18 @@ console.log('K. negative values and warnings');
   say('an existing overdraft does not warn again when cash rises (−40,000)', up.status === 'accepted' && warns(up).length === 0 && bs(up.state.report, 'cash') === usd(-40000));
   const down = postTransaction(up.state, { id: 'o2', kind: 'payOperatingExpense', amount: 1 });
   say('…but warns again when it falls further', warns(down).join() === 'NEGATIVE_CASH');
+  // 5A: the next five cases were accepted with warnings (receivables −500, inventory −5,000, payables −100, tax payable
+  // −100, net PP&E −10,000). 5B (decisions 3, 5 and 11) rejects each of them; the boundary (exactly the balance) is accepted.
   const over = postAll(S0, [{ id: 's', kind: 'sale', price: usd(1000), costOfGoods: 0, payment: 'credit' }]);
-  const oc = postTransaction(over, { id: 'c', kind: 'collectReceivable', amount: usd(1500) });
-  say('collecting more than is receivable warns (§5.7) and is accepted: receivables −500',
-    oc.status === 'accepted' && warns(oc).join() === 'RECEIVABLE_OVERCOLLECTED' && bs(oc.state.report, 'accountsReceivable') === usd(-500) && allOk(oc.state.report));
-  const os = postTransaction(S0, { id: 's', kind: 'sale', price: usd(9000), costOfGoods: usd(5000), payment: 'cash' });
-  say('selling more inventory than on hand warns (§5.6): inventory −5,000', os.status === 'accepted' && warns(os).join() === 'INVENTORY_OVERSOLD' && bs(os.state.report, 'inventory') === usd(-5000));
-  const op = postTransaction(S0, { id: 'p', kind: 'paySupplier', amount: usd(100) });
-  say('paying a supplier more than is owed warns: accounts payable −100', op.status === 'accepted' && warns(op).join() === 'NEGATIVE_BALANCE');
-  const tp = postTransaction(S0, { id: 't', kind: 'payIncomeTax', amount: usd(100) });
-  say('paying tax with none accrued warns: income tax payable −100', tp.status === 'accepted' && warns(tp).join() === 'NEGATIVE_BALANCE');
-  const adx = postTransaction(S0, { id: 'd', kind: 'depreciate', cost: usd(10000), salvage: 0, usefulLifeYears: 1, months: 12 });
-  say('depreciation beyond the equipment held warns (net PP&E −10,000)', adx.status === 'accepted' && warns(adx).join() === 'ACCUMULATED_DEPRECIATION_EXCEEDS_COST');
+  rejects('collecting 1,500 when 1,000 is receivable (§5.7, decision 11)', over, { id: 'c', kind: 'collectReceivable', amount: usd(1500) }, 'RECEIVABLE_OVERCOLLECTED');
+  const oc = postTransaction(over, { id: 'c', kind: 'collectReceivable', amount: usd(1000) });
+  say('collecting exactly the 1,000 receivable is accepted: receivables 0', oc.status === 'accepted' && warns(oc).length === 0 && bs(oc.state.report, 'accountsReceivable') === 0 && allOk(oc.state.report));
+  rejects('selling goods costing 5,000 with no inventory (§5.6, decision 11)', S0, { id: 's', kind: 'sale', price: usd(9000), costOfGoods: usd(5000), payment: 'cash' }, 'INVENTORY_OVERSOLD');
+  rejects('paying a supplier 100 when nothing is owed (decision 3)', S0, { id: 'p', kind: 'paySupplier', amount: usd(100) }, 'PAYABLE_OVERPAID');
+  rejects('paying 100 of tax with none accrued (decision 3)', S0, { id: 't', kind: 'payIncomeTax', amount: usd(100) }, 'TAX_OVERPAID');
+  // Opening asset: cost 10,000, no accumulated depreciation, 6 months of life left; 7 months would go beyond cost.
+  const short = ledger({ balances: { cash: usd(90000), propertyPlantEquipment: usd(10000), commonStockAndApic: usd(100000) }, assets: [{ id: 'oa', cost: usd(10000), accumulatedDepreciation: 0, salvage: 0, remainingLifeMonths: 6 }] });
+  rejects('depreciating 7 months of an asset with 6 left (decision 5)', short, { id: 'd', kind: 'depreciate', assetId: 'oa', months: 7 }, 'DEPRECIATION_EXCEEDS_DEPRECIABLE_COST');
   const dv = postTransaction(S0, { id: 'dv', kind: 'dividend', amount: usd(5000), settlement: 'declared' });
   say('a dividend beyond retained earnings is accepted without a warning (no legal-restriction check, §5.10)',
     dv.status === 'accepted' && warns(dv).length === 0 && bs(dv.state.report, 'retainedEarnings') === usd(-5000));
@@ -781,7 +1036,7 @@ console.log('L. transaction history, replay and determinism');
   say('history records each step with its entries; t05 (a sale) has two entries', r1.history.length === 15 && r1.history[4].entries.length === 2 && r1.history[4].entries[0].id === 't05#1');
 
   // A rejected step keeps the previous state object.
-  const withBad: Transaction[] = [...YEAR.slice(0, 3), { id: 'bad', kind: 'repayDebt', amount: usd(1e6) }, ...YEAR.slice(3)];
+  const withBad: Transaction[] = [...YEAR.slice(0, 3), { id: 'bad', kind: 'repayDebt', loanId: 't02', portion: 'noncurrent', amount: usd(1e6) }, ...YEAR.slice(3)];
   const rb = replay({ settings: TAX(0.25), transactions: withBad });
   say('a rejected step is recorded with its errors and the state does not move', rb.ok && rb.history[3].status === 'rejected'
     && rb.history[3].errors[0].code === 'REPAYMENT_EXCEEDS_DEBT' && rb.history[3].state === rb.history[2].state);
@@ -791,8 +1046,12 @@ console.log('L. transaction history, replay and determinism');
   // Editing an earlier transaction can make a later one invalid; replay decides it deterministically.
   const edited = YEAR.map((t) => (t.id === 't02' ? { ...t, amount: usd(5000) } as Transaction : t));
   const re = replay({ settings: TAX(0.25), transactions: edited });
-  say('editing the loan to 5,000 makes the 10,000 repayment invalid; it is rejected, everything else posts',
-    re.ok && re.history.find((x) => x.transaction.id === 't12')?.status === 'rejected' && re.history.filter((x) => x.status === 'rejected').length === 1
+  // 5A: one rejection (t12). 5B: interest t11 is linked to the loan too, and its 40,000 principal exceeds the
+  // 5,000 borrowed (INTEREST_PRINCIPAL_EXCEEDS_LOAN), so two linked transactions are rejected: t11 and t12.
+  say('editing the loan to 5,000 makes the 40,000 interest and the 10,000 repayment invalid; both are rejected, everything else posts',
+    re.ok && re.history.filter((x) => x.status === 'rejected').map((x) => x.transaction.id).join() === 't11,t12'
+    && re.history.find((x) => x.transaction.id === 't11')?.errors[0].code === 'INTEREST_PRINCIPAL_EXCEEDS_LOAN'
+    && re.history.find((x) => x.transaction.id === 't12')?.errors[0].code === 'REPAYMENT_EXCEEDS_DEBT'
     && allOk(re.final.report));
   const reordered = [YEAR[11], ...YEAR.filter((t) => t.id !== 't12')];
   const ro = replay({ settings: TAX(0.25), transactions: reordered });
@@ -809,6 +1068,8 @@ console.log('L. transaction history, replay and determinism');
     && json(ab.final.report.balanceSheet) === json(ba.final.report.balanceSheet) && json(ab.final.report.cashFlow.financing) === json(ba.final.report.cashFlow.financing));
   const dup = replay({ transactions: [YEAR[0], { ...YEAR[1], id: 't01' } as Transaction] });
   say('a repeated id in a list is rejected the second time', dup.ok && dup.history[1].status === 'rejected' && dup.history[1].errors[0].code === 'DUPLICATE_ID');
+  say('replay reconstructs the records exactly: the same assets, loans and declarations as posting one by one',
+    json(r1.final.records) === json(seq.records) && json(r1.final.report.subledgers) === json(seq.records));
   const badOpen = replay({ opening: { cash: 1 }, transactions: YEAR });
   say('replay with an invalid opening position fails as a whole, with no history', !badOpen.ok && badOpen.errors[0].code === 'OPENING_UNBALANCED');
 }
@@ -821,15 +1082,16 @@ console.log('M. statement reconciliation; the invariant checker detects tamperin
   if (!run.ok) throw new Error('M: ledger failed');
   const r = run.final.report;
   const s = run.final.settings;
-  say('the balance sheet lists all 13 balance sheet accounts in chart order; the trial balance all 19',
+  // 5A: 13 and 19. 5B: + income tax receivable and the second notes account = 15 and 21.
+  say('the balance sheet lists all 15 balance sheet accounts in chart order; the trial balance all 21',
     json(r.balanceSheet.assets.concat(r.balanceSheet.liabilities, r.balanceSheet.equity).map((l) => l.key)) === json(ACCOUNTS.filter((a) => a.statement === 'BS').map((a) => a.id))
-    && r.trialBalance.rows.length === 19);
+    && r.trialBalance.rows.length === 21);
   say('the cash flow statement lists every defined line, by activity',
     r.cashFlow.operatingDirect.lines.length + r.cashFlow.investing.lines.length + r.cashFlow.financing.lines.length === CASH_FLOW_LINES.length);
   say('retained earnings on the balance sheet = closing retained earnings in the reconciliation', bs(r, 'retainedEarnings') === r.retainedEarnings.closing);
   say('ending cash on the cash flow statement = cash on the balance sheet = cash in the trial balance',
     r.cashFlow.closingCash === bs(r, 'cash') && r.trialBalance.rows[0].debit === r.cashFlow.closingCash);
-  say('the untampered report passes all 11 invariants', checkInvariants(r, s).every((i) => i.ok));
+  say('the untampered report passes all 12 invariants', checkInvariants(r, s).length === 12 && checkInvariants(r, s).every((i) => i.ok));
 
   const tamper = (f: (x: Report) => void) => { const c = JSON.parse(json(r)) as Report; f(c); return checkInvariants(c, s).filter((i) => !i.ok).map((i) => i.id); };
   say('a changed total assets breaks statement arithmetic and the accounting equation',
@@ -844,6 +1106,16 @@ console.log('M. statement reconciliation; the invariant checker detects tamperin
   say('a journal line changed on one side breaks balanced entries', tamper((x) => { (x.journal[0].lines[0] as { amount: number }).amount += 1; }).includes('balanced-entries'));
   say('an unequal trial balance is detected', tamper((x) => { x.trialBalance.rows[0].debit += 1; x.trialBalance.totalDebits += 1; }).includes('trial-balance'));
   say('a non-integer amount is detected', tamper((x) => { x.cashFlow.netChange += 0.5; }).includes('safe-integers'));
+  say('an asset record that disagrees with the ledger breaks subledger reconciliation',
+    tamper((x) => { x.subledgers.assets[0].accumulatedDepreciation += 1; }).includes('subledger-reconciliation'));
+  say('a loan record moved between current and noncurrent breaks subledger reconciliation',
+    tamper((x) => { x.subledgers.loans[0].noncurrent -= 100; x.subledgers.loans[0].current += 100; }).includes('subledger-reconciliation'));
+  say('a journal line naming the wrong record breaks subledger reconciliation (totals still agree)',
+    tamper((x) => { const e = x.journal.find((y) => y.id === 't10#1'); (e!.lines[1] as { ref?: string }).ref = 't14'; }).includes('subledger-reconciliation'));
+  say('shifting 1¢ from the noncurrent to the current asset subtotal (total unchanged) breaks statement arithmetic',
+    tamper((x) => { x.balanceSheet.totalCurrentAssets += 1; x.balanceSheet.totalNoncurrentAssets -= 1; }).includes('statement-arithmetic'));
+  say('a current liabilities subtotal that does not add up breaks statement arithmetic',
+    tamper((x) => { x.balanceSheet.totalCurrentLiabilities += 1; x.balanceSheet.totalNoncurrentLiabilities -= 1; }).includes('statement-arithmetic'));
 }
 
 // ---- N. purity -------------------------------------------------------------------------------------
@@ -854,11 +1126,306 @@ console.log('N. engine purity (source checks)');
   const files = readdirSync(dir).filter((f) => f.endsWith('.ts'));
   const src = files.map((f) => readFileSync(`${dir}/${f}`, 'utf8')).join('\n');
   const code = src.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
-  say('the engine is six modules plus an index', files.sort().join() === 'chart.ts,index.ts,journal.ts,ledger.ts,money.ts,statements.ts,transactions.ts');
+  // 5A: six modules. 5B adds balances.ts (balances from lines) and records.ts (subledger records).
+  say('the engine is eight modules plus an index', files.sort().join() === 'balances.ts,chart.ts,index.ts,journal.ts,ledger.ts,money.ts,records.ts,statements.ts,transactions.ts');
   say('no React, DOM or storage in the engine', !/from ['"]react/.test(code) && !/\b(document|window|localStorage|sessionStorage)\b/.test(code));
   say('no clock and no randomness in the engine', !/\bDate\b/.test(code) && !/Math\.random/.test(code) && !/performance\.now/.test(code));
   say('the engine imports nothing outside its own folder', !/from ['"]\.\.\//.test(code));
   say('no floating-point tolerance in the engine (exact cents only)', !/\b1e-\d/.test(code) && !/EPSILON/.test(code));
+}
+
+// ---- O. Phase 5B transaction mechanics ----------------------------------------------------------
+h.section('O. Phase 5B transaction mechanics');
+console.log('O. Phase 5B transaction mechanics (hand calculations from cash 100,000 / shares 100,000 unless stated)');
+{
+  const ok = (r: PostResult) => r.status === 'accepted' && allOk(r.state.report);
+  const post = (st: LedgerState, tx: Transaction) => { const r = postTransaction(st, tx); if (r.status !== 'accepted') throw new Error(`O: ${tx.id} ${json(r.errors)}`); return r; };
+
+  // ---- O1 depreciation linked to identifiable assets (decision 5)
+  console.log('  O1 depreciation linked to assets');
+  // Asset A: 36,000, salvage 6,000, 5 years → base 30,000 over 60 months. Asset B: 12,000, 3 years.
+  const D0 = postAll(S0, [equip('A', usd(36000), 5, usd(6000)), equip('B', usd(12000), 3)]);
+  // 7 months: round(3,000,000 × 7 ÷ 60) = 350,000 → 3,500.00.
+  const d1 = post(D0, { id: 'd1', kind: 'depreciate', assetId: 'A', months: 7 });
+  say('A for 7 months: 30,000 × 7/60 = 3,500; asset B untouched', bs(d1.state.report, 'accumulatedDepreciation') === usd(-3500)
+    && d1.state.records.assets[0].accumulatedDepreciation === usd(3500) && d1.state.records.assets[1].accumulatedDepreciation === 0 && ok(d1));
+  // 5 more months: cumulative round(3,000,000 × 12 ÷ 60) = 600,000; this step 600,000 − 350,000 = 250,000.
+  const d2 = post(d1.state, { id: 'd2', kind: 'depreciate', assetId: 'A', months: 5 });
+  say('A for 5 more months: 6,000 cumulative − 3,500 = 2,500; 12 of 60 months taken; net book value 30,000',
+    d2.state.report.balances.depreciationExpense === usd(6000) && d2.state.records.assets[0].monthsTaken === 12
+    && d2.state.records.assets[0].cost - d2.state.records.assets[0].accumulatedDepreciation === usd(30000));
+  rejects('a 13th month of depreciation on A in one period', d2.state, { id: 'd3', kind: 'depreciate', assetId: 'A', months: 1 }, 'DEPRECIATION_PERIOD_EXCEEDED');
+  const dB = post(d2.state, { id: 'd4', kind: 'depreciate', assetId: 'B', months: 12 });
+  say('B for 12 months: 12,000 ÷ 3 = 4,000; total depreciation 10,000; indirect add-back 10,000',
+    dB.state.report.balances.depreciationExpense === usd(10000) && wc(dB.state.report, 'accumulatedDepreciation') === usd(10000) && ok(dB));
+  rejects('depreciating an asset that does not exist', D0, { id: 'd5', kind: 'depreciate', assetId: 'Z', months: 1 }, 'UNKNOWN_RECORD');
+  // Cumulative rounding to the end of life: opening asset 10.00 with 3 months left.
+  // round(1,000/3) = 333; round(2,000/3) = 667 → 334; 1,000 − 667 = 333; total exactly 1,000.
+  const E0 = ledger({ balances: { cash: usd(100000) - 1000, propertyPlantEquipment: 1000, commonStockAndApic: usd(100000) }, assets: [{ id: 'e', cost: 1000, accumulatedDepreciation: 0, salvage: 0, remainingLifeMonths: 3 }] });
+  const e1 = post(E0, { id: 'e1', kind: 'depreciate', assetId: 'e', months: 1 });
+  const e2 = post(e1.state, { id: 'e2', kind: 'depreciate', assetId: 'e', months: 1 });
+  const e3 = post(e2.state, { id: 'e3', kind: 'depreciate', assetId: 'e', months: 1 });
+  say('cumulative rounding: 3.33 + 3.34 + 3.33 = exactly 10.00 (per-month rounding would give 9.99)',
+    e1.entries[0].lines[0].amount === 333 && e2.entries[0].lines[0].amount === 334 && e3.entries[0].lines[0].amount === 333
+    && e3.state.report.balances.accumulatedDepreciation === 1000);
+  rejects('depreciating a fully depreciated asset', e3.state, { id: 'e4', kind: 'depreciate', assetId: 'e', months: 1 }, 'DEPRECIATION_EXCEEDS_DEPRECIABLE_COST');
+  // Opening asset: cost 50,000, AD 20,000, salvage 5,000, 50 months left → remaining depreciable 25,000; 12 months = 6,000.
+  const F0 = ledger({ balances: { cash: usd(70000), propertyPlantEquipment: usd(50000), accumulatedDepreciation: usd(20000), commonStockAndApic: usd(100000) },
+    assets: [{ id: 'f', cost: usd(50000), accumulatedDepreciation: usd(20000), salvage: usd(5000), remainingLifeMonths: 50 }] });
+  const f1 = post(F0, { id: 'f1', kind: 'depreciate', assetId: 'f', months: 12 });
+  say('opening asset (carrying 30,000, salvage 5,000, 50 months): 25,000 × 12/50 = 6,000; AD 26,000; carrying 24,000',
+    f1.state.report.balances.depreciationExpense === usd(6000) && f1.state.records.assets[0].accumulatedDepreciation === usd(26000)
+    && bs(f1.state.report, 'propertyPlantEquipment') + bs(f1.state.report, 'accumulatedDepreciation') === usd(24000) && ok(f1));
+  const g1 = post(postAll(S0, [equip('G', usd(5000), 2, usd(5000))]), { id: 'g1', kind: 'depreciate', assetId: 'G', months: 12 });
+  say('salvage equal to cost: nothing to depreciate, no entry, the 12 months are still used',
+    g1.entries.length === 0 && g1.state.records.assets[0].monthsTaken === 12 && g1.state.report.balances.depreciationExpense === 0);
+
+  // ---- O2 debt classification (decision 2)
+  console.log('  O2 debt: current and noncurrent');
+  const L0 = postAll(S0, [borrowN('L', usd(50000), 0.08), { id: 'C', kind: 'borrow', amount: usd(5000), classification: 'current', annualRate: 0.05 }]);
+  say('a noncurrent loan of 50,000 and a current loan of 5,000: noncurrent liabilities 50,000, current 5,000',
+    L0.report.balanceSheet.totalNoncurrentLiabilities === usd(50000) && L0.report.balanceSheet.totalCurrentLiabilities === usd(5000) && allOk(L0.report));
+  const rc = post(L0, { id: 'rc', kind: 'reclassifyDebt', loanId: 'L', amount: usd(10000) });
+  say('reclassifying 10,000 due within a year: current 15,000, noncurrent 40,000; no cash flow and no noncash disclosure',
+    rc.state.report.balanceSheet.totalCurrentLiabilities === usd(15000) && rc.state.report.balanceSheet.totalNoncurrentLiabilities === usd(40000)
+    && rc.state.report.cashFlow.netChange === L0.report.cashFlow.netChange && rc.state.report.cashFlow.noncash.items.length === 0 && ok(rc));
+  rejects('reclassifying 40,001 when 40,000 is noncurrent', rc.state, { id: 'rc2', kind: 'reclassifyDebt', loanId: 'L', amount: usd(40000) + 1 }, 'RECLASSIFICATION_EXCEEDS_DEBT');
+  const rp = post(rc.state, { id: 'rp', kind: 'repayDebt', loanId: 'L', portion: 'current', amount: usd(4000) });
+  say('repaying 4,000 of L\'s current portion: L current 6,000; loan C untouched at 5,000; financing −4,000',
+    rp.state.records.loans[0].current === usd(6000) && rp.state.records.loans[1].current === usd(5000) && cfl(rp.state.report, 'repaymentOfDebt') === usd(-4000) && ok(rp));
+  rejects('repaying 7,000 of a 6,000 current portion (although 46,000 is owed in total)', rp.state, { id: 'rp2', kind: 'repayDebt', loanId: 'L', portion: 'current', amount: usd(7000) }, 'REPAYMENT_EXCEEDS_DEBT');
+  rejects('a classification other than current or noncurrent', S0, { id: 'bx', kind: 'borrow', amount: 100, classification: 'longTerm' as 'current', annualRate: 0.05 }, 'INVALID_INPUT');
+  rejects('an interest rate above 100%', S0, { id: 'bx', kind: 'borrow', amount: 100, classification: 'current', annualRate: 1.5 }, 'INVALID_INPUT');
+
+  // ---- O3 interest (decision 7)
+  console.log('  O3 interest: accrual, payment, basis');
+  // 50,000 × 8% × 3/12 = 1,000.00.
+  const i1 = post(rp.state, { id: 'i1', kind: 'accrueInterest', loanId: 'L', principal: usd(50000), months: 3, settlement: 'accrued' });
+  const ir = i1.state.report;
+  say('accrued interest 50,000 × 8% × 3/12 = 1,000: expense 1,000, interest payable 1,000, no cash',
+    ir.balances.interestExpense === usd(1000) && bs(ir, 'interestPayable') === usd(1000) && ir.cashFlow.netChange === rp.state.report.cashFlow.netChange && ok(i1));
+  say('indirect: the accrual is noncash, NI −1,000 offset by interest payable +1,000',
+    ir.cashFlow.operatingIndirect.total - rp.state.report.cashFlow.operatingIndirect.total === 0 && wc(ir, 'interestPayable') === usd(1000));
+  say('the basis is disclosed: principal 50,000, 8% (80,000 ppm), 3 months, 1,000; and named in the entry memo',
+    json(ir.disclosures.interest.map((a) => [a.loanId, a.principal, a.annualRatePpm, a.months, a.amount])) === json([['L', usd(50000), 80000, 3, usd(1000)]])
+    && i1.entries[0].memo.includes('8%') && i1.entries[0].memo.includes('3/12'));
+  const i2 = post(i1.state, { id: 'i2', kind: 'payInterest', loanId: 'L', amount: usd(600) });
+  say('paying 600: interest payable 400; interest paid −600 is operating (US GAAP)',
+    bs(i2.state.report, 'interestPayable') === usd(400) && cfl(i2.state.report, 'interestPaid') === usd(-600)
+    && CASH_FLOW_LINES.find((l) => l.id === 'interestPaid')?.activity === 'operating' && ok(i2));
+  rejects('paying 401 of interest when 400 is accrued', i2.state, { id: 'i3', kind: 'payInterest', loanId: 'L', amount: usd(401) }, 'INTEREST_PAYMENT_EXCEEDS_ACCRUED');
+  rejects('charging interest on 50,001 of a 50,000 loan', i2.state, { id: 'i4', kind: 'accrueInterest', loanId: 'L', principal: usd(50000) + 1, months: 1, settlement: 'accrued' }, 'INTEREST_PRINCIPAL_EXCEEDS_LOAN');
+  // 9 more months on the 46,000 still owed: 46,000 × 8% × 9/12 = 2,760; paid at once.
+  const i5 = post(i2.state, { id: 'i5', kind: 'accrueInterest', loanId: 'L', principal: usd(46000), months: 9, settlement: 'paid' });
+  say('9 more months on 46,000, paid: 46,000 × 8% × 9/12 = 2,760; expense 3,760 in all; payable still 400',
+    i5.state.report.balances.interestExpense === usd(3760) && bs(i5.state.report, 'interestPayable') === usd(400) && cfl(i5.state.report, 'interestPaid') === usd(-3360) && ok(i5));
+  rejects('a 13th month of interest on L in one period', i5.state, { id: 'i6', kind: 'accrueInterest', loanId: 'L', principal: usd(1000), months: 1, settlement: 'accrued' }, 'INTEREST_PERIOD_EXCEEDED');
+  // 1,234.57 at 7% for 5 months: 123,457 × 70,000 × 5 ÷ 12,000,000 = 3,600.83 → 3,601¢.
+  const i7 = post(postAll(S0, [{ id: 'R', kind: 'borrow', amount: 123457, classification: 'current', annualRate: 0.07 }]), { id: 'i7', kind: 'accrueInterest', loanId: 'R', principal: 123457, months: 5, settlement: 'accrued' });
+  say('rounding once: 1,234.57 × 7% × 5/12 = 36.0083 → 36.01', i7.state.report.balances.interestExpense === 3601);
+  const T0 = postAll(ledger(DEFAULT_OPENING, TAX(0.25)), [borrowN('L', usd(20000), 0.1), { id: 's', kind: 'sale', price: usd(10000), costOfGoods: 0, payment: 'cash' }]);
+  const i8 = post(T0, { id: 'i8', kind: 'accrueInterest', loanId: 'L', principal: usd(20000), months: 12, settlement: 'accrued' });
+  say('interest is deductible: PTI 10,000 − 2,000 = 8,000; tax 25% = 2,000; NI 6,000',
+    i8.state.report.incomeStatement.pretaxIncome === usd(8000) && i8.state.report.incomeStatement.totalIncomeTax === usd(2000) && i8.state.report.incomeStatement.netIncome === usd(6000));
+
+  // ---- O4 prepaid expenses (decision 8)
+  console.log('  O4 prepaid expenses');
+  const p1 = post(S0, { id: 'P', kind: 'prepayExpense', amount: usd(12000), coverageMonths: 12 });
+  say('prepaying 12,000 for 12 months: prepaid 12,000, cash 88,000, no expense; operating −12,000; indirect prepaid −12,000',
+    bs(p1.state.report, 'prepaidExpenses') === usd(12000) && bs(p1.state.report, 'cash') === usd(88000) && p1.state.report.incomeStatement.netIncome === 0
+    && cfl(p1.state.report, 'paymentsForOperatingExpenses') === usd(-12000) && wc(p1.state.report, 'prepaidExpenses') === usd(-12000) && ok(p1));
+  const p2 = post(p1.state, { id: 'p2', kind: 'recognizePrepaid', prepaidId: 'P', months: 3 });
+  say('recognising 3 months: 12,000 × 3/12 = 3,000 expense; prepaid 9,000; no cash',
+    p2.state.report.incomeStatement.netIncome === usd(-3000) && bs(p2.state.report, 'prepaidExpenses') === usd(9000) && p2.state.report.cashFlow.netChange === usd(-12000) && ok(p2));
+  rejects('recognising 10 months when 9 remain', p2.state, { id: 'p3', kind: 'recognizePrepaid', prepaidId: 'P', months: 10 }, 'PREPAID_RECOGNITION_EXCEEDS_REMAINING');
+  const p4 = post(p2.state, { id: 'p4', kind: 'recognizePrepaid', prepaidId: 'P', months: 9 });
+  say('recognising the last 9 months: 9,000; prepaid 0; total expense 12,000', bs(p4.state.report, 'prepaidExpenses') === 0 && p4.state.report.incomeStatement.netIncome === usd(-12000));
+  rejects('recognising beyond the prepaid balance', p4.state, { id: 'p5', kind: 'recognizePrepaid', prepaidId: 'P', months: 1 }, 'PREPAID_RECOGNITION_EXCEEDS_REMAINING');
+  // 100.00 over 7 months: round(10,000/7) = 1,429; then 10,000 − 1,429 = 8,571.
+  const q = postAll(S0, [{ id: 'Q', kind: 'prepayExpense', amount: 10000, coverageMonths: 7 }, { id: 'q1', kind: 'recognizePrepaid', prepaidId: 'Q', months: 1 }, { id: 'q2', kind: 'recognizePrepaid', prepaidId: 'Q', months: 6 }]);
+  say('100.00 over 7 months: 14.29 then 85.71, exactly 100.00', q.entries[1].lines[0].amount === 1429 && q.entries[2].lines[0].amount === 8571 && q.report.balances.prepaidExpenses === 0);
+  rejects('prepaid coverage of 13 months (prepaid stays current)', S0, { id: 'px', kind: 'prepayExpense', amount: 100, coverageMonths: 13 }, 'INVALID_INPUT');
+  rejects('prepaid coverage of 0 months', S0, { id: 'px', kind: 'prepayExpense', amount: 100, coverageMonths: 0 }, 'INVALID_INPUT');
+
+  // ---- O5 dividends: declaration and payment (decisions 4 and 10)
+  console.log('  O5 dividends declared, then paid');
+  const v1 = post(S0, { id: 'V', kind: 'dividend', amount: usd(8000), settlement: 'declared' });
+  const vr = v1.state.report;
+  say('declaring 8,000: retained earnings −8,000, dividends payable 8,000, cash unchanged, no financing cash flow',
+    bs(vr, 'retainedEarnings') === usd(-8000) && bs(vr, 'dividendsPayable') === usd(8000) && bs(vr, 'cash') === usd(100000) && vr.cashFlow.financing.total === 0 && ok(v1));
+  say('disclosure, apart from cash flows: declared 8,000, paid in cash 0, unpaid 8,000',
+    json(vr.cashFlow.dividends) === json({ declared: usd(8000), paidInCash: 0, unpaidAtEnd: usd(8000) }));
+  const v2 = post(v1.state, { id: 'v2', kind: 'payDividend', declarationId: 'V', amount: usd(3000) });
+  say('paying 3,000: financing dividends paid −3,000; payable 5,000; disclosure paid 3,000, unpaid 5,000',
+    cfl(v2.state.report, 'dividendsPaid') === usd(-3000) && bs(v2.state.report, 'dividendsPayable') === usd(5000)
+    && json(v2.state.report.cashFlow.dividends) === json({ declared: usd(8000), paidInCash: usd(3000), unpaidAtEnd: usd(5000) }) && ok(v2));
+  say('the payment does not touch retained earnings or the retained earnings statement (declared 8,000)',
+    bs(v2.state.report, 'retainedEarnings') === usd(-8000) && v2.state.report.retainedEarnings.dividendsDeclared === usd(8000));
+  rejects('paying 5,001 of a dividend with 5,000 unpaid', v2.state, { id: 'v3', kind: 'payDividend', declarationId: 'V', amount: usd(5000) + 1 }, 'DIVIDEND_PAYMENT_EXCEEDS_UNPAID');
+  rejects('paying a dividend that was never declared', S0, { id: 'v4', kind: 'payDividend', declarationId: 'V', amount: 1 }, 'UNKNOWN_RECORD');
+  rejects('a raw entry paying a dividend (Dr dividends payable / Cr cash)', v1.state, j('v5', [{ account: 'dividendsPayable', side: 'debit', amount: 100, ref: 'V' }, { account: 'cash', side: 'credit', amount: 100, cashFlow: 'dividendsPaid' }]), 'RAW_ACCOUNT_NOT_ALLOWED');
+  // An earlier period's declaration of 2,000 paid now: a financing outflow, not a declaration of this period.
+  const W0 = ledger({ balances: { cash: usd(100000), dividendsPayable: usd(2000), commonStockAndApic: usd(100000), retainedEarnings: usd(-2000) }, dividends: [{ id: 'W', unpaid: usd(2000) }] });
+  const w1 = post(W0, { id: 'w1', kind: 'payDividend', declarationId: 'W', amount: usd(2000) });
+  say('paying an opening declaration of 2,000: financing −2,000; declared this period 0; retained earnings statement declared 0',
+    cfl(w1.state.report, 'dividendsPaid') === usd(-2000) && w1.state.report.cashFlow.dividends.declared === 0 && w1.state.report.retainedEarnings.dividendsDeclared === 0 && ok(w1));
+
+  // ---- O6 income tax: default rate, payment, overpayment, recoverable excess (decision 6)
+  console.log('  O6 income tax');
+  const TX0 = ledger(DEFAULT_OPENING, { incomeTax: { ...DEFAULT_SETTINGS.incomeTax, enabled: true } });
+  const t1 = post(TX0, { id: 's', kind: 'sale', price: usd(40000), costOfGoods: 0, payment: 'cash' });
+  say('tax on at the default rate: 40,000 × 25% = 10,000; NI 30,000', t1.state.report.incomeStatement.totalIncomeTax === usd(10000) && t1.state.report.incomeStatement.netIncome === usd(30000));
+  const t2 = post(t1.state, { id: 't2', kind: 'payIncomeTax', amount: usd(6000) });
+  say('paying 6,000: tax payable 4,000; income taxes paid −6,000 (operating)', bs(t2.state.report, 'incomeTaxPayable') === usd(4000) && cfl(t2.state.report, 'incomeTaxesPaid') === usd(-6000) && ok(t2));
+  rejects('paying 4,001 when 4,000 is payable', t2.state, { id: 't3', kind: 'payIncomeTax', amount: usd(4000) + 1 }, 'TAX_OVERPAID');
+  // An expense of 30,000: PTI 10,000, tax 2,500 < 6,000 paid → 3,500 recoverable, payable 0.
+  const t4 = post(t2.state, { id: 't4', kind: 'payOperatingExpense', amount: usd(30000) });
+  const tr = t4.state.report;
+  say('a later expense cuts the period tax to 2,500 (PTI 10,000): the 3,500 paid in excess is an income tax receivable, payable 0',
+    tr.incomeStatement.totalIncomeTax === usd(2500) && tr.incomeStatement.netIncome === usd(7500) && bs(tr, 'incomeTaxReceivable') === usd(3500) && bs(tr, 'incomeTaxPayable') === 0
+    && tr.journal.some((e) => e.id === TAX_RECLASSIFICATION_ENTRY_ID && e.origin === 'system') && ok(t4));
+  // Operating cash 40,000 − 6,000 − 30,000 = 4,000 = NI 7,500 − receivable increase 3,500.
+  say('indirect: NI 7,500 − increase in tax receivable 3,500 = 4,000 = direct operating cash',
+    wc(tr, 'incomeTaxReceivable') === usd(-3500) && tr.cashFlow.operatingIndirect.total === usd(4000) && tr.cashFlow.operatingDirect.total === usd(4000));
+  say('the receivable is a current asset: current assets = cash 104,000 + receivable 3,500 = 107,500', tr.balanceSheet.totalCurrentAssets === usd(107500));
+  rejects('paying more tax with nothing payable', t4.state, { id: 't5', kind: 'payIncomeTax', amount: 1 }, 'TAX_OVERPAID');
+  const t6 = post(t4.state, { id: 't6', kind: 'payOperatingExpense', amount: usd(20000) });
+  say('a period loss: tax 0, no loss benefit; the receivable is the 6,000 paid, not more',
+    t6.state.report.incomeStatement.totalIncomeTax === 0 && bs(t6.state.report, 'incomeTaxReceivable') === usd(6000) && ok(t6));
+  rejects('a raw entry to the income tax receivable', t4.state, j('t7', [{ account: 'incomeTaxReceivable', side: 'debit', amount: 100 }, { account: 'cash', side: 'credit', amount: 100, cashFlow: 'incomeTaxesPaid' }]), 'SYSTEM_ACCOUNT');
+
+  // ---- O7 opening positions (decisions 1 and 5)
+  console.log('  O7 opening positions');
+  const adj: OpeningPosition = { balances: { cash: usd(120000), commonStockAndApic: usd(100000) }, equityAdjustments: [{ id: 'adj1', account: 'retainedEarnings', amount: usd(20000), reason: 'Earlier earnings not stated' }] };
+  const a1 = createLedger(adj);
+  say('an explicit opening adjustment of +20,000 to retained earnings balances 120,000 = 100,000 + 20,000',
+    a1.ok && a1.state.report.balanceSheet.totalEquity === usd(120000) && bs(a1.state.report, 'retainedEarnings') === usd(20000) && allOk(a1.state.report));
+  say('the adjustment is disclosed, not income, not cash and not in the journal: RE stated 0 + adjustment 20,000 = opening 20,000',
+    a1.ok && json([a1.state.report.retainedEarnings.openingAsStated, a1.state.report.retainedEarnings.openingAdjustments, a1.state.report.retainedEarnings.opening]) === json([0, usd(20000), usd(20000)])
+    && a1.state.report.incomeStatement.netIncome === 0 && a1.state.report.cashFlow.netChange === 0 && a1.state.report.journal.length === 0
+    && a1.state.report.disclosures.openingAdjustments[0].reason === 'Earlier earnings not stated');
+  const a2 = createLedger({ ...adj, equityAdjustments: [{ id: 'adj1', account: 'retainedEarnings', amount: usd(20000), reason: '' }] });
+  say('an adjustment without a reason is rejected', !a2.ok && a2.errors.some((e) => e.code === 'INVALID_OPENING_ADJUSTMENT'));
+  const a3 = createLedger({ ...adj, equityAdjustments: [{ id: 'adj1', account: 'cash' as 'retainedEarnings', amount: usd(20000), reason: 'x' }] });
+  say('only an equity account can be adjusted', !a3.ok && a3.errors.some((e) => e.code === 'INVALID_OPENING_ADJUSTMENT'));
+  const m1 = createLedger({ cash: usd(70000), propertyPlantEquipment: usd(30000), commonStockAndApic: usd(100000) });
+  say('opening PP&E with no asset records is rejected (its records total 0)', !m1.ok && m1.errors.some((e) => e.code === 'OPENING_RECORDS_MISMATCH'));
+  const m2 = createLedger({ balances: { cash: usd(60000), notesPayableNoncurrent: usd(40000), commonStockAndApic: usd(100000) - usd(80000) }, loans: [{ id: 'l', current: 0, noncurrent: usd(30000), annualRate: 0.05, accruedInterest: 0 }] });
+  say('loan records that do not add up to opening notes are rejected', !m2.ok && m2.errors.some((e) => e.code === 'OPENING_RECORDS_MISMATCH'));
+  const m3 = createLedger({ cash: usd(110000), accountsReceivable: usd(-10000), commonStockAndApic: usd(100000) });
+  say('a negative opening receivable is rejected (cash may be negative; other assets and liabilities may not)', !m3.ok && m3.errors.some((e) => e.code === 'OPENING_NEGATIVE_BALANCE'));
+  const m4 = createLedger({ balances: { cash: usd(100000), propertyPlantEquipment: usd(100), accumulatedDepreciation: usd(200), commonStockAndApic: usd(99900) }, assets: [{ id: 'x', cost: usd(100), accumulatedDepreciation: usd(200), salvage: 0, remainingLifeMonths: 1 }] });
+  say('accumulated depreciation above cost less salvage is rejected', !m4.ok && m4.errors.some((e) => e.code === 'INVALID_OPENING_RECORD'));
+  const m5 = createLedger({ balances: { cash: usd(100000), commonStockAndApic: usd(100000) }, prepaids: [{ id: 'd', remaining: 0, remainingMonths: 1 }], dividends: [{ id: 'd', unpaid: 1 }] });
+  say('opening record ids must be unique', !m5.ok && m5.errors.some((e) => e.code === 'DUPLICATE_ID'));
+  const rich = ledger({
+    balances: { cash: usd(50000), accountsReceivable: usd(5000), inventory: usd(4000), prepaidExpenses: usd(1200), propertyPlantEquipment: usd(60000),
+      accumulatedDepreciation: usd(15000), accountsPayable: usd(3000), interestPayable: usd(500), dividendsPayable: usd(2000),
+      notesPayableCurrent: usd(10000), notesPayableNoncurrent: usd(30000), commonStockAndApic: usd(50000), retainedEarnings: usd(9700) },
+    assets: [{ id: 'oa1', cost: usd(60000), accumulatedDepreciation: usd(15000), salvage: usd(5000), remainingLifeMonths: 40 }],
+    loans: [{ id: 'ol1', current: usd(10000), noncurrent: usd(30000), annualRate: 0.07, accruedInterest: usd(500) }],
+    prepaids: [{ id: 'op1', remaining: usd(1200), remainingMonths: 6 }],
+    dividends: [{ id: 'od1', unpaid: usd(2000) }],
+  });
+  // Current assets 50,000 + 5,000 + 4,000 + 1,200 = 60,200; noncurrent 60,000 − 15,000 = 45,000.
+  // Current liabilities 3,000 + 500 + 2,000 + 10,000 = 15,500; noncurrent 30,000; equity 59,700.
+  say('an opening position with records: current assets 60,200, noncurrent 45,000; current liabilities 15,500, noncurrent 30,000',
+    rich.report.balanceSheet.totalCurrentAssets === usd(60200) && rich.report.balanceSheet.totalNoncurrentAssets === usd(45000)
+    && rich.report.balanceSheet.totalCurrentLiabilities === usd(15500) && rich.report.balanceSheet.totalNoncurrentLiabilities === usd(30000) && allOk(rich.report));
+  // Opening asset: (60,000 − 5,000 − 15,000) = 40,000 over 40 months = 1,000 a month. Opening loan 40,000 at 7% for 6 months = 1,400.
+  const rr = postAll(rich, [
+    { id: 'r1', kind: 'depreciate', assetId: 'oa1', months: 12 },
+    { id: 'r2', kind: 'payInterest', loanId: 'ol1', amount: usd(500) },
+    { id: 'r3', kind: 'accrueInterest', loanId: 'ol1', principal: usd(40000), months: 6, settlement: 'accrued' },
+    { id: 'r4', kind: 'recognizePrepaid', prepaidId: 'op1', months: 6 },
+    { id: 'r5', kind: 'payDividend', declarationId: 'od1', amount: usd(2000) },
+    { id: 'r6', kind: 'repayDebt', loanId: 'ol1', portion: 'current', amount: usd(10000) },
+  ]);
+  say('opening records are linked: depreciation 12,000, interest 1,400 on 40,000 at 7% × 6/12, prepaid 1,200 used, opening dividend and interest paid',
+    rr.report.balances.depreciationExpense === usd(12000) && rr.report.balances.interestExpense === usd(1400) && rr.report.balances.operatingExpense === usd(1200)
+    && bs(rr.report, 'interestPayable') === usd(1400) && bs(rr.report, 'dividendsPayable') === 0 && bs(rr.report, 'notesPayableCurrent') === 0 && allOk(rr.report));
+  rejects('a transaction id that is already an opening record id', rich, borrowN('oa1', 100), 'DUPLICATE_ID');
+  say('plain balances are still accepted as an opening position (5A form)', createLedger({ cash: usd(10), commonStockAndApic: usd(10) }).ok);
+
+  // ---- O8 raw journal entries (decision 9)
+  console.log('  O8 raw journal entries');
+  const RJ = postAll(S0, [{ id: 'i', kind: 'purchaseInventory', cost: usd(1000), payment: 'account' }]);
+  rejects('a raw "receipt from customers" credited to paid-in capital (a fictitious operating cash flow)', RJ, j('x1', [{ account: 'cash', side: 'debit', amount: 100, cashFlow: 'receiptsFromCustomers' }, { account: 'commonStockAndApic', side: 'credit', amount: 100 }]), 'CASH_FLOW_COUNTERPART');
+  rejects('a raw inflow line on a cash credit', RJ, j('x2', [{ account: 'revenue', side: 'debit', amount: 100 }, { account: 'cash', side: 'credit', amount: 100, cashFlow: 'receiptsFromCustomers' }]), 'CASH_FLOW_DIRECTION');
+  rejects('a raw entry to notes payable (would bypass the loan records)', RJ, j('x3', [{ account: 'cash', side: 'debit', amount: 100, cashFlow: 'proceedsFromBorrowing' }, { account: 'notesPayableCurrent', side: 'credit', amount: 100, ref: 'x' }]), 'RAW_ACCOUNT_NOT_ALLOWED');
+  rejects('a record reference on an account without records', RJ, j('x4', [{ account: 'inventory', side: 'debit', amount: 100, ref: 'i' }, { account: 'accountsPayable', side: 'credit', amount: 100 }]), 'REF_NOT_ALLOWED');
+  rejects('a raw collection with nothing receivable (available-balance rule)', RJ, j('x5', [{ account: 'cash', side: 'debit', amount: 100, cashFlow: 'receiptsFromCustomers' }, { account: 'accountsReceivable', side: 'credit', amount: 100 }]), 'INSUFFICIENT_BALANCE');
+  rejects('a raw cost of sales above the inventory on hand', RJ, j('x6', [{ account: 'costOfGoodsSold', side: 'debit', amount: usd(1000) + 1 }, { account: 'inventory', side: 'credit', amount: usd(1000) + 1 }]), 'INSUFFICIENT_BALANCE');
+  const okRaw = postTransaction(RJ, j('x7', [{ account: 'costOfGoodsSold', side: 'debit', amount: usd(400) }, { account: 'inventory', side: 'credit', amount: usd(400) }]));
+  say('a raw write-down of 400 of the 1,000 inventory is accepted: NI −400, inventory 600', ok(okRaw) && okRaw.status === 'accepted' && bs(okRaw.state.report, 'inventory') === usd(600) && okRaw.state.report.incomeStatement.netIncome === usd(-400));
+
+  // ---- O9 an integrated year with linked transactions (tax 25%)
+  console.log('  O9 integrated year with linked transactions (tax 25%)');
+  const YEAR2: Transaction[] = [
+    borrowN('y1', usd(60000), 0.1),                                                            // cash 160,000; notes N 60,000
+    equip('y2', usd(48000), 4),                                                                // cash 112,000; PP&E 48,000
+    { id: 'y3', kind: 'prepayExpense', amount: usd(6000), coverageMonths: 12 },                // cash 106,000; prepaid 6,000
+    { id: 'y4', kind: 'purchaseInventory', cost: usd(30000), payment: 'account' },             // inventory 30,000; AP 30,000
+    { id: 'y5', kind: 'sale', price: usd(50000), costOfGoods: usd(20000), payment: 'credit' }, // AR 50,000; inventory 10,000
+    { id: 'y6', kind: 'collectReceivable', amount: usd(35000) },                               // cash 141,000; AR 15,000
+    { id: 'y7', kind: 'paySupplier', amount: usd(18000) },                                     // cash 123,000; AP 12,000
+    { id: 'y8', kind: 'depreciate', assetId: 'y2', months: 12 },                               // 48,000 ÷ 4 = 12,000
+    { id: 'y9', kind: 'recognizePrepaid', prepaidId: 'y3', months: 8 },                        // 6,000 × 8/12 = 4,000; prepaid 2,000
+    { id: 'y10', kind: 'accrueInterest', loanId: 'y1', principal: usd(60000), months: 12, settlement: 'accrued' }, // 6,000
+    { id: 'y11', kind: 'payInterest', loanId: 'y1', amount: usd(4500) },                       // cash 118,500; interest payable 1,500
+    { id: 'y12', kind: 'reclassifyDebt', loanId: 'y1', amount: usd(15000) },                   // notes C 15,000; N 45,000
+    { id: 'y13', kind: 'repayDebt', loanId: 'y1', portion: 'current', amount: usd(5000) },     // cash 113,500; notes C 10,000
+    { id: 'y14', kind: 'dividend', amount: usd(4000), settlement: 'declared' },                // RE −4,000; dividends payable 4,000
+    { id: 'y15', kind: 'payDividend', declarationId: 'y14', amount: usd(2500) },               // cash 111,000; dividends payable 1,500
+    { id: 'y16', kind: 'payIncomeTax', amount: usd(1200) },                                    // cash 109,800
+  ];
+  const run2 = replay({ settings: TAX(0.25), transactions: YEAR2 });
+  if (!run2.ok) throw new Error('O9: ledger failed');
+  const y = run2.final.report;
+  say('all 16 accepted without warnings; every invariant holds after each', run2.history.every((x) => x.status === 'accepted' && x.warnings.length === 0 && allOk(x.state.report)));
+  // Revenue 50,000 − COGS 20,000 = 30,000; opex 12,000 + 4,000 = 16,000; OI 14,000; interest 6,000; PTI 8,000; tax 2,000; NI 6,000.
+  say('IS: gross profit 30,000, operating expenses 16,000, operating income 14,000, interest 6,000, PTI 8,000, tax 2,000, NI 6,000',
+    y.incomeStatement.grossProfit === usd(30000) && y.incomeStatement.totalOperatingExpenses === usd(16000) && y.incomeStatement.operatingIncome === usd(14000)
+    && y.incomeStatement.totalNonOperatingExpenses === usd(6000) && y.incomeStatement.pretaxIncome === usd(8000) && y.incomeStatement.totalIncomeTax === usd(2000) && y.incomeStatement.netIncome === usd(6000));
+  // Current assets: 109,800 + 15,000 + 10,000 + 2,000 = 136,800; noncurrent 48,000 − 12,000 = 36,000; total 172,800.
+  say('BS assets: current 136,800 (cash 109,800, AR 15,000, inventory 10,000, prepaid 2,000), noncurrent 36,000, total 172,800',
+    bs(y, 'cash') === usd(109800) && bs(y, 'prepaidExpenses') === usd(2000) && y.balanceSheet.totalCurrentAssets === usd(136800)
+    && y.balanceSheet.totalNoncurrentAssets === usd(36000) && y.balanceSheet.totalAssets === usd(172800));
+  // Current liabilities: AP 12,000 + interest 1,500 + tax 800 + dividends 1,500 + notes 10,000 = 25,800; noncurrent notes 45,000.
+  say('BS liabilities: current 25,800 (AP 12,000, interest 1,500, tax 800, dividends 1,500, notes 10,000), noncurrent 45,000',
+    bs(y, 'interestPayable') === usd(1500) && bs(y, 'incomeTaxPayable') === usd(800) && bs(y, 'dividendsPayable') === usd(1500) && bs(y, 'notesPayableCurrent') === usd(10000)
+    && y.balanceSheet.totalCurrentLiabilities === usd(25800) && bs(y, 'notesPayableNoncurrent') === usd(45000) && y.balanceSheet.totalLiabilities === usd(70800));
+  say('BS equity: shares 100,000 + RE (6,000 − 4,000) 2,000 = 102,000; L + E = 172,800',
+    bs(y, 'retainedEarnings') === usd(2000) && y.balanceSheet.totalEquity === usd(102000) && y.balanceSheet.totalLiabilitiesAndEquity === usd(172800));
+  // Direct: 35,000 − 18,000 − 6,000 − 4,500 − 1,200 = 5,300.
+  say('direct operating: receipts 35,000, suppliers −18,000, prepaid −6,000, interest −4,500, taxes −1,200 = 5,300',
+    cfl(y, 'receiptsFromCustomers') === usd(35000) && cfl(y, 'paymentsToSuppliers') === usd(-18000) && cfl(y, 'paymentsForOperatingExpenses') === usd(-6000)
+    && cfl(y, 'interestPaid') === usd(-4500) && cfl(y, 'incomeTaxesPaid') === usd(-1200) && y.cashFlow.operatingDirect.total === usd(5300));
+  // Indirect: 6,000 + 12,000 − 15,000 − 10,000 − 2,000 + 12,000 + 1,500 + 800 = 5,300.
+  say('indirect: NI 6,000 + depreciation 12,000 − AR 15,000 − inventory 10,000 − prepaid 2,000 + AP 12,000 + interest 1,500 + tax 800 = 5,300',
+    wc(y, 'accumulatedDepreciation') === usd(12000) && wc(y, 'prepaidExpenses') === usd(-2000) && wc(y, 'interestPayable') === usd(1500) && wc(y, 'incomeTaxPayable') === usd(800)
+    && y.cashFlow.operatingIndirect.total === usd(5300));
+  // Investing −48,000; financing 60,000 − 5,000 − 2,500 = 52,500; net 9,800 → closing 109,800.
+  say('investing −48,000; financing 52,500 (borrowing 60,000, repayment −5,000, dividends paid −2,500); net 9,800 → cash 109,800',
+    y.cashFlow.investing.total === usd(-48000) && y.cashFlow.financing.total === usd(52500) && cfl(y, 'dividendsPaid') === usd(-2500)
+    && y.cashFlow.netChange === usd(9800) && y.cashFlow.closingCash === usd(109800));
+  say('dividends disclosed apart from cash flows: declared 4,000, paid 2,500, unpaid 1,500; no noncash investing or financing items',
+    json(y.cashFlow.dividends) === json({ declared: usd(4000), paidInCash: usd(2500), unpaidAtEnd: usd(1500) }) && y.cashFlow.noncash.items.length === 0);
+  // Debits 109,800 + 15,000 + 10,000 + 2,000 + 48,000 + RE 4,000 + 20,000 + 12,000 + 4,000 + 6,000 + 2,000 = 232,800.
+  say('trial balance: debits 232,800 = credits 232,800', y.trialBalance.totalDebits === usd(232800) && y.trialBalance.totalCredits === usd(232800));
+  say('records: asset y2 AD 12,000; loan y1 current 10,000 / noncurrent 45,000 / accrued 1,500; prepaid y3 2,000 left after 8 months; dividend y14 unpaid 1,500',
+    json([y.subledgers.assets[0].accumulatedDepreciation, y.subledgers.loans[0].current, y.subledgers.loans[0].noncurrent, y.subledgers.loans[0].accruedInterest,
+      y.subledgers.prepaids[0].remaining, y.subledgers.prepaids[0].monthsRecognized, y.subledgers.dividends[0].paid, y.subledgers.dividends[0].unpaid])
+    === json([usd(12000), usd(10000), usd(45000), usd(1500), usd(2000), 8, usd(2500), usd(1500)]));
+  let prefix = true;
+  for (let k = 0; k <= YEAR2.length; k++) {
+    const p = replay({ settings: TAX(0.25), transactions: YEAR2.slice(0, k) });
+    if (!p.ok || json(p.final.records) !== json(stateAt(run2, k).records) || json(p.final) !== json(stateAt(run2, k))) prefix = false;
+  }
+  say('for every k, replaying the first k transactions rebuilds the state and records after step k', prefix);
+  const without = replay({ settings: TAX(0.25), transactions: YEAR2.filter((t) => t.id !== 'y14') });
+  say('deleting the declaration makes its payment invalid (UNKNOWN_RECORD); everything else posts and reconciles',
+    without.ok && without.history.filter((x) => x.status === 'rejected').map((x) => `${x.transaction.id}:${x.errors[0].code}`).join() === 'y15:UNKNOWN_RECORD' && allOk(without.final.report));
 }
 
 // ----------------------------------------------------------------------------------------------

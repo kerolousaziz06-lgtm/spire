@@ -110,7 +110,7 @@ These are the working decisions. Each lists the technical implication and anythi
 
 **Decision:** propose an interactive accounting environment where transactions flow through the three statements, with the accounting equation and transaction-level explanations.
 
-**Implications:** see [ACCOUNTING_LAB_SPEC.md](ACCOUNTING_LAB_SPEC.md). It is a new module with its own pure engine in `src/lib/`, following the existing architecture. Not implemented in Phase 2. **Phase 5A:** the pure engine is implemented (`src/lib/accounting/`, ACCOUNTING_LAB_SPEC §10); the screen is not.
+**Implications:** see [ACCOUNTING_LAB_SPEC.md](ACCOUNTING_LAB_SPEC.md). It is a new module with its own pure engine in `src/lib/`, following the existing architecture. Not implemented in Phase 2. **Phase 5A:** the pure engine is implemented (`src/lib/accounting/`, ACCOUNTING_LAB_SPEC §10). **Phase 5B:** the full transaction catalogue with linked records (§11). The screen is not implemented.
 
 ### 2.8 Module naming
 

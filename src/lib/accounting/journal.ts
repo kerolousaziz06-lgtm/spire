@@ -12,9 +12,20 @@
 //   - a line on Cash names its cash flow statement line, and no other
 //     line does;
 //   - no transaction posts to a system-only account (income tax expense
-//     is computed by the engine, ACCOUNTING_LAB_SPEC §4.3), and retained
-//     earnings is debited only by a dividend declaration (§5.10), so
-//     every change in it is either net income or a declared dividend;
+//     and income tax receivable are written by the engine,
+//     ACCOUNTING_LAB_SPEC §4.3, §10.11), and retained earnings is debited
+//     only by a dividend declaration (§5.10), so every change in it is
+//     either net income or a declared dividend;
+//   - a line on a subledger account (PP&E, accumulated depreciation, notes
+//     payable, interest payable, prepaid expenses, dividends payable)
+//     names the record it belongs to (`ref`); no other line does;
+//   - a cash line's side matches its cash flow line's direction (an
+//     inflow line debits Cash), and the entry posts to one of that line's
+//     counterpart accounts (interest paid needs interest payable or
+//     expense), so a cash flow cannot be labelled as something it is not;
+//   - a raw journal entry (the advanced capability, origin 'raw') posts
+//     only to accounts marked `raw` in the chart: never to a subledger or
+//     engine account, so it cannot bypass a record or the tax policy;
 //   - cash classification is consistent with the accounts in the entry
 //     (entryFlows below).
 //
@@ -47,10 +58,15 @@ export interface JournalLine {
   amount: Cents;
   /** Required on a Cash line, forbidden elsewhere. */
   cashFlow?: CashFlowLineId;
+  /** The subledger record (asset, loan, prepayment, declaration) this line belongs to. */
+  ref?: string;
 }
 
-/** Why an entry exists. Only the engine writes `incomeTax`. */
-export type EntryPurpose = 'transaction' | 'dividendDeclaration' | 'incomeTax';
+/** Why an entry exists. Only the engine writes `incomeTax` and `taxReclassification`. */
+export type EntryPurpose = 'transaction' | 'dividendDeclaration' | 'incomeTax' | 'taxReclassification';
+
+/** Who wrote it: a catalogue transaction, a raw journal entry, or the engine. */
+export type EntryOrigin = 'transaction' | 'raw' | 'system';
 
 export interface JournalEntry {
   id: string;
@@ -58,6 +74,7 @@ export interface JournalEntry {
   transactionId: string | null;
   memo: string;
   purpose: EntryPurpose;
+  origin: EntryOrigin;
   lines: readonly JournalLine[];
 }
 
@@ -76,7 +93,12 @@ export type IssueCode =
   | 'RETAINED_EARNINGS_POSTING'
   | 'SYSTEM_PURPOSE'
   | 'OPERATING_CASH_MISCLASSIFIED'
-  | 'CASH_ACTIVITY_MISCLASSIFIED';
+  | 'CASH_ACTIVITY_MISCLASSIFIED'
+  | 'REF_REQUIRED'
+  | 'REF_NOT_ALLOWED'
+  | 'RAW_ACCOUNT_NOT_ALLOWED'
+  | 'CASH_FLOW_DIRECTION'
+  | 'CASH_FLOW_COUNTERPART';
 
 export interface Issue {
   code: string;
@@ -110,18 +132,26 @@ export function entryFlows(entry: JournalEntry): { direct: ActivityAmounts; impl
 const between = (x: number, a: number, b: number) => x >= Math.min(a, b) && x <= Math.max(a, b);
 
 /**
- * Structural validation. `origin` is 'system' only for entries the engine
- * itself writes (the income tax adjustment).
+ * Structural validation, by the entry's own origin: 'system' only for
+ * entries the engine writes (income tax), 'raw' for a raw journal entry.
  */
-export function validateEntry(entry: JournalEntry, origin: 'transaction' | 'system'): Issue[] {
+export function validateEntry(entry: JournalEntry): Issue[] {
+  const origin = entry.origin;
   const issues: Issue[] = [];
   const where = `entry ${entry.id}`;
   if (!Array.isArray(entry.lines) || entry.lines.length < 2) {
     issues.push({ code: 'ENTRY_TOO_FEW_LINES', message: `${where}: a journal entry needs at least one debit and one credit line` });
     return issues;
   }
-  if (origin === 'transaction' && entry.purpose === 'incomeTax') {
+  if (origin !== 'system' && (entry.purpose === 'incomeTax' || entry.purpose === 'taxReclassification')) {
     issues.push({ code: 'SYSTEM_PURPOSE', message: `${where}: income tax is computed by the engine, not entered as a transaction` });
+  }
+  if (origin !== 'system' && origin !== 'transaction' && origin !== 'raw') {
+    issues.push({ code: 'SYSTEM_PURPOSE', message: `${where}: unknown entry origin` });
+    return issues;
+  }
+  if (origin === 'raw' && entry.purpose !== 'transaction') {
+    issues.push({ code: 'SYSTEM_PURPOSE', message: `${where}: a raw journal entry cannot declare a dividend or record tax` });
   }
 
   let debits = 0;
@@ -162,9 +192,26 @@ export function validateEntry(entry: JournalEntry, origin: 'transaction' | 'syst
       } else if (!isCashFlowLineId(line.cashFlow)) {
         issues.push({ code: 'UNKNOWN_CASH_FLOW_LINE', message: `${at}: unknown cash flow line "${String(line.cashFlow)}"` });
         structurallySound = false;
+      } else {
+        const cf = cashFlowLine(line.cashFlow);
+        if ((cf.direction === 'inflow') !== (line.side === 'debit')) {
+          issues.push({ code: 'CASH_FLOW_DIRECTION', message: `${at}: "${cf.label}" is an ${cf.direction}, so it must ${cf.direction === 'inflow' ? 'debit' : 'credit'} Cash` });
+        }
+        if (!entry.lines.some((l) => (cf.counterparts as readonly string[]).includes(l.account))) {
+          issues.push({ code: 'CASH_FLOW_COUNTERPART', message: `${at}: "${cf.label}" needs a line on ${cf.counterparts.map((c) => isAccountId(c) ? account(c).name : c).join(' or ')}` });
+        }
       }
     } else if (line.cashFlow !== undefined) {
       issues.push({ code: 'NONCASH_LINE_CLASSIFIED', message: `${at}: only a cash line has a cash flow classification` });
+    }
+    if (def.subledger && origin !== 'system' && (typeof line.ref !== 'string' || line.ref === '')) {
+      issues.push({ code: 'REF_REQUIRED', message: `${at}: a line on ${def.name} must name its ${def.subledger} record` });
+    }
+    if (!def.subledger && line.ref !== undefined) {
+      issues.push({ code: 'REF_NOT_ALLOWED', message: `${at}: ${def.name} has no subledger, so the line cannot name a record` });
+    }
+    if (origin === 'raw' && !def.raw) {
+      issues.push({ code: 'RAW_ACCOUNT_NOT_ALLOWED', message: `${at}: a raw journal entry cannot post to ${def.name}; use its transaction` });
     }
     if (def.systemOnly && origin !== 'system') {
       issues.push({ code: 'SYSTEM_ACCOUNT', message: `${at}: ${def.name} is computed by the engine and cannot be posted directly` });

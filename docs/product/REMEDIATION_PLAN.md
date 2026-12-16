@@ -385,7 +385,7 @@ Split into independent pieces:
 - **Why here:** it is new functionality; existing modules should be trustworthy first, and it reuses the content standard and scenario store.
 - **Dependencies:** Phase 3 (content standard), 4a (scenario store), approval of the Lab's open questions.
 - **Done when:** every transaction passes the invariant tests (ACCOUNTING_LAB_SPEC §8).
-- **Status (Phase 5A): core engine done.** Journal-driven engine in `src/lib/accounting/` with the foundational transaction set, all three statements, retained earnings reconciliation, invariants after every accepted transaction, rejection without side effects, and replay (`verify:accounting`, 249 assertions, in CI). As built: ACCOUNTING_LAB_SPEC §10. Not started: the screen, the full transaction catalogue and explanations (Phase 5B onwards); decisions needed first are in ACCOUNTING_LAB_SPEC §10.9.
+- **Status (Phase 5A): core engine done.** Journal-driven engine in `src/lib/accounting/` with the foundational transaction set, all three statements, retained earnings reconciliation, invariants after every accepted transaction, rejection without side effects, and replay (`verify:accounting`, 249 assertions, in CI). As built: ACCOUNTING_LAB_SPEC §10. - **Status (Phase 5B): transaction mechanics done.** The full transaction catalogue with linked asset, loan, prepayment and dividend records that reconcile to the ledger (a twelfth invariant), current and noncurrent debt, interest with its disclosed basis, prepaid recognition, dividend declaration and payment, tax payment with the recoverable excess, explicit opening equity adjustments, strictly validated raw entries, and available-balance rules that reject over-collection, overselling, overpayment and excess depreciation (`verify:accounting`, 388 assertions, in CI). As built, with the approved decisions, the conflicts reported and the remaining limitations: ACCOUNTING_LAB_SPEC §11. Not started: the screen and explanations (Phase 5C onwards).
 
 ### Phase 6: Cross-module experiences
 
@@ -520,7 +520,12 @@ Issues found while doing a phase, outside that phase's scope. Each item names th
 - **Phone width, Ledger (Phase 7; layout predates 4D):** the entry panel leaves almost no room for the content at 375 px.
 
 **Found in Phase 5A (Accounting Lab engine):**
-- **Decisions for Phase 5B** are listed in ACCOUNTING_LAB_SPEC §10.9 (balancing equity account, current/noncurrent debt, overpayments, paying declared dividends, linked depreciation, default tax rate, interest basis, cash flow line direction for raw entries, disclosure of unpaid dividends).
+- **Decisions for Phase 5B** are listed in ACCOUNTING_LAB_SPEC §10.9 (balancing equity account, current/noncurrent debt, overpayments, paying declared dividends, linked depreciation, default tax rate, interest basis, cash flow line direction for raw entries, disclosure of unpaid dividends). **Decided and implemented in Phase 5B** (§11.2).
+
+**Found in Phase 5B (Accounting Lab transaction mechanics):**
+- **New tax policy to confirm:** tax paid in excess of the period's recomputed tax becomes an income tax receivable (ACCOUNTING_LAB_SPEC §11.3, C2). It follows from decisions 3 and 6 together but was not itself among the decisions.
+- **Sandbox period rules to confirm:** at most 12 months of depreciation per asset and of interest per loan in the period; interest principal at most the original principal; prepaid coverage 1–12 months (§11.3, C5 and C6).
+- **Interest principal after partial repayment** is trusted within the original principal (§11.11); a month-by-month outstanding-balance check would need dates or a schedule.
 
 **Found in Phase 4C (Vantage education):**
 - **Phone width, Vantage (Phase 7; layout predates 4C):** the input sidebar covers the content at 375 px until collapsed, and the content column is then about 200 px wide, so open panels are very long.

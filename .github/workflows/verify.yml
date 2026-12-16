@@ -64,7 +64,7 @@ jobs:
       - name: Educational framework (Phase 4A)
         run: npm run verify:learn
 
-      - name: Accounting Lab engine (Phase 5A)
+      - name: Accounting Lab engine (Phases 5A and 5B)
         run: npm run verify:accounting
 
       - name: Build

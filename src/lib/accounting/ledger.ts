@@ -1,56 +1,76 @@
 // ============================================================
 // ledger.ts -- opening position, posting, rejection and replay.
 //
-// The accounting state is the opening balances, the settings, and the
-// ordered list of accepted journal entries. Everything else (balances,
-// statements, invariants) is derived from it by statements.ts.
+// The accounting state is the opening position, the settings, the ordered
+// list of accepted journal entries and the subledger records those
+// transactions built. Everything else (balances, statements, invariants)
+// is derived by statements.ts.
 //
 // postTransaction() is pure. It returns either a new, frozen state, or the
 // *same* state object with the reasons for rejection. A transaction is
 // accepted only if every step passes:
 //
-//   1. its id is a non-empty string not already accepted;
-//   2. its inputs are valid and it builds journal entries (transactions.ts);
+//   1. its id is a non-empty string not already used by a transaction or
+//      a record;
+//   2. its inputs are valid, the records it names exist, it stays within
+//      the available balances, and it builds journal entries
+//      (transactions.ts);
 //   3. each entry passes the structural rules (journal.ts);
-//   4. it meets its business constraints against the current balances;
+//   4. no non-cash asset or liability would fall below zero (the
+//      available-balance rule as a backstop for every path, raw journal
+//      entries included);
 //   5. after tentatively posting it, every accounting invariant holds on
-//      the complete, tax-adjusted statements (statements.ts).
-//
-// Step 5 makes the invariants a property of every accepted state: a
-// transaction that would break an identity is rejected, never posted.
+//      the complete, tax-adjusted statements, including the reconciliation
+//      of the records to the ledger (statements.ts).
 //
 // replay() runs a transaction list from the opening position through
 // postTransaction and keeps the state after each step. Nothing depends on
 // the clock or on randomness, so the same inputs always give the same
-// history, and the state after step k equals replaying the first k
-// transactions.
+// history and the same records, and the state after step k equals
+// replaying the first k transactions.
 // ============================================================
 import { ACCOUNTS, account, isAccountId, type AccountId } from './chart';
 import { validateEntry, type Issue, type JournalEntry } from './journal';
 import { formatCents, isCents, MAX_LINE_CENTS, rateToPpm, type Cents } from './money';
+import { applyEntries, zeroBalances, type Balances } from './balances';
+import { allRecordIds, openingRecords, recordTotals, type OpeningRecords, type Records } from './records';
 import {
-  buildReport, zeroBalances, applyEntries,
-  type Balances, type LedgerSettings, type Report, type ResolvedSettings,
+  buildReport,
+  type LedgerSettings, type OpeningEquityAdjustment, type Report, type ResolvedSettings,
 } from './statements';
-import { buildEntries, transactionConstraints, type Transaction } from './transactions';
+import { buildEntries, type Transaction } from './transactions';
 
 /** Opening balances in normal-balance terms. Balance sheet accounts only; omitted accounts are zero. */
 export type OpeningBalances = Partial<Record<AccountId, Cents>>;
 
-/** The illustrative starting company (ACCOUNTING_LAB_SPEC §3): 100,000 of cash funded by shares. */
-export const DEFAULT_OPENING: Readonly<OpeningBalances> = Object.freeze({ cash: 10_000_000, commonStockAndApic: 10_000_000 });
-
 /**
- * Tax off by default (§4.3). The spec leaves the rate to the student and
- * sets no default; 0 is a placeholder, not a policy (decision for Phase 5B).
+ * The opening position: balances as stated, explicit equity adjustments,
+ * and the records behind every subledger balance (an opening PP&E balance
+ * needs its assets, notes payable their loans, and so on).
  */
-export const DEFAULT_SETTINGS: Readonly<LedgerSettings> = Object.freeze({ incomeTax: Object.freeze({ enabled: false, rate: 0 }) });
+export interface OpeningPosition extends OpeningRecords {
+  balances: OpeningBalances;
+  equityAdjustments?: OpeningEquityAdjustment[];
+}
+
+/** The illustrative starting company (ACCOUNTING_LAB_SPEC §3): 100,000 of cash funded by shares. */
+export const DEFAULT_OPENING: Readonly<OpeningPosition> = Object.freeze({ balances: Object.freeze({ cash: 10_000_000, commonStockAndApic: 10_000_000 }) });
+
+/** Illustrative, editable income tax rate when tax is turned on (approved for Phase 5B). */
+export const ILLUSTRATIVE_TAX_RATE = 0.25;
+
+/** Tax off by default (§4.3); 25% when the student turns it on. */
+export const DEFAULT_SETTINGS: Readonly<LedgerSettings> = Object.freeze({ incomeTax: Object.freeze({ enabled: false, rate: ILLUSTRATIVE_TAX_RATE }) });
 
 export interface LedgerState {
+  /** Opening balances after the explicit equity adjustments. */
   readonly opening: Balances;
+  readonly openingAdjustments: readonly OpeningEquityAdjustment[];
   readonly settings: ResolvedSettings;
-  /** Accepted transaction entries in order (the engine's tax entry is in report.journal only). */
+  /** Accepted transaction entries in order (the engine's tax entries are in report.journal only). */
   readonly entries: readonly JournalEntry[];
+  /** Subledger records built from the opening records and the accepted transactions. */
+  readonly records: Records;
   /** Dividends declared by accepted transactions (from their inputs). */
   readonly dividendsDeclared: Cents;
   /** Ids of accepted transactions, in order. */
@@ -102,19 +122,34 @@ function debitTotal(b: Partial<Record<AccountId, Cents>>): Cents {
   return t;
 }
 
-/** Assets − (liabilities + equity) of an opening position; 0 when it balances. */
-export function openingImbalance(opening: OpeningBalances): Cents {
-  return debitTotal(opening);
+/** A plain balances object is accepted wherever an opening position is. */
+export function toOpeningPosition(o: OpeningPosition | OpeningBalances): OpeningPosition {
+  return o && typeof o === 'object' && 'balances' in o ? (o as OpeningPosition) : { balances: (o ?? {}) as OpeningBalances };
+}
+
+/** Assets − (liabilities + equity) of an opening position, adjustments included; 0 when it balances. */
+export function openingImbalance(opening: OpeningPosition | OpeningBalances): Cents {
+  const p = toOpeningPosition(opening);
+  const adj = (p.equityAdjustments ?? []).reduce((t, a) => t + a.amount, 0);
+  return debitTotal(p.balances) - adj;
 }
 
 /**
- * The opening position with one equity account adjusted so it balances
- * (§3: "the editor offers a balancing equity entry"). Which equity account
- * takes the difference is the caller's choice: the spec does not say.
+ * The opening position plus one explicitly identified equity adjustment
+ * that makes it balance (§3 "the editor offers a balancing equity entry";
+ * approved decision 1). The adjustment is disclosed; it is not income and
+ * not a cash transaction. The caller names the account and the reason.
  */
-export function withBalancingEquity(opening: OpeningBalances, equity: 'commonStockAndApic' | 'retainedEarnings'): OpeningBalances {
-  const gap = openingImbalance(opening);
-  return { ...opening, [equity]: (opening[equity] ?? 0) + gap };
+export function withBalancingEquity(
+  opening: OpeningPosition | OpeningBalances,
+  equity: 'commonStockAndApic' | 'retainedEarnings',
+  reason = 'Balancing adjustment to the opening position',
+): OpeningPosition {
+  const p = toOpeningPosition(opening);
+  const gap = openingImbalance(p);
+  if (gap === 0) return p;
+  const n = (p.equityAdjustments ?? []).length + 1;
+  return { ...p, equityAdjustments: [...(p.equityAdjustments ?? []), { id: `opening-adjustment-${n}`, account: equity, amount: gap, reason }] };
 }
 
 export function resolveSettings(settings: LedgerSettings): { ok: true; settings: ResolvedSettings } | { ok: false; errors: Issue[] } {
@@ -128,31 +163,31 @@ export function resolveSettings(settings: LedgerSettings): { ok: true; settings:
 }
 
 /**
- * Warnings for a legitimate but unusual result. Raised only when the step
- * made the balance negative or more negative, so an existing overdraft
- * does not warn again on every later transaction.
+ * The negative-cash warning (L1). Raised only when the step made cash
+ * negative or more negative. Limitations: the overdraft is not
+ * reclassified as a liability and bears no interest.
  */
 export function balanceWarnings(before: Balances, after: Balances): Issue[] {
-  const w: Issue[] = [];
-  const worse = (id: AccountId) => after[id] < 0 && after[id] < before[id];
+  if (after.cash < 0 && after.cash < before.cash) {
+    return [{ code: 'NEGATIVE_CASH', message: `Cash is negative (${formatCents(after.cash)}). A negative cash balance would really be an overdraft, a liability.` }];
+  }
+  return [];
+}
+
+/**
+ * The available-balance rule: no asset or liability other than cash may be
+ * taken below zero by a step (it may only stay where it was or rise).
+ * Accumulated depreciation is limited per asset by its record.
+ */
+export function availableBalanceViolations(before: Balances, after: Balances): Issue[] {
+  const out: Issue[] = [];
   for (const a of ACCOUNTS) {
-    if (a.statement !== 'BS' || a.classification === 'equity' || !worse(a.id)) continue;
-    const amt = formatCents(after[a.id]);
-    if (a.id === 'cash') {
-      w.push({ code: 'NEGATIVE_CASH', message: `Cash is negative (${amt}). A negative cash balance would really be an overdraft, a liability.` });
-    } else if (a.id === 'accountsReceivable') {
-      w.push({ code: 'RECEIVABLE_OVERCOLLECTED', message: `More was collected than customers owed: accounts receivable is ${amt}. The excess would really be a customer credit, a liability.` });
-    } else if (a.id === 'inventory') {
-      w.push({ code: 'INVENTORY_OVERSOLD', message: `More inventory was sold than was on hand: inventory is ${amt}.` });
-    } else {
-      w.push({ code: 'NEGATIVE_BALANCE', message: `${a.name} is negative (${amt}).` });
+    if (a.statement !== 'BS' || a.id === 'cash' || a.classification === 'equity') continue;
+    if (after[a.id] < 0 && after[a.id] < before[a.id]) {
+      out.push({ code: 'INSUFFICIENT_BALANCE', message: `${a.name} would fall to ${formatCents(after[a.id])}; a transaction cannot use more than is there` });
     }
   }
-  const net = (b: Balances) => b.propertyPlantEquipment - b.accumulatedDepreciation;
-  if (net(after) < 0 && net(after) < net(before)) {
-    w.push({ code: 'ACCUMULATED_DEPRECIATION_EXCEEDS_COST', message: `Accumulated depreciation exceeds the equipment's cost: net PP&E is ${formatCents(net(after))}.` });
-  }
-  return w;
+  return out;
 }
 
 function failedInvariants(r: Report): Issue[] {
@@ -161,11 +196,15 @@ function failedInvariants(r: Report): Issue[] {
 
 // ---- opening ---------------------------------------------------------------------------------
 
-export function validateOpening(opening: OpeningBalances): { errors: Issue[]; warnings: Issue[]; balances: Balances | null } {
+export function validateOpening(input: OpeningPosition | OpeningBalances): {
+  errors: Issue[]; warnings: Issue[]; balances: Balances | null; adjustments: OpeningEquityAdjustment[]; records: Records | null;
+} {
+  const fail = (errors: Issue[]) => ({ errors, warnings: [], balances: null, adjustments: [], records: null });
+  if (!input || typeof input !== 'object') return fail([{ code: 'INVALID_OPENING', message: 'The opening position must be an object' }]);
+  const p = toOpeningPosition(input);
+  const opening = p.balances;
+  if (!opening || typeof opening !== 'object') return fail([{ code: 'INVALID_OPENING', message: 'Opening balances must be an object of account amounts' }]);
   const errors: Issue[] = [];
-  if (!opening || typeof opening !== 'object') {
-    return { errors: [{ code: 'INVALID_OPENING', message: 'Opening balances must be an object of account amounts' }], warnings: [], balances: null };
-  }
   const b = zeroBalances();
   for (const [k, v] of Object.entries(opening)) {
     if (!isAccountId(k)) { errors.push({ code: 'UNKNOWN_ACCOUNT', message: `Opening balance for unknown account "${k}"` }); continue; }
@@ -176,28 +215,54 @@ export function validateOpening(opening: OpeningBalances): { errors: Issue[]; wa
       errors.push({ code: 'OPENING_INCOME_ACCOUNT', message: `${def.name} must open at zero: the Lab covers one period, so income statement accounts start empty` });
       continue;
     }
+    if (def.statement === 'BS' && def.id !== 'cash' && def.classification !== 'equity' && v < 0) {
+      errors.push({ code: 'OPENING_NEGATIVE_BALANCE', message: `Opening ${def.name} cannot be negative` });
+      continue;
+    }
     b[k] = v;
   }
-  if (errors.length) return { errors, warnings: [], balances: null };
+
+  // Explicit equity adjustments.
+  const adjustments: OpeningEquityAdjustment[] = [];
+  const adjIds = new Set<string>();
+  for (const a of p.equityAdjustments ?? []) {
+    if (!a || typeof a.id !== 'string' || a.id.trim() === '' || adjIds.has(a.id)) { errors.push({ code: 'INVALID_OPENING_ADJUSTMENT', message: 'Every opening equity adjustment needs a unique id' }); continue; }
+    adjIds.add(a.id);
+    if (a.account !== 'commonStockAndApic' && a.account !== 'retainedEarnings') { errors.push({ code: 'INVALID_OPENING_ADJUSTMENT', message: `Adjustment ${a.id}: only paid-in capital or retained earnings can be adjusted` }); continue; }
+    if (!isCents(a.amount) || a.amount === 0 || Math.abs(a.amount) > MAX_LINE_CENTS) { errors.push({ code: 'INVALID_OPENING_ADJUSTMENT', message: `Adjustment ${a.id}: amount must be non-zero whole cents` }); continue; }
+    if (typeof a.reason !== 'string' || a.reason.trim() === '') { errors.push({ code: 'INVALID_OPENING_ADJUSTMENT', message: `Adjustment ${a.id}: state the reason` }); continue; }
+    adjustments.push({ id: a.id, account: a.account, amount: a.amount, reason: a.reason });
+    b[a.account] += a.amount;
+  }
+
+  const rec = openingRecords(p);
+  errors.push(...rec.errors);
+  if (errors.length) return fail(errors);
+
   const gap = debitTotal(b);
   if (gap !== 0) {
-    return {
-      errors: [{ code: 'OPENING_UNBALANCED', message: `Opening balances do not balance: assets − (liabilities + equity) = ${formatCents(gap)}` }],
-      warnings: [], balances: null,
-    };
+    return fail([{ code: 'OPENING_UNBALANCED', message: `Opening balances do not balance: assets − (liabilities + equity) = ${formatCents(gap)}. Add an explicit opening equity adjustment if that is intended.` }]);
   }
-  return { errors: [], warnings: balanceWarnings(zeroBalances(), b), balances: b };
+  const recon: Issue[] = [];
+  for (const [id, total] of Object.entries(recordTotals(rec.records)) as [AccountId, Cents][]) {
+    if (b[id] !== total) recon.push({ code: 'OPENING_RECORDS_MISMATCH', message: `Opening ${account(id).name} is ${formatCents(b[id])} but its records total ${formatCents(total)}` });
+  }
+  if (recon.length) return fail(recon);
+  return { errors: [], warnings: balanceWarnings(zeroBalances(), b), balances: b, adjustments, records: rec.records };
 }
 
-export function createLedger(opening: OpeningBalances = DEFAULT_OPENING, settings: LedgerSettings = DEFAULT_SETTINGS): Created {
+export function createLedger(opening: OpeningPosition | OpeningBalances = DEFAULT_OPENING, settings: LedgerSettings = DEFAULT_SETTINGS): Created {
   const v = validateOpening(opening);
   const rs = resolveSettings(settings);
   const errors = [...v.errors, ...(rs.ok ? [] : rs.errors)];
-  if (errors.length || !v.balances || !rs.ok) return { ok: false, errors };
-  const report = buildReport(v.balances, [], rs.settings, 0);
+  if (errors.length || !v.balances || !v.records || !rs.ok) return { ok: false, errors };
+  const report = buildReport({ opening: v.balances, openingAdjustments: v.adjustments, entries: [], settings: rs.settings, dividendsDeclared: 0, records: v.records });
   const bad = failedInvariants(report);
   if (bad.length) return { ok: false, errors: bad };
-  const state: LedgerState = deepFreeze({ opening: v.balances, settings: rs.settings, entries: [], dividendsDeclared: 0, accepted: [], report });
+  const state: LedgerState = deepFreeze({
+    opening: v.balances, openingAdjustments: v.adjustments, settings: rs.settings, entries: [], records: v.records,
+    dividendsDeclared: 0, accepted: [], report,
+  });
   return { ok: true, state, warnings: v.warnings };
 }
 
@@ -208,21 +273,15 @@ export function postTransaction(state: LedgerState, tx: Transaction): PostResult
 
   if (!tx || typeof tx !== 'object') return reject([{ code: 'INVALID_TRANSACTION', message: 'A transaction must be an object' }]);
   if (typeof tx.id !== 'string' || tx.id.trim() === '') return reject([{ code: 'INVALID_ID', message: 'A transaction needs a non-empty id' }]);
-  if (state.accepted.includes(tx.id)) return reject([{ code: 'DUPLICATE_ID', message: `A transaction with id "${tx.id}" is already in the ledger` }]);
+  if (state.accepted.includes(tx.id) || allRecordIds(state.records).includes(tx.id)) {
+    return reject([{ code: 'DUPLICATE_ID', message: `The id "${tx.id}" is already used by a transaction or record` }]);
+  }
 
-  const built = buildEntries(tx);
+  const built = buildEntries(tx, { balances: state.report.balances, records: state.records });
   if (built.errors.length) return reject(built.errors);
 
-  const structural = built.entries.flatMap((e) => validateEntry(e, 'transaction'));
+  const structural = built.entries.flatMap((e) => validateEntry(e));
   if (structural.length) return reject(structural);
-
-  const constraints = transactionConstraints(tx, state.report.balances);
-  if (constraints.length) return reject(constraints);
-
-  if (built.entries.length === 0) {
-    const next: LedgerState = deepFreeze({ ...state, accepted: [...state.accepted, tx.id] });
-    return { status: 'accepted', state: next, entries: [], warnings: [{ code: 'NO_ACCOUNTING_EFFECT', message: 'Every amount is zero, so nothing is recorded.' }] };
-  }
 
   // Range: every pre-tax balance must stay a safe integer before statements are built.
   const pre = applyEntries(state.report.balances, built.entries);
@@ -232,21 +291,26 @@ export function postTransaction(state: LedgerState, tx: Transaction): PostResult
 
   const entries = [...state.entries, ...built.entries];
   const dividendsDeclared = state.dividendsDeclared + built.dividendsDeclared;
-  const report = buildReport(state.opening, entries, state.settings, dividendsDeclared);
+  const report = buildReport({ opening: state.opening, openingAdjustments: state.openingAdjustments, entries, settings: state.settings, dividendsDeclared, records: built.records });
+
+  const overdrawn = availableBalanceViolations(state.report.balances, report.balances);
+  if (overdrawn.length) return reject(overdrawn);
   const broken = failedInvariants(report);
   if (broken.length) return reject(broken);
 
-  const warnings = balanceWarnings(state.report.balances, report.balances);
+  const warnings = built.entries.length === 0
+    ? [{ code: 'NO_ACCOUNTING_EFFECT', message: 'The monetary effect is zero, so no journal entry is recorded.' }]
+    : balanceWarnings(state.report.balances, report.balances);
   const next: LedgerState = deepFreeze({
-    opening: state.opening, settings: state.settings, entries, dividendsDeclared,
-    accepted: [...state.accepted, tx.id], report,
+    opening: state.opening, openingAdjustments: state.openingAdjustments, settings: state.settings, entries, records: built.records,
+    dividendsDeclared, accepted: [...state.accepted, tx.id], report,
   });
   return { status: 'accepted', state: next, entries: built.entries, warnings };
 }
 
 // ---- replay ----------------------------------------------------------------------------------
 
-export function replay(input: { opening?: OpeningBalances; settings?: LedgerSettings; transactions: readonly Transaction[] }): LedgerRun {
+export function replay(input: { opening?: OpeningPosition | OpeningBalances; settings?: LedgerSettings; transactions: readonly Transaction[] }): LedgerRun {
   const created = createLedger(input.opening ?? DEFAULT_OPENING, input.settings ?? DEFAULT_SETTINGS);
   if (!created.ok) return { ok: false, errors: created.errors };
   const history: HistoryRecord[] = [];

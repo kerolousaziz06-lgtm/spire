@@ -70,7 +70,7 @@ npm run verify:harness   # the harness's own exit-code logic
 npm run verify:math      # the financial verification suite
 npm run verify:data      # the data checks catch each known fault
 npm run verify:learn     # the educational framework
-npm run verify:accounting   # the Accounting Lab engine (Phase 5A)
+npm run verify:accounting   # the Accounting Lab engine (Phases 5A and 5B)
 npm run fixture:dataset -- /tmp/x --fault market-outage   # a broken dataset to try the gate on
 npm run build
 
@@ -154,7 +154,7 @@ Totals must equal the sum of their parts exactly (to the cent, or to a stated fl
 - Ledger Sankey in = out (existing `flowImbalance`).
 - DCF: PV explicit + PV terminal = EV; EV − net debt = equity.
 - FCFF − after-tax interest = OCF − capex.
-- Accounting Lab invariants (ACCOUNTING_LAB_SPEC §8). **Implemented in Phase 5A** (`verify:accounting`; §4.8).
+- Accounting Lab invariants (ACCOUNTING_LAB_SPEC §8). **Implemented in Phase 5A**, extended to the full transaction catalogue in Phase 5B (`verify:accounting`; §4.8).
 
 ### 4.4 Input validation tests
 
@@ -242,9 +242,9 @@ Once tooling is approved:
 
 ---
 
-### 4.8 Accounting Lab engine (Phase 5A)
+### 4.8 Accounting Lab engine (Phases 5A and 5B)
 
-**Status: implemented in Phase 5A.** `npm run verify:accounting` (`scripts/verify-accounting.ts`, 249 assertions, minimum 249) runs in the `verify` job. It covers ACCOUNTING_LAB_SPEC §8 for the engine; the browser tests listed there wait for the screen.
+**Status: implemented in Phase 5A, extended in Phase 5B.** `npm run verify:accounting` (`scripts/verify-accounting.ts`, 388 assertions, minimum 388; 249 after 5A) runs in the `verify` job. It covers ACCOUNTING_LAB_SPEC §8 for the engine; the browser tests listed there wait for the screen. Phase 5B changed some 5A inputs and expected values under the approved decisions (ACCOUNTING_LAB_SPEC §11.2); each change keeps the 5A value in a comment beside its new derivation, and no check was removed (the 5A warning checks became rejection checks with the boundary case accepted).
 
 | Layer | What it checks |
 |---|---|
@@ -254,10 +254,12 @@ Once tooling is approved:
 | Property | 300 seeded sequences × 30 transactions, 10% injected invalid; an independent oracle written from §5 predicts 22 figures after every accepted step; every invalid transaction rejected with the state unchanged |
 | Edge cases | Opening-balance validation; zero amounts; negative cash, equity, receivables and inventory (accepted with warnings); tax on with a loss; rejection codes for every structural rule; overflow |
 | Replay | Determinism, JSON round trip, every prefix equals the recorded state, rejected steps, edits, reordering, deletion |
-| Tamper | A report with one figure altered fails the intended invariant (11 cases), so the checker is not tautological |
+| Tamper | A report with one figure altered fails the intended invariant (16 cases, including tampered records and subtotals), so the checker is not tautological |
 | Source | The engine imports no React, DOM, storage, clock or randomness, and has no floating-point tolerance |
+| Linked mechanics (5B, section O) | Hand-calculated benchmarks for depreciation linked to assets (cumulative rounding, end of life, period limit, opening assets), current and noncurrent debt, interest accrual and payment with its disclosed basis, prepaid recognition, dividend declaration and payment with the disclosure, tax payment and the recoverable excess, opening positions with records and explicit equity adjustments, raw-entry restrictions; a 16-transaction integrated year; replay of every prefix rebuilds state and records |
+| Property (5B) | The oracle covers all 19 transaction kinds, the records and every available-balance rule; every fifth sequence starts from an opening position with records; each sequence is replayed and must rebuild the identical final state; all 15 rejection rules must occur |
 
-Failure detection was demonstrated by six engine mutations in a working copy (ACCOUNTING_LAB_SPEC §10.8): each made the suite exit 1 or 2.
+Failure detection was demonstrated by six engine mutations in Phase 5A and twelve more in Phase 5B, in a working copy (ACCOUNTING_LAB_SPEC §10.8, §11.10): each made the suite exit 1 or 2.
 
 ## 5. Test catalogue for confirmed findings
 

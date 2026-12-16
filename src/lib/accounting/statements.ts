@@ -15,6 +15,17 @@
 // after any transaction are complete statements for the period so far.
 // With tax off there is no tax entry.
 //
+// Because the accrual is recomputed, a later loss can reduce it below tax
+// already paid. The excess is then not a negative liability but a
+// recoverable asset: the engine writes a second entry, Dr Income tax
+// receivable / Cr Income tax payable, for it (ACCOUNTING_LAB_SPEC §10.11).
+// A payment can never exceed what is payable when it is made
+// (transactions.ts), so this is the only way the excess arises.
+//
+// Opening equity adjustments (§10.11) are part of the opening position:
+// they are disclosed, and they never pass through income, the journal or
+// the cash flow statement.
+//
 // Balances are reported in normal-balance terms: positive means the
 // account's normal side (a debit for Cash, a credit for Notes payable).
 // ============================================================
@@ -24,8 +35,10 @@ import {
 } from './chart';
 import { entryFlows, signedDebit, validateEntry, type JournalEntry } from './journal';
 import { applyRatePpm, isCents, type Cents } from './money';
+import { applyEntries, asDebit, type Balances } from './balances';
+import { reconcileRecords, type InterestAccrual, type Records } from './records';
+export type { Balances } from './balances';
 
-export type Balances = Readonly<Record<AccountId, Cents>>;
 
 export interface LedgerSettings {
   incomeTax: { enabled: boolean; rate: number };
@@ -74,10 +87,14 @@ export interface IncomeStatement {
 }
 
 export interface BalanceSheet {
-  /** Contra-assets carry a negative amount here, so the lines add to the total. */
+  /** Contra-assets carry a negative amount here, so the lines add to the total. Current lines first. */
   assets: AmountLine<AccountId>[];
+  totalCurrentAssets: Cents;
+  totalNoncurrentAssets: Cents;
   totalAssets: Cents;
   liabilities: AmountLine<AccountId>[];
+  totalCurrentLiabilities: Cents;
+  totalNoncurrentLiabilities: Cents;
   totalLiabilities: Cents;
   /** Retained earnings here is closing: the ledger balance plus net income for the period. */
   equity: AmountLine<AccountId>[];
@@ -85,7 +102,21 @@ export interface BalanceSheet {
   totalLiabilitiesAndEquity: Cents;
 }
 
+/** An explicitly identified adjustment to opening equity (§10.11). */
+export interface OpeningEquityAdjustment {
+  id: string;
+  account: 'commonStockAndApic' | 'retainedEarnings';
+  /** Added to the stated opening balance of the account (negative reduces it). */
+  amount: Cents;
+  reason: string;
+}
+
 export interface RetainedEarningsStatement {
+  /** Opening retained earnings as stated in the opening balances. */
+  openingAsStated: Cents;
+  /** Explicit opening adjustments to retained earnings. */
+  openingAdjustments: Cents;
+  /** openingAsStated + openingAdjustments. */
   opening: Cents;
   netIncome: Cents;
   dividendsDeclared: Cents;
@@ -118,6 +149,13 @@ export interface CashFlowStatement {
   closingCash: Cents;
   /** Supplemental disclosure: investing and financing activities with no cash. */
   noncash: { items: NoncashActivity[]; investing: Cents; financing: Cents };
+  /**
+   * Supplemental disclosure, separate from financing cash flows: dividends
+   * declared this period (retained earnings down, dividends payable up, no
+   * cash), how much of them was paid in cash, and how much is unpaid at the
+   * end of the period. Payments of earlier declarations are cash flows only.
+   */
+  dividends: { declared: Cents; paidInCash: Cents; unpaidAtEnd: Cents };
 }
 
 export interface InvariantResult {
@@ -137,7 +175,8 @@ export type InvariantId =
   | 'category-totals'
   | 'method-agreement'
   | 'noncash-neutral'
-  | 'income-tax';
+  | 'income-tax'
+  | 'subledger-reconciliation';
 
 export interface Report {
   /** Accepted transaction entries, then the engine's income tax entry if any. */
@@ -148,32 +187,30 @@ export interface Report {
   balanceSheet: BalanceSheet;
   cashFlow: CashFlowStatement;
   retainedEarnings: RetainedEarningsStatement;
+  /** Asset, loan, prepayment and dividend records, reconciled to the ledger. */
+  subledgers: Records;
+  disclosures: {
+    /** The calculation basis of every interest accrual. */
+    interest: InterestAccrual[];
+    openingAdjustments: OpeningEquityAdjustment[];
+  };
+  /** Dividends declared by accepted transactions, from their inputs. */
+  dividendsDeclared: Cents;
   invariants: InvariantResult[];
 }
 
+export interface ReportInput {
+  /** Opening balances after the explicit equity adjustments. */
+  opening: Balances;
+  openingAdjustments: readonly OpeningEquityAdjustment[];
+  entries: readonly JournalEntry[];
+  settings: ResolvedSettings;
+  dividendsDeclared: Cents;
+  records: Records;
+}
+
 export const INCOME_TAX_ENTRY_ID = 'system:income-tax';
-
-// ---- balances --------------------------------------------------------------------------------
-
-export function zeroBalances(): Record<AccountId, Cents> {
-  const b = {} as Record<AccountId, Cents>;
-  for (const a of ACCOUNTS) b[a.id] = 0;
-  return b;
-}
-
-/** The change one line makes to its account, in normal-balance terms. */
-export function normalDelta(accountId: AccountId, side: 'debit' | 'credit', amount: Cents): Cents {
-  return account(accountId).normal === side ? amount : -amount;
-}
-
-export function applyEntries(start: Balances, entries: readonly JournalEntry[]): Record<AccountId, Cents> {
-  const b = { ...start } as Record<AccountId, Cents>;
-  for (const e of entries) for (const l of e.lines) b[l.account] += normalDelta(l.account, l.side, l.amount);
-  return b;
-}
-
-/** Normal-balance amount to signed debit (debit-positive). */
-const asDebit = (id: AccountId, normalAmount: Cents): Cents => (account(id).normal === 'debit' ? normalAmount : -normalAmount);
+export const TAX_RECLASSIFICATION_ENTRY_ID = 'system:income-tax-receivable';
 
 // ---- income statement ------------------------------------------------------------------------
 
@@ -219,25 +256,32 @@ export function incomeTaxFor(pretaxIncome: Cents, s: ResolvedSettings): Cents {
 
 // ---- report ----------------------------------------------------------------------------------
 
-export function buildReport(
-  opening: Balances,
-  entries: readonly JournalEntry[],
-  settings: ResolvedSettings,
-  dividendsDeclared: Cents,
-): Report {
+export function buildReport(input: ReportInput): Report {
+  const { opening, entries, settings, dividendsDeclared, records } = input;
   const pre = applyEntries(opening, entries);
   const tax = incomeTaxFor(pretaxIncomeOf(pre), settings);
   const journal: JournalEntry[] = [...entries];
   if (tax !== 0) {
     journal.push({
-      id: INCOME_TAX_ENTRY_ID, transactionId: null, memo: 'Income tax for the period (current tax)', purpose: 'incomeTax',
+      id: INCOME_TAX_ENTRY_ID, transactionId: null, memo: 'Income tax for the period (current tax)', purpose: 'incomeTax', origin: 'system',
       lines: [
         { account: 'incomeTaxExpense', side: 'debit', amount: tax },
         { account: 'incomeTaxPayable', side: 'credit', amount: tax },
       ],
     });
   }
-  const balances = tax !== 0 ? applyEntries(pre, journal.slice(entries.length)) : pre;
+  const afterTax = applyEntries(pre, journal.slice(entries.length));
+  if (afterTax.incomeTaxPayable < 0) {
+    journal.push({
+      id: TAX_RECLASSIFICATION_ENTRY_ID, transactionId: null, purpose: 'taxReclassification', origin: 'system',
+      memo: 'Tax paid exceeds the tax for the period: the excess is recoverable',
+      lines: [
+        { account: 'incomeTaxReceivable', side: 'debit', amount: -afterTax.incomeTaxPayable },
+        { account: 'incomeTaxPayable', side: 'credit', amount: -afterTax.incomeTaxPayable },
+      ],
+    });
+  }
+  const balances = applyEntries(pre, journal.slice(entries.length));
 
   // Trial balance: each account in the column of its actual side.
   const rows: TrialBalanceRow[] = ACCOUNTS.map((a) => {
@@ -253,23 +297,32 @@ export function buildReport(
   const incomeStatement = incomeStatementOf(balances);
   const netIncome = incomeStatement.netIncome;
 
-  // Balance sheet.
-  const assets = ACCOUNTS.filter((a) => a.classification === 'asset' || a.classification === 'contraAsset')
-    .map((a) => ({ key: a.id, label: a.name, amount: a.classification === 'contraAsset' ? -balances[a.id] : balances[a.id] }));
-  const liabilities = ACCOUNTS.filter((a) => a.classification === 'liability')
-    .map((a) => ({ key: a.id, label: a.name, amount: balances[a.id] }));
+  // Balance sheet, current lines before noncurrent.
+  const bsLine = (a: (typeof ACCOUNTS)[number]) => ({ key: a.id, label: a.name, amount: a.classification === 'contraAsset' ? -balances[a.id] : balances[a.id] });
+  const inSection = (sec: string) => ACCOUNTS.filter((a) => a.section === sec).map(bsLine);
+  const currentAssets = inSection('currentAsset');
+  const noncurrentAssets = inSection('noncurrentAsset');
+  const currentLiabilities = inSection('currentLiability');
+  const noncurrentLiabilities = inSection('noncurrentLiability');
+  const assets = [...currentAssets, ...noncurrentAssets];
+  const liabilities = [...currentLiabilities, ...noncurrentLiabilities];
   const equity = ACCOUNTS.filter((a) => a.classification === 'equity')
     .map((a) => ({ key: a.id, label: a.name, amount: a.id === 'retainedEarnings' ? balances[a.id] + netIncome : balances[a.id] }));
   const totalAssets = sum(assets);
   const totalLiabilities = sum(liabilities);
   const totalEquity = sum(equity);
   const balanceSheet: BalanceSheet = {
-    assets, totalAssets, liabilities, totalLiabilities, equity, totalEquity,
+    assets, totalCurrentAssets: sum(currentAssets), totalNoncurrentAssets: sum(noncurrentAssets), totalAssets,
+    liabilities, totalCurrentLiabilities: sum(currentLiabilities), totalNoncurrentLiabilities: sum(noncurrentLiabilities), totalLiabilities,
+    equity, totalEquity,
     totalLiabilitiesAndEquity: totalLiabilities + totalEquity,
   };
 
   // Retained earnings reconciliation: from the statement inputs, not the ledger balance.
+  const reAdjust = input.openingAdjustments.filter((x) => x.account === 'retainedEarnings').reduce((t, x) => t + x.amount, 0);
   const retainedEarnings: RetainedEarningsStatement = {
+    openingAsStated: opening.retainedEarnings - reAdjust,
+    openingAdjustments: reAdjust,
     opening: opening.retainedEarnings,
     netIncome,
     dividendsDeclared,
@@ -314,9 +367,21 @@ export function buildReport(
     openingCash: opening.cash,
     closingCash: opening.cash + netChange,
     noncash: { items, investing: sum(items.map((i) => ({ amount: i.investing }))), financing: sum(items.map((i) => ({ amount: i.financing }))) },
+    dividends: (() => {
+      const period = records.dividends.filter((d) => d.origin === 'period');
+      const declared = period.reduce((t, d) => t + d.declared, 0);
+      const unpaidAtEnd = period.reduce((t, d) => t + d.unpaid, 0);
+      return { declared, paidInCash: declared - unpaidAtEnd, unpaidAtEnd };
+    })(),
   };
 
-  const report: Report = { journal, balances, trialBalance, incomeStatement, balanceSheet, cashFlow, retainedEarnings, invariants: [] };
+  const report: Report = {
+    journal, balances, trialBalance, incomeStatement, balanceSheet, cashFlow, retainedEarnings,
+    subledgers: records,
+    disclosures: { interest: records.loans.flatMap((l) => l.accruals), openingAdjustments: [...input.openingAdjustments] },
+    dividendsDeclared,
+    invariants: [],
+  };
   report.invariants = checkInvariants(report, settings);
   return report;
 }
@@ -349,7 +414,7 @@ export function checkInvariants(r: Report, s: ResolvedSettings): InvariantResult
   add('safe-integers', unsafe === 0, unsafe === 0 ? 'every amount is a whole number of cents' : `${unsafe} amount(s) are not safe integers`);
 
   // Every entry balances and is structurally valid (including the engine's own).
-  const bad = r.journal.filter((e) => validateEntry(e, e.purpose === 'incomeTax' ? 'system' : 'transaction').length > 0);
+  const bad = r.journal.filter((e) => validateEntry(e).length > 0);
   add('balanced-entries', bad.length === 0, bad.length === 0 ? `${r.journal.length} entries, each with debits = credits` : `invalid: ${bad.map((e) => e.id).join(', ')}`);
 
   add('trial-balance', r.trialBalance.totalDebits === r.trialBalance.totalCredits,
@@ -366,8 +431,12 @@ export function checkInvariants(r: Report, s: ResolvedSettings): InvariantResult
     ['pre-tax income', is.pretaxIncome === is.operatingIncome - is.totalNonOperatingExpenses],
     ['income tax', is.totalIncomeTax === sum(is.incomeTax)],
     ['net income', is.netIncome === is.pretaxIncome - is.totalIncomeTax],
-    ['total assets', bs.totalAssets === sum(bs.assets)],
-    ['total liabilities', bs.totalLiabilities === sum(bs.liabilities)],
+    ['total assets', bs.totalAssets === sum(bs.assets) && bs.totalAssets === bs.totalCurrentAssets + bs.totalNoncurrentAssets],
+    ['current assets', bs.totalCurrentAssets === sum(bs.assets.filter((l) => account(l.key).section === 'currentAsset'))],
+    ['total liabilities', bs.totalLiabilities === sum(bs.liabilities) && bs.totalLiabilities === bs.totalCurrentLiabilities + bs.totalNoncurrentLiabilities],
+    ['current liabilities', bs.totalCurrentLiabilities === sum(bs.liabilities.filter((l) => account(l.key).section === 'currentLiability'))],
+    ['retained earnings opening', r.retainedEarnings.opening === r.retainedEarnings.openingAsStated + r.retainedEarnings.openingAdjustments],
+    ['dividend disclosure', r.cashFlow.dividends.declared === r.cashFlow.dividends.paidInCash + r.cashFlow.dividends.unpaidAtEnd],
     ['total equity', bs.totalEquity === sum(bs.equity)],
     ['liabilities and equity', bs.totalLiabilitiesAndEquity === bs.totalLiabilities + bs.totalEquity],
     ['operating (indirect)', cf.operatingIndirect.total === cf.operatingIndirect.netIncome + sum(cf.operatingIndirect.noncashAdjustments) + sum(cf.operatingIndirect.workingCapital)],
@@ -402,6 +471,15 @@ export function checkInvariants(r: Report, s: ResolvedSettings): InvariantResult
   // Noncash activity moves no cash: what is not settled in investing is settled in financing.
   add('noncash-neutral', cf.noncash.investing + cf.noncash.financing === 0,
     `noncash investing ${cf.noncash.investing} + noncash financing ${cf.noncash.financing} = 0`);
+
+  // Records reconcile to the ledger: in total, record by record against the journal, and the
+  // dividends declared by transactions equal the declarations recorded this period.
+  const recon = reconcileRecords(r.subledgers, r.balances, r.journal);
+  const declaredRecords = r.subledgers.dividends.filter((d) => d.origin === 'period').reduce((t, d) => t + d.declared, 0);
+  if (declaredRecords !== r.dividendsDeclared) recon.push(`dividends declared ${r.dividendsDeclared}, declarations recorded ${declaredRecords}`);
+  if (r.retainedEarnings.dividendsDeclared !== r.dividendsDeclared) recon.push('retained earnings statement dividends differ from the declarations');
+  add('subledger-reconciliation', recon.length === 0,
+    recon.length === 0 ? `${r.subledgers.assets.length} assets, ${r.subledgers.loans.length} loans, ${r.subledgers.prepaids.length} prepayments, ${r.subledgers.dividends.length} declarations reconcile to the ledger` : recon.join('; '));
 
   const expectedTax = incomeTaxFor(is.pretaxIncome, s);
   add('income-tax', is.totalIncomeTax === expectedTax,
