@@ -37,6 +37,8 @@
 // a comment beside the new derivation, marked "5A:".
 // ============================================================
 import { readFileSync, readdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { legacyProjection } from './verify/legacy-report';
 import { createHarness, EXIT_ABORTED } from './verify/harness';
 import { mulberry32 } from '../src/lib/montecarlo';
 import {
@@ -587,6 +589,15 @@ const YEAR: Transaction[] = [
   say('tax off: every invariant holds after every step', off.history.every((x) => x.status === 'accepted' && allOk(x.state.report)));
 }
 
+// ---- legacy projection (Phase 5E.2 regression equivalence) ---------------------------------------
+// The report as it existed before Phase 5E.2: the 21 original accounts, the original statement fields and
+// the 12 original invariants (id and result). Phase 5E.2 may add fields and accounts, but for any business
+// that does not use them this projection must be byte-identical to what the Phase 5D engine produced.
+const LEGACY_DIGEST = '21c52fcda0d2caa02d757c3d611184bfe30b5261410e33c1a554e73c986fdfa2';
+const legacyHash = createHash('sha256');
+let legacyStates = 0;
+const fingerprint = (r: Report) => { legacyHash.update(json(legacyProjection(r))); legacyStates++; };
+
 // ---- G. property tests ---------------------------------------------------------------------------
 h.section('G. seeded random sequences (independent oracle)');
 console.log('G. seeded random sequences against the independent oracle');
@@ -825,6 +836,7 @@ console.log('G. seeded random sequences against the independent oracle');
       accepted++;
       state = r.state;
       states++;
+      fingerprint(state.report);
       warningsSeen += r.warnings.filter((w) => w.code === 'NEGATIVE_CASH').length;
       const rep = state.report;
       if (!allOk(rep)) invariantFailures++;
@@ -881,6 +893,11 @@ console.log('G. seeded random sequences against the independent oracle');
   say(`property: all ${invalidTried} injected invalid transactions are rejected`, invalidTried > 500 && invalidRejected === invalidTried);
   say('property: no rejection changed the state (same object, same content)', rejectionMutated === 0);
   say('property: replaying each sequence reconstructs the identical final state, records included', replayMismatch === 0);
+  // Phase 5E.2: every accepted state of the 300 sequences, projected onto the pre-5E.2 report, hashed. The constant was
+  // computed by this same code on the Phase 5D engine (commit 601ce63), before any engine change.
+  const digest = legacyHash.digest('hex');
+  console.log(`    legacy fingerprint over ${legacyStates} states: ${digest}`);
+  say('regression: the pre-5E.2 projection of every accepted state is byte-identical to the Phase 5D engine (sha-256)', digest === LEGACY_DIGEST);
   say('property: the sequences exercised the negative-cash warning (negative cash is accepted, not rejected)', warningsSeen > 100);
 }
 

@@ -27,6 +27,8 @@
 // Deterministic: seeded randomness, no network, no clock in assertions.
 // ============================================================
 import { fakeStorage } from './verify/fake-storage';
+import { createHash } from 'node:crypto';
+import { legacyProjection } from './verify/legacy-report';
 import { readFileSync, readdirSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -56,6 +58,7 @@ import { TransactionForm } from '../src/components/accounting/TransactionForm';
 import { BalanceSheet, CashFlowStatement, IncomeStatement } from '../src/components/accounting/Statements';
 
 const MIN_ASSERTIONS = 241;
+const LAB_LEGACY_DIGEST = 'dc2e8ee2f67a8d7bb3bfaabbb495ceefd6fbb1c56e6f4966ceb068b6f8088fc9';
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
 const say = (name: string, ok: boolean, detail = '') => console.log(`  ${h.check(name, ok)}  ${name}${ok || !detail ? '' : `   [${detail}]`}`);
@@ -361,6 +364,16 @@ let RICH: LabDocument = withTax(SAMPLE_BUSINESS_DOCUMENT);
   const rr = raw.ok ? addTransaction(RICH, raw.tx) : null;
   if (rr && ok(rr)) RICH = rr.doc;
   const kindsUsed = new Set(RICH.transactions.map((t) => t.kind));
+  // Phase 5E.2 regression: every step of this fixture, the sample business and each experiment's start, projected onto
+  // the pre-5E.2 report and hashed; the constant was computed by this code on the Phase 5D engine (commit 601ce63).
+  {
+    const hh = createHash('sha256');
+    for (const x of runOf(RICH).history) hh.update(json(legacyProjection(x.state.report)));
+    for (const d of [SIMPLE_DOCUMENT, SAMPLE_BUSINESS_DOCUMENT, ...EXPERIMENTS.map((e) => e.start)]) hh.update(json(legacyProjection(runOf(d).final.report)));
+    const digest = hh.digest('hex');
+    console.log(`    legacy fingerprint: ${digest}`);
+    say('regression: the v1 corpus (fixture steps, sample business, experiment starts) reports byte-identically to the Phase 5D engine', digest === LAB_LEGACY_DIGEST);
+  }
   say('the persistence fixture uses all 19 transaction kinds', TRANSACTION_KINDS.every((k) => kindsUsed.has(k)) && RICH.transactions.length === 20);
 
   const round = reviveLabDocument(JSON.parse(JSON.stringify(RICH)));
