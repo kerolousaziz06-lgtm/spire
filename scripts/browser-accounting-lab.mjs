@@ -235,10 +235,31 @@ try {
   await openLab();
   check('after a reload the year is still there: 16 transactions, same totals',
     (await historyCount()) === 17 && /Assets \$172,800\.00 = Liabilities \$70,800\.00 \+ Equity \$102,000\.00/.test(await status()));
-  await page.evaluate(() => localStorage.setItem('spire:accounting.lab', JSON.stringify({ version: 1, data: { name: 'x', transactions: [{ kind: 'mint' }] } })));
+  // 5E.2: the working document is stored under the schema 2 key; was the version 1 key 'spire:accounting.lab' and the
+  // notice 'could not be restored'. The unreadable copy is now set aside, not overwritten.
+  const corrupt = JSON.stringify({ labSchema: 2, data: { name: 'x', transactions: [{ kind: 'mint' }] } });
+  await page.evaluate((c) => localStorage.setItem('spire:accounting.lab.v2', c), corrupt);
   await page.reload({ waitUntil: 'networkidle0' });
   await openLab();
-  check('a corrupted stored document falls back to the simple company with a notice', /Assets \$100,000\.00/.test(await status()) && (await historyCount()) === 1 && (await page.content()).includes('could not be restored'));
+  check('a corrupted stored document falls back to the simple company with a notice', /Assets \$100,000\.00/.test(await status()) && (await historyCount()) === 1 && (await page.content()).includes('could not be read'));
+  check('…and the unreadable copy is set aside, not deleted', (await page.evaluate(() => localStorage.getItem('spire:accounting.lab.v2-unreadable'))) === corrupt);
+
+  // Migration (Phase 5E.2): a document saved by a Phase 5D build, under the version 1 key only.
+  log('Migration from version 1');
+  const v1 = JSON.stringify({ version: 1, data: { name: 'Old shop', opening: { balances: { cash: 5000000, commonStockAndApic: 5000000 } }, settings: { incomeTax: { enabled: false, rate: 0.25 } }, transactions: [{ id: 't1', kind: 'issueEquity', amount: 1000000 }] } });
+  await page.evaluate((x) => { localStorage.clear(); localStorage.setItem('spire:accounting.lab', x); }, v1);
+  await page.reload({ waitUntil: 'networkidle0' });
+  await openLab();
+  check('a version 1 document opens with its transaction: assets $60,000.00', (await historyCount()) === 2 && /Assets \$60,000\.00 = Liabilities \$0\.00 \+ Equity \$60,000\.00/.test(await status()));
+  const stored = await page.evaluate(() => ({ v1: localStorage.getItem('spire:accounting.lab'), backup: localStorage.getItem('spire:accounting.lab.v1-backup'), v2: localStorage.getItem('spire:accounting.lab.v2') }));
+  check('the version 1 original is untouched, a backup copy is kept, and the migrated document is saved under the schema 2 key',
+    stored.v1 === v1 && stored.backup === v1 && !!stored.v2 && JSON.parse(stored.v2).labSchema === 2 && JSON.parse(stored.v2).data.transactions.length === 1);
+  await page.reload({ waitUntil: 'networkidle0' });
+  await openLab();
+  check('after another reload it is read from the schema 2 key, unchanged', (await historyCount()) === 2 && /Assets \$60,000\.00/.test(await status()));
+  await page.evaluate(() => localStorage.clear());
+  await page.reload({ waitUntil: 'networkidle0' });
+  await openLab();
 
   // ---- scenarios: rebuild quickly, save, reset, load
   log('Saved scenarios');
@@ -251,6 +272,15 @@ try {
   check('reset returns to the opening position', (await historyCount()) === 1 && /Assets \$100,000\.00/.test(await status()));
   await clickButton('Load');
   check('loading the scenario restores its transaction', (await historyCount()) === 2 && /Assets \$125,000\.00/.test(await status()));
+  // Phase 5E.2 (D15): loading over work asks first.
+  await step('more equity', async () => { await kind('issueEquity'); await type('Cash raised', 1000); });
+  await clickButton('Load');
+  check('loading a scenario over work asks first, naming the business and its transactions', (await text('#al-scenarios .al-exp-confirm')).includes('and its 2 transactions') && (await historyCount()) === 3);
+  await clickButton('Keep my business');
+  check('declining keeps the work', (await historyCount()) === 3 && !(await page.$('#al-scenarios .al-exp-confirm')));
+  await clickButton('Load');
+  await page.click('#al-scenarios .al-exp-confirm .al-btn--primary');
+  check('confirming loads the scenario', (await historyCount()) === 2 && /Assets \$125,000\.00/.test(await status()));
 
   // ---- the sample business and a linked opening record
   log('Sample business and manual entry');
@@ -258,6 +288,9 @@ try {
   for (const t of tabs) if ((await t.evaluate((e) => e.textContent)) === 'Opening position') await t.click();
   const sampleBtns = await page.$$('button');
   for (const b of sampleBtns) if ((await b.evaluate((e) => e.textContent)).startsWith('Harbor Street Bikes')) { await b.click(); break; }
+  // 5E.2 (D15): a sample now asks before replacing work, as experiments did.
+  check('starting from the sample over work asks first', !!(await page.$('.al-opening .al-exp-confirm')));
+  await clickButton('Start from Harbor Street Bikes');
   await page.waitForFunction(() => document.querySelector('.al-statusbar')?.textContent.includes('101,000.00'));
   check('the sample business opens at assets $101,000.00 = $37,000.00 + $64,000.00', /Assets \$101,000\.00 = Liabilities \$37,000\.00 \+ Equity \$64,000\.00/.test(await status()));
   await step('pay old dividend', async () => { await kind('payDividend'); await record('Declaration', 'Last year’s dividend'); await type('Cash paid', 2000); });
@@ -273,6 +306,51 @@ try {
   const manual = await submit();
   check('the manual write-down is accepted: assets fall by 500.00', manual.ok && /Assets \$98,500\.00/.test(await status()));
   await shot('05-sample-manual');
+
+  // ---- Phase 5E.2: a template and every Tier 1 form not covered by the experiments
+  log('Templates and Tier 1 forms');
+  const tabTo = async (name) => { for (const t of await page.$$('[role=tab]')) if ((await t.evaluate((e) => e.textContent)) === name) { await t.click(); return; } };
+  await tabTo('Opening position');
+  const beforeTpl = await status();
+  await clickButton('Ridgeline Consulting: a consulting firm (services)');
+  check('a template asks before replacing work', !!(await page.$('.al-opening .al-exp-confirm')) && (await status()) === beforeTpl);
+  await clickButton('Keep my business');
+  check('declining keeps the business', (await status()) === beforeTpl);
+  const assumptionsBtns = await page.$$('.al-template-list button[aria-expanded]');
+  await assumptionsBtns[1].click();
+  check('a template’s assumptions open on request', (await text('.al-template-list')).includes('There is no unbilled work') && (await assumptionsBtns[1].evaluate((e) => e.getAttribute('aria-expanded'))) === 'true');
+  await clickButton('Ridgeline Consulting: a consulting firm (services)');
+  await clickButton('Start from Ridgeline Consulting');
+  await page.waitForFunction(() => document.querySelector('.al-statusbar')?.textContent.includes('92,000.00'));
+  check('Ridgeline opens at assets $92,000.00 = $12,000.00 + $80,000.00 with all 15 checks',
+    /Assets \$92,000\.00 = Liabilities \$12,000\.00 \+ Equity \$80,000\.00/.test(await status()) && (await status()).includes('15 of 15 checks hold'));
+  check('the banner says the template is illustrative, not a benchmark', (await text('.al-banner')).includes('not industry benchmarks'));
+  const openingText = await text('.al-opening');
+  check('the opening editor shows its allowance and wages owed under More accounts', openingText.includes('Wages owed (accrued)') && openingText.includes('Allowance for credit losses'), `name field: ${await page.$eval('.al-opening input[type=text]', (e) => e.value)}; ${openingText.slice(openingText.indexOf('More accounts'), openingText.indexOf('More accounts') + 120)}`);
+  await step('accrue wages', async () => { await kind('accrueExpense'); await type('Amount owed', 2000); });
+  await step('pay wages owed', async () => { await kind('payAccrued'); await type('Cash paid', 10000); });
+  await step('pay wages', async () => { await kind('payWages'); await type('Wages paid', 3000); });
+  const refusedCollect = await (async () => { await kind('collectReceivable'); await type('Cash collected', 44000); return submit(); })();
+  check('collecting 44,000 of 45,000 against a 2,000 allowance is refused, naming the 1,000 to release', !refusedCollect.ok && refusedCollect.text.includes('Release at least 1,000.00 of the allowance'), refusedCollect.text);
+  await type('Allowance to release', 1000);
+  const okCollect = await submit();
+  check('with an explicit release of 1,000 the collection is accepted', okCollect.ok, okCollect.text);
+  await step('dispose of computers', async () => { await kind('disposeAsset'); await record('Equipment', 'Computers'); await type('Cash received for it', 7000); });
+  await step('buy back shares', async () => { await kind('repurchaseShares'); await type('Cash paid', 5000); });
+  await step('reissue below cost', async () => { await kind('reissueTreasuryShares'); await type('What the company paid', 5000); await type('Cash received now', 4000); });
+  await step('take a deposit', async () => { await kind('receiveDeposit'); await type('Deposit received', 3000); });
+  await step('deliver against it', async () => { await kind('applyDeposit'); await type('Part of the deposit used', 3000); await type('Cost of the goods delivered', 0); });
+  // By hand: see the Phase 5E.2 as-built notes (ACCOUNTING_LAB_SPEC §14).
+  check('after the nine Tier 1 transactions: assets $81,000.00 = liabilities $4,000.00 + equity $77,000.00, all 15 checks',
+    /Assets \$81,000\.00 = Liabilities \$4,000\.00 \+ Equity \$77,000\.00/.test(await status()) && (await status()).includes('15 of 15 checks hold'), await status());
+  const isText = await cardText('Income statement');
+  check('the income statement shows the 1,000 disposal loss apart from revenue', isText.includes('Gain (loss) on disposal of assets') && /(−|-|\()1,000\.00/.test(isText), isText.slice(0, 400));
+  check('the retained earnings statement names the 1,000 treasury charge', (await cardText('Balance sheet')).includes('Less treasury shares reissued below cost'));
+  await tabTo('Records');
+  const recText = await text('.al-details');
+  check('the records tab lists the disposal, the deposit, wages owed, credit losses and treasury stock',
+    ['Equipment disposed of', 'Customer deposits', 'Wages and expenses owed', 'Credit losses', 'Treasury stock'].every((x) => recText.includes(x)));
+  await shot('09-tier1');
 
   // ---- keyboard and layout
   log('Keyboard and layout');
@@ -311,7 +389,7 @@ try {
   const methods = await text('.al-main > .lx .lx-body');
   check('the cash-method explanation quotes the engine: 0.00 by both views', methods.includes('$0.00 by the indirect view and $0.00 by the direct'), methods.slice(0, 200));
   for (const t of await page.$$('[role=tab]')) if ((await t.evaluate((e) => e.textContent)) === 'Concepts') await t.click();
-  check('the Concepts tab offers eleven ideas, all closed', (await page.$$('.al-concepts .lx-trigger')).length === 11 && !(await page.$('.al-concepts .lx-body')));
+  check('the Concepts tab offers fifteen ideas, all closed (5E.2: was eleven)', (await page.$$('.al-concepts .lx-trigger')).length === 15 && !(await page.$('.al-concepts .lx-body')));
   await (await trigger('Capital expenditure and depreciation')).click();
   check('opening one shows its fields', (await text('.al-concepts')).includes('Where the usual reading stops'));
   await step('overspend', async () => { await kind('payOperatingExpense'); await type('Expense paid', 200000); });
@@ -369,6 +447,15 @@ try {
     { name: 'equity 88,000.00 once all of it is expensed', re: /Equity \$88,000\.00/ });
   await play('Where did the profits go?', ['Buy stock for cash', 'Make a cash sale', 'Declare a dividend', 'Pay the dividend'],
     { name: 'assets 112,000.00, no dividend owed', re: /Assets \$112,000\.00 = Liabilities \$0\.00/ });
+  // Phase 5E.2 experiments.
+  await play('Customers who may not pay', ['Bill customers on credit', 'Estimate credit losses', 'Write off one customer', 'Collect from the others', 'A written-off customer pays after all'],
+    { name: 'assets 48,000.00 = equity 48,000.00 (revenue 40,000 less 2,000 expected losses)', re: /Assets \$48,000\.00 = Liabilities \$0\.00 \+ Equity \$48,000\.00/ });
+  await play('Cash first, revenue later', ['Receive a year of subscription fees', 'Provide three months of service', 'Take a deposit for an order', 'Refund the deposit'],
+    { name: 'assets 22,000.00 = liabilities 9,000.00 + equity 13,000.00', re: /Assets \$22,000\.00 = Liabilities \$9,000\.00 \+ Equity \$13,000\.00/ });
+  await tryIt('Customers who may not pay');
+  if (await page.$('.al-exp-confirm')) await clickButton('Replace and start');
+  check('the credit loss experiment shows the direct write-off method only as a labelled comparison', (await text('#al-experiments')).includes('For comparison only') && (await text('#al-experiments')).includes('not US GAAP'));
+  await clickButton('Leave experiment');
   await shot('08-experiments');
 
   // Assumptions stay the student's: change the dividend and the suggestion follows.

@@ -96,6 +96,9 @@ export function TransactionForm({ doc, report, editing, nextId, onSubmit, onCanc
   const recordField = spec.fields.find((f) => f.kind === 'record');
   const choices = useMemo(() => (recordField ? recordChoices(recordField.record as RecordType, report, doc) : []), [recordField, report, doc]);
   const missingRecord = !!recordField && choices.length === 0;
+  // Phase 5E.2: a record can exist and still not be choosable (equipment disposed of, a deposit used up).
+  const SUBLEDGER = { asset: 'assets', loan: 'loans', prepaid: 'prepaids', dividend: 'dividends', contract: 'contracts', deposit: 'deposits' } as const;
+  const hadRecord = !!recordField && report.subledgers[SUBLEDGER[recordField.record as RecordType]].length > 0;
   const hint = availability(kind, report);
 
   function submit(e: React.FormEvent) {
@@ -155,7 +158,7 @@ export function TransactionForm({ doc, report, editing, nextId, onSubmit, onCanc
         ))}
 
       {kind === 'accrueInterest' && <p className="al-note">Interest = principal × annual rate × months ÷ 12, rounded once to the cent. {INTEREST_BASIS_NOTE.split('. ').slice(1).join('. ')}</p>}
-      {missingRecord && recordField && <p className="al-note al-note--warn">There is no {RECORD_NOUN[recordField.record as RecordType]} yet. {NO_RECORD_HINT[recordField.record as RecordType]}</p>}
+      {missingRecord && recordField && <p className="al-note al-note--warn">{hadRecord ? `No ${RECORD_NOUN[recordField.record as RecordType]} is left to choose.` : `There is no ${RECORD_NOUN[recordField.record as RecordType]} yet.`} {NO_RECORD_HINT[recordField.record as RecordType]}</p>}
       {hint && <p className="al-avail">{hint}</p>}
 
       {messages.length > 0 && (

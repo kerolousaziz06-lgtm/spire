@@ -9,7 +9,7 @@
 // longer be accepted the change is refused, and the student can choose to
 // apply it with the transactions cleared instead.
 // ============================================================
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { NumericInput } from '../NumericInput';
 import { fractionBetween, nonNegative, anySign, type Validator } from '../../lib/numberInput';
 import { account, openingImbalance, validateOpening, withBalancingEquity, type AccountId, type OpeningPosition } from '../../lib/accounting';
@@ -41,12 +41,15 @@ export function OpeningEditor({ doc, onApply, onLoadSample }: Props) {
   const [assumptionsOf, setAssumptionsOf] = useState<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(() => draftUsesMoreAccounts(draftFromOpening(doc.name, doc.opening)));
 
-  // A new opening position from elsewhere (sample, scenario, undo) restarts the draft.
-  useEffect(() => {
+  // A new opening position from elsewhere (sample, template, scenario, undo) restarts the draft. Phase 5E.2: adjusted
+  // during render, not in an effect, so the editor never shows (or applies) the previous business's draft for a frame.
+  const [synced, setSynced] = useState({ opening: doc.opening, name: doc.name });
+  if (synced.opening !== doc.opening || synced.name !== doc.name) {
     const next = draftFromOpening(doc.name, doc.opening);
+    setSynced({ opening: doc.opening, name: doc.name });
     setDraft(next); setMessages([]); setRefused(false); setConfirming(null);
     if (draftUsesMoreAccounts(next)) setMoreOpen(true);
-  }, [doc.opening, doc.name]);
+  }
 
   const startFrom = (d: LabDocument) => (replacesBusiness(doc) ? setConfirming(d) : onLoadSample(d));
 
