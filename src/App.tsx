@@ -11,7 +11,7 @@
 // boundary, it survives navigation. usePersistedState then carries it
 // across reloads too.
 // ============================================================
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { StressTest } from './modules/StressTest';
 import { Vantage } from './modules/Vantage';
@@ -24,6 +24,11 @@ import { DEFAULT_SIM_STATE, reviveSimState, type SimState } from './lib/montecar
 import { DEFAULT_LBO_ASSUMPTIONS, reviveLboAssumptions, type LboAssumptions } from './lib/lbo';
 import { Ledger } from './modules/Ledger';
 import { Screener } from './modules/Screener';
+import { AccountingLab } from './modules/AccountingLab';
+import {
+  DEFAULT_LAB_DOCUMENT, reviveLabDocument, reviveScenarios,
+  type LabDocument, type LabScenario, type LabSession,
+} from './lib/accountingLab';
 import { SAMPLE_BUDGET, reviveBudget, type BudgetData } from './lib/budget';
 import { DEFAULT_PLAN, linksFor, revivePlan, type PlanLinks, type RetirementPlan } from './lib/retirement';
 import { usePersistedState } from './lib/hooks';
@@ -152,6 +157,28 @@ export default function App() {
   const [plan, setPlan] = usePersistedState<RetirementPlan>(STORAGE_KEYS.retirement, DEFAULT_PLAN, (raw) => revivePlan(raw));
   // Keyed on the months, not the whole budget: editing cash on hand must
   // not even re-run the projection.
+  // The Accounting Lab: the working document (opening position, settings,
+  // accepted transactions) and saved scenarios, persisted; undo and redo
+  // history in memory. Each stored value is rebuilt from known fields and
+  // replayed through the engine before use (accountingLab/document.ts); if
+  // that fails, the Lab starts from the simple company and says so.
+  const labRestore = useRef<string[]>([]);
+  const labDropped = useRef(0);
+  const [labDoc, setLabDoc] = usePersistedState<LabDocument>(STORAGE_KEYS.accountingLab, DEFAULT_LAB_DOCUMENT, (raw) => {
+    const doc = reviveLabDocument(raw);
+    if (!doc) labRestore.current = ['Your saved Accounting Lab work could not be restored (it was incomplete, changed, or made by an incompatible version), so the Lab starts from the simple company.'];
+    return doc;
+  });
+  const [labScenarios, setLabScenarios] = usePersistedState<LabScenario[]>(STORAGE_KEYS.accountingScenarios, [], (raw) => {
+    const r = reviveScenarios(raw);
+    labDropped.current = r.dropped;
+    return r.scenarios;
+  });
+  const [labHistory, setLabHistory] = useState<{ past: LabDocument[]; future: LabDocument[] }>({ past: [], future: [] });
+  const [labNotices, setLabNotices] = useState<string[]>(() => labRestore.current);
+  const labSession: LabSession = { doc: labDoc, past: labHistory.past, future: labHistory.future };
+  const setLabSession = (s: LabSession) => { setLabDoc(s.doc); setLabHistory({ past: s.past, future: s.future }); };
+
   const planLinks: PlanLinks = useMemo(() => linksFor(holdings, { months: budget.months, cashOnHand: null }),
     [budget.months, holdings]);
 
@@ -204,6 +231,9 @@ export default function App() {
     setSim(DEFAULT_SIM_STATE);
     setPlan(DEFAULT_PLAN);
     setMna(DEFAULT_MNA);
+    setLabDoc(DEFAULT_LAB_DOCUMENT);
+    setLabScenarios([]);
+    setLabHistory({ past: [], future: [] });
     // Last, so the two writes above do not survive in storage.
     clearAllPersisted();
   }
@@ -261,6 +291,18 @@ export default function App() {
             onPlan={setPlan}
             planLinks={planLinks}
             sample={{ seed: sim.seed, numPaths: sim.numPaths ?? settings.assumptions.defaultNumPaths }}
+          />
+        );
+      case 'accounting':
+        return (
+          <AccountingLab
+            session={labSession}
+            onSession={setLabSession}
+            scenarios={labScenarios}
+            onScenarios={setLabScenarios}
+            droppedScenarios={labDropped.current}
+            notices={labNotices}
+            onDismissNotices={() => setLabNotices([])}
           />
         );
 

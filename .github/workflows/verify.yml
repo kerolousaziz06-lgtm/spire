@@ -66,6 +66,8 @@ jobs:
 
       - name: Accounting Lab engine (Phases 5A and 5B)
         run: npm run verify:accounting
+      - name: Accounting Lab interface (Phase 5C)
+        run: npm run verify:accounting-lab
 
       - name: Build
         run: npm run build

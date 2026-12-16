@@ -72,6 +72,8 @@ export const STORAGE_KEYS = {
   presets: `${PREFIX}:vantage.presets`,
   mna: `${PREFIX}:mna.deal`,
   budget: `${PREFIX}:ledger.budget`,
+  accountingLab: `${PREFIX}:accounting.lab`,
+  accountingScenarios: `${PREFIX}:accounting.scenarios`,
 } as const;
 
 type Envelope = { version: number; data: unknown };

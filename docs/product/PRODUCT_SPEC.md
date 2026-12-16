@@ -110,7 +110,7 @@ These are the working decisions. Each lists the technical implication and anythi
 
 **Decision:** propose an interactive accounting environment where transactions flow through the three statements, with the accounting equation and transaction-level explanations.
 
-**Implications:** see [ACCOUNTING_LAB_SPEC.md](ACCOUNTING_LAB_SPEC.md). It is a new module with its own pure engine in `src/lib/`, following the existing architecture. Not implemented in Phase 2. **Phase 5A:** the pure engine is implemented (`src/lib/accounting/`, ACCOUNTING_LAB_SPEC §10). **Phase 5B:** the full transaction catalogue with linked records (§11). The screen is not implemented.
+**Implications:** see [ACCOUNTING_LAB_SPEC.md](ACCOUNTING_LAB_SPEC.md). It is a new module with its own pure engine in `src/lib/`, following the existing architecture. Not implemented in Phase 2. **Phase 5A:** the pure engine is implemented (`src/lib/accounting/`, ACCOUNTING_LAB_SPEC §10). **Phase 5B:** the full transaction catalogue with linked records (§11). **Phase 5C:** the interactive Lab screen (§12); comprehensive explanations are Phase 5D.
 
 ### 2.8 Module naming
 
@@ -139,7 +139,7 @@ Internal identifiers (`stress` module id, `StressTest.tsx`) can stay; they are n
 | M&A | M&A | M&A | Two companies, one deal. |
 | Ledger | Ledger | Ledger | Where the money went, and whether it lasts. |
 | Screener | Screener | Screener | Rank 189 companies at once. |
-| Accounting Lab (future) | Accounting Lab | Accounting Lab | To be written |
+| Accounting Lab | Accounting Lab | Accounting Lab | How statements move. |
 
 **Needs approval:** whether "Vantage" and "Ledger" should follow the same descriptive pattern as Portfolio (a plain navigation name plus descriptive title). The decision as given covers only Portfolio.
 

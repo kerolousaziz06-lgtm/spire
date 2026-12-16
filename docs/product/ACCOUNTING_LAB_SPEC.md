@@ -1,6 +1,6 @@
 # Accounting Lab proposal
 
-**Status:** Phase 2 proposal, approved. **Phase 5A: the core engine is implemented** (`src/lib/accounting/`, tests `npm run verify:accounting`); the as-built rules are in §10. **Phase 5B: the transaction catalogue (§5) is implemented** with linked asset, loan, prepayment and dividend records, under the approved decisions in §11.2; §11 records what was built and where it amends §§2–9. The screen and the explanations (§6) are not implemented (Phase 5C onwards).
+**Status:** Phase 2 proposal, approved. **Phase 5A: the core engine is implemented** (`src/lib/accounting/`, tests `npm run verify:accounting`); the as-built rules are in §10. **Phase 5B: the transaction catalogue (§5) is implemented** with linked asset, loan, prepayment and dividend records, under the approved decisions in §11.2; §11 records what was built and where it amends §§2–9. **Phase 5C: the interactive Lab is implemented** (`src/modules/AccountingLab.tsx`, `src/components/accounting/`, `src/lib/accountingLab/`; tests `npm run verify:accounting-lab`), with the approved C2, C5 and C6 policies recorded as sandbox policies; §12 records what was built. Comprehensive explanations and guided experiments (§6) are Phase 5D.
 
 **Goal.** A playground where a student changes an individual transaction and immediately sees its effect on the income statement, balance sheet and cash flow statement, with the accounting equation visibly holding after every change.
 
@@ -576,4 +576,67 @@ Failure detection was checked by mutating the engine in a working copy, restored
 - Tax: current tax only; no deferred tax, loss carry-forward or carry-back, or refund transaction for the receivable.
 - Negative cash as in §11.7. Dividends: cash only, no legal-restriction check.
 - Inventory at the student-entered cost per sale (L7). US GAAP classification only (L4).
-- No screen, explanations (§6) or browser tests yet.
+- No screen, explanations (§6) or browser tests yet. *(Phase 5C added the screen and browser tests, §12; the explanations remain Phase 5D.)*
+
+---
+
+## 12. Phase 5C as built (interactive Lab)
+
+The Lab is the module "Accounting Lab" in the sidebar and on the landing page. A student runs a fictional business, records transactions in plain language and watches the three statements change. The engine (§10, §11) is unchanged and remains the only source of figures.
+
+### 12.1 Layers
+
+| Layer | Where | Role |
+|---|---|---|
+| Engine | `src/lib/accounting/` | Unchanged. Posts, rejects, replays and reports. |
+| Lab document | `src/lib/accountingLab/document.ts` | The working document (`name`, opening position, settings, transactions). Every action (add, edit, delete, move, change settings or opening) builds a candidate document and replays it through the engine; it is accepted only if every transaction is accepted. A refusal returns the engine's reasons and **no document**, so the accepted state cannot change. Undo and redo keep previous documents (at most 50 steps); each is a valid document by construction, so undo needs no recomputation. Replay results are cached per document object. |
+| Forms | `forms.ts`, `opening.ts` | Plain-language field specifications for all 19 kinds; dollars typed are converted to cents once (`toCents`, half away from zero). Field errors (a blank amount, months out of range) are caught before the engine. |
+| View | `view.ts` | Formatting and labels only. `figures()` keys every reported figure; `changes()` is the difference between two **engine reports** (before and after a step). Statement totals are never computed in components (asserted by the test suite). |
+| Screen | `src/modules/AccountingLab.tsx`, `src/components/accounting/` | Form, history, change summary, statements and detail tabs. |
+
+### 12.2 Workflows
+
+- **Start.** The simple company (§3) by default; a sample business ("Harbor Street Bikes": receivables, inventory, a prepayment, equipment with accumulated depreciation, a bank loan split current/noncurrent, an unpaid dividend) one click away under *Opening position*. Opening balances and records are editable; balance-sheet totals for record-backed accounts come from the records. An unbalanced opening is never balanced silently: the student chooses an equity account and states the reason (`withBalancingEquity`, disclosed in the retained earnings reconciliation).
+- **Record.** The student chooses what happens (grouped: funding and debt, buying and selling, equipment, prepaid expenses, shareholders, income tax). Linked transactions offer the existing equipment, loans, prepayments and declared dividends by name ("Equipment bought in #2", "Bank loan (opening)") with their engine figures, and suggest what is there to use (months left this year, interest owed, principal outstanding). Available balances are shown for sales, collections and payments.
+- **Refusals.** Shown beside the form with the engine figure ("Customers owe only $15,000.00 … A Lab rule: …") and "Nothing in the business has changed." An edit, deletion, reorder or settings change that would invalidate a later transaction is refused and names it ("#4 (Sell goods …) would no longer be accepted: …").
+- **Warnings.** Negative cash is accepted with a warning; a zero amount is accepted and noted as having no accounting effect.
+- **See the effect.** The selected transaction (the latest by default) shows: the accounts that went up or down in plain language, whether cash moved and on which cash flow line, the income tax recalculation as a separate note ("This is an accrual, not a cash payment"; for the receivable, "assumed recoverable; no refund has been received"), and the change in net income, cash, total assets, liabilities and equity. Debits and credits sit behind a closed "Journal entry (debits = credits)" disclosure.
+- **Statements.** Income statement, balance sheet (with the retained earnings reconciliation) and cash flow statement, indirect or direct. Columns: optional *Before #k*, *Change from #k*, and *Year to date after #k* (income statement, cash flows) or *Balance after #k* (balance sheet). Zero lines are hidden unless "Show zero lines" is on. Cash flows show the noncash investing and financing activity and dividends declared, paid and unpaid apart from financing cash flows.
+- **History.** Opening row plus every transaction; selecting a row shows the position after it ("Viewing the position after #8 of 16; later transactions are not included"). Edit, move earlier or later, and delete on every row.
+- **Reconciliation indicators.** The status bar shows the accounting equation and "N of 12 checks hold" (the engine invariants, §11.8); each statement shows its own checks (equation, earnings link, cash link, both methods agreeing). Tabs: *Journal* (all entries including the system tax entries, and the trial balance), *Records* (equipment, loans with the interest basis, prepayments, dividends, each reconciled to its ledger account), *Checks*, *Assumptions* (the sandbox policies), *Opening position*.
+- **Undo, redo, reset.** Buttons and Ctrl/⌘ Z, Shift Ctrl/⌘ Z (outside input fields). *Reset to opening* clears the transactions and keeps the opening position and settings; it is undoable.
+- **Saved scenarios.** Save under a name (the same name updates), load, rename, delete; at most 24, newest first, in the common scenario envelope (`module`, `schemaVersion`, `savedAt`, `state`; REMEDIATION_PLAN E5). Loading re-validates and replays the stored document; one that no longer replays is refused with a message.
+- **Advanced.** A manual journal entry on the raw accounts the engine allows, with a running debit/credit balance; the engine's raw-entry rules apply (§11.6).
+- **Tax.** A switch and an editable rate in the status bar; turning tax on or changing the rate replays every transaction and is refused if that would invalidate one (for example a tax payment above the new tax).
+
+### 12.3 Approved sandbox policies (C2, C5, C6 and the interest basis)
+
+Approved for Phase 5C as **simplified sandbox policies, not universal accounting rules**. They appear in the *Assumptions* tab and where they apply.
+
+| Policy | As shown to the student |
+|---|---|
+| C2, income tax receivable | Tax is the year-to-date accrual, recalculated after every transaction, with no benefit on a loss. If a later loss brings the year's tax below tax already paid, the excess is an income tax receivable, **assumed recoverable**. No refund has been received and no cash moves. |
+| C5, prepaid coverage | Prepaid expenses cover 1 to 12 months and are always current. |
+| C6, one period | Everything happens in one reporting year with no dates: at most 12 months of depreciation per asset and 12 months of interest per loan. |
+| Interest-bearing principal | Interest = principal × annual rate × months ÷ 12 on the principal the student states, assumed owed for every month entered. After a repayment the student must enter the lower principal for later months: the Lab checks only that it does not exceed the most the loan owed this year, not the month-by-month balance. Shown on the interest form, in the Records tab (each accrual's principal, rate and months) and in Assumptions. |
+
+### 12.4 State and persistence
+
+- The current document is stored under `spire:accounting.lab` and scenarios under `spire:accounting.scenarios`, in the versioned envelope of `src/lib/persist.ts`, and are cleared by "Clear all data". Undo history is in memory only.
+- Revival is strict: every field is rebuilt from a whitelist per transaction kind (integer cents, known accounts and choices, at most 200 transactions, 12 lines per manual entry), then the whole document is replayed; any failure discards it. A discarded document falls back to the simple company with a visible notice; scenarios that cannot be read are dropped and counted.
+
+### 12.5 Verification
+
+- `npm run verify:accounting-lab` (`scripts/verify-accounting-lab.ts`, 204 assertions, minimum 204, in CI): sample positions; submission and rejection (the document and its report unchanged after every refusal); linked records and suggestions; edit, delete and reorder by replay with the broken step named; undo, redo and reset; settings and the opening position (including C2 reached through a later loss); strict revival with 20 corrupted variants and 600 seeded single-field corruptions (none throw; every kept document replays fully accepted); the real storage path through `persist.ts` with an in-memory `localStorage`; scenarios; form conversion and cents rounding for every kind; the integrated year of §11.9 entered through the forms, with every step's change in cash equal to its own cash lines (tax accruals never move cash) and the plain-language effects matching the statement changes; 40 seeded sessions of 40 random actions checked against independently kept undo stacks; server-rendered markup of the screen (engine totals present, no NaN or undefined, labelled controls); and source checks that no component builds reports or sums amounts. Failure detection: five mutations of the Lab layer (revival without replay, a refusal returning a document, a stale cached run, redo losing history, the change sign reversed) each made the suite fail.
+- `npm run browser:accounting-lab` (`scripts/browser-accounting-lab.mjs`, 35 checks; local only, needs Chrome and a running dev server): types the integrated year into the real forms with tax on and checks the screen against §11.9; a refusal; selecting a step; the direct method; undo and redo by button and keyboard; persistence across reload and recovery from a corrupted stored document; saving, resetting and loading a scenario; the sample business with an opening dividend paid and a manual journal entry; arrow keys between tabs; no sideways scrolling at 390 px; no console errors. Not in CI (TESTING_STRATEGY §2: browser tests in CI need approval).
+
+### 12.6 Remaining limitations
+
+- The engine limitations of §11.11 are unchanged.
+- Explanations are short and factual; the teaching content and guided experiments of §6 and §7 are Phase 5D.
+- Edits replay the whole document: fine at the 200-transaction cap, not designed for more.
+- Undo history is lost on reload (the document itself is kept).
+- The browser checks run locally, not in CI.
+- At phone width the Lab is usable but long: the form, history, change summary and statements stack in one column.
+- Amounts are US dollars with the app's number format; there is no currency choice in the Lab.
+

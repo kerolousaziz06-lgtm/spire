@@ -1,0 +1,747 @@
+// ============================================================
+// verify-accounting-lab.ts -- the interactive Accounting Lab (Phase 5C).
+//
+//   npm run verify:accounting-lab
+//
+// The interface layer over the engine: the working document and its
+// actions, undo and redo, persistence and saved scenarios, the transaction
+// forms, the read-only views, and the rendered screen. The engine itself
+// is verified by verify:accounting; here the question is whether the
+// interface keeps the engine authoritative and the accepted state intact.
+//
+//   A  sample positions
+//   B  transaction submission and rejection
+//   C  linked records
+//   D  edit, delete and reorder by replay
+//   E  undo, redo and reset
+//   F  settings and the opening position
+//   G  persistence (strict revival, storage round trip, fuzzed payloads)
+//   H  saved scenarios
+//   I  forms: dollars to cents, every kind, manual entries
+//   J  statement consistency: the interface shows only engine figures
+//   K  messages
+//   L  seeded random sessions
+//   M  rendered screen and accessibility markup
+//   N  separation (no statement arithmetic in components)
+//
+// Deterministic: seeded randomness, no network, no clock in assertions.
+// ============================================================
+import { fakeStorage } from './verify/fake-storage';
+import { readFileSync, readdirSync } from 'node:fs';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createHarness, EXIT_ABORTED } from './verify/harness';
+import { mulberry32 } from '../src/lib/montecarlo';
+import {
+  replay, stateAt, validateOpening, openingImbalance, withBalancingEquity, TRANSACTION_KINDS,
+  type Report, type Transaction, type TransactionKind,
+} from '../src/lib/accounting';
+import {
+  addTransaction, changeOpening, changeSettings, changes, commit, deleteScenario, describe, draftFromOpening, evaluate, figures,
+  fmtCents, fromTransaction, friendlyErrors, KIND_SPECS, kindSpec, loadScenario, manualToTransaction, manualTotals, moveTransaction, nextTransactionId,
+  openingFromDraft, plainEffects, recordChoices, recordLabels, redo, refusalMessages, removeTransaction, renameScenario, replaceTransaction,
+  resetTransactions, reviveLabDocument, reviveScenarios, runOf, saveScenario, sessionOf, suggestionsFor, toTransaction, touchesCash, undo,
+  DEFAULT_LAB_DOCUMENT, LAB_SCHEMA_VERSION, MAX_LAB_SCENARIOS, MAX_LAB_TRANSACTIONS, MAX_UNDO, SAMPLE_BUSINESS_DOCUMENT, SIMPLE_DOCUMENT,
+  type ActionResult, type FormValues, type LabDocument, type LabScenario, type LabSession,
+} from '../src/lib/accountingLab';
+import { STORAGE_KEYS, clearAllPersisted, loadPersisted, savePersisted } from '../src/lib/persist';
+import { AccountingLab } from '../src/modules/AccountingLab';
+import { ChangeSummary, History } from '../src/components/accounting/LabPanels';
+import { TransactionForm } from '../src/components/accounting/TransactionForm';
+import { BalanceSheet, CashFlowStatement, IncomeStatement } from '../src/components/accounting/Statements';
+
+const MIN_ASSERTIONS = 204;
+process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
+const h = createHarness();
+const say = (name: string, ok: boolean, detail = '') => console.log(`  ${h.check(name, ok)}  ${name}${ok || !detail ? '' : `   [${detail}]`}`);
+const json = (x: unknown) => JSON.stringify(x);
+const usd = (d: number) => Math.round(d * 100);
+const bs = (r: Report, k: string) => r.balanceSheet.assets.concat(r.balanceSheet.liabilities, r.balanceSheet.equity).find((l) => l.key === k)?.amount;
+const allOk = (r: Report) => r.invariants.length === 12 && r.invariants.every((i) => i.ok);
+const ok = (r: ActionResult): r is Extract<ActionResult, { ok: true }> => r.ok;
+const codes = (r: ActionResult) => (r.ok ? [] : r.errors.map((e) => e.code));
+const withTax = (doc: LabDocument, rate = 0.25): LabDocument => ({ ...doc, settings: { incomeTax: { enabled: true, rate } } });
+
+/** Builds a transaction through the form layer (dollars typed, converted once). */
+function form(doc: LabDocument, kind: TransactionKind, values: FormValues): Transaction {
+  const r = toTransaction(kind, { ...kindSpec(kind).defaults, ...values }, nextTransactionId(doc));
+  if (!r.ok) throw new Error(`form ${kind}: ${r.errors.map((e) => e.message).join('; ')}`);
+  return r.tx;
+}
+/** Adds through the form layer and requires acceptance. */
+function add(doc: LabDocument, kind: TransactionKind, values: FormValues = {}): LabDocument {
+  const r = addTransaction(doc, form(doc, kind, values));
+  if (!r.ok) throw new Error(`add ${kind}: ${r.errors.map((e) => `${e.code} ${e.message}`).join('; ')}`);
+  return r.doc;
+}
+
+// ------------------------------------------------------------------
+console.log('A  sample positions');
+h.section('A  sample positions');
+{
+  const s = evaluate(SIMPLE_DOCUMENT);
+  say('the simple company (spec §3) replays: cash 100,000 funded by shares, 12 checks hold',
+    s.ok && bs(s.run.final.report, 'cash') === usd(100000) && bs(s.run.final.report, 'commonStockAndApic') === usd(100000) && allOk(s.run.final.report));
+  say('the default document is the simple company with tax off at the illustrative 25%',
+    DEFAULT_LAB_DOCUMENT === SIMPLE_DOCUMENT && SIMPLE_DOCUMENT.settings.incomeTax.enabled === false && SIMPLE_DOCUMENT.settings.incomeTax.rate === 0.25);
+  const b = evaluate(SAMPLE_BUSINESS_DOCUMENT);
+  const r = b.ok ? b.run.final.report : null;
+  // Assets 40,000 + 6,000 + 12,000 + 3,000 + 50,000 − 10,000 = 101,000.
+  say('sample business: total assets 101,000 (current 61,000, noncurrent 40,000)',
+    !!r && r.balanceSheet.totalAssets === usd(101000) && r.balanceSheet.totalCurrentAssets === usd(61000) && r.balanceSheet.totalNoncurrentAssets === usd(40000));
+  // Liabilities 5,000 + 6,000 + 24,000 + 2,000 = 37,000; equity 50,000 + 14,000 = 64,000.
+  say('sample business: liabilities 37,000 + equity 64,000 = 101,000; 12 checks hold',
+    !!r && r.balanceSheet.totalLiabilities === usd(37000) && r.balanceSheet.totalEquity === usd(64000) && r.balanceSheet.totalLiabilitiesAndEquity === usd(101000) && allOk(r));
+  say('sample business has one record of each kind for linked transactions',
+    !!r && r.subledgers.assets.length === 1 && r.subledgers.loans.length === 1 && r.subledgers.prepaids.length === 1 && r.subledgers.dividends.length === 1);
+  say('sample business opening position passes the engine\'s validateOpening with no adjustment',
+    validateOpening(SAMPLE_BUSINESS_DOCUMENT.opening).errors.length === 0 && openingImbalance(SAMPLE_BUSINESS_DOCUMENT.opening) === 0);
+  say('every record choice list starts empty for the simple company',
+    (['asset', 'loan', 'prepaid', 'dividend'] as const).every((t) => recordChoices(t, runOf(SIMPLE_DOCUMENT).final.report, SIMPLE_DOCUMENT).length === 0));
+}
+
+// ------------------------------------------------------------------
+console.log('B  submission and rejection');
+h.section('B  submission and rejection');
+{
+  const d0 = SIMPLE_DOCUMENT;
+  const snapshot = json(d0);
+  const tx = form(d0, 'issueEquity', { amount: 50000 });
+  const r = addTransaction(d0, tx);
+  say('an accepted transaction returns a new document with it appended', ok(r) && r.doc !== d0 && r.doc.transactions.length === 1 && r.doc.transactions[0] === tx);
+  say('the previous document is not modified', json(d0) === snapshot && d0.transactions.length === 0);
+  say('first id is t1, then t2', tx.id === 't1' && ok(r) && nextTransactionId(r.doc) === 't2');
+  const fresh = ok(r) ? replay({ opening: r.doc.opening, settings: r.doc.settings, transactions: r.doc.transactions }) : null;
+  say('the cached run after adding equals a fresh replay (deterministic)', ok(r) && !!fresh && fresh.ok && json(runOf(r.doc).final.report) === json(fresh.final.report));
+  const d1 = ok(r) ? r.doc : d0;
+  say('cash 150,000 and equity 150,000 after raising 50,000', bs(runOf(d1).final.report, 'cash') === usd(150000) && runOf(d1).final.report.balanceSheet.totalEquity === usd(150000));
+
+  // Rejections leave the accepted state untouched.
+  const before = json(d1);
+  const beforeReport = json(runOf(d1).final.report);
+  const bad = addTransaction(d1, form(d1, 'collectReceivable', { amount: 0.01 }));
+  say('collecting 0.01 with nothing receivable is rejected (RECEIVABLE_OVERCOLLECTED)', !bad.ok && codes(bad).includes('RECEIVABLE_OVERCOLLECTED'));
+  say('the rejection returns no document; the accepted document and its report are unchanged', !bad.ok && !('doc' in bad) && json(d1) === before && json(runOf(d1).final.report) === beforeReport);
+  say('the refused candidate is reported (for explanation) but is a different object', !bad.ok && bad.candidate !== d1 && bad.candidate.transactions.length === 2 && bad.failedAt === 1);
+  const oversell = addTransaction(d1, form(d1, 'sale', { price: 100, costOfGoods: 1, payment: 'cash' }));
+  say('selling goods with no inventory is rejected (INVENTORY_OVERSOLD)', codes(oversell).includes('INVENTORY_OVERSOLD'));
+  const overpay = addTransaction(d1, form(d1, 'paySupplier', { amount: 1 }));
+  say('paying a supplier nothing is owed to is rejected (PAYABLE_OVERPAID)', codes(overpay).includes('PAYABLE_OVERPAID'));
+  const taxOver = addTransaction(d1, form(d1, 'payIncomeTax', { amount: 1 }));
+  say('paying tax with tax off is rejected (TAX_OVERPAID)', codes(taxOver).includes('TAX_OVERPAID'));
+  const dup = addTransaction(d1, { ...form(d1, 'issueEquity', { amount: 1 }), id: 't1' });
+  say('a repeated id is rejected (DUPLICATE_ID)', codes(dup).includes('DUPLICATE_ID'));
+  const neg = addTransaction(d1, { id: 'x', kind: 'payOperatingExpense', amount: -100 });
+  say('a negative amount reaching the engine is rejected (NEGATIVE_INPUT)', codes(neg).includes('NEGATIVE_INPUT'));
+  const spend = addTransaction(d1, form(d1, 'payOperatingExpense', { amount: 200000 }));
+  say('spending beyond cash is accepted with the negative-cash warning', ok(spend) && spend.warnings.some((w) => w.code === 'NEGATIVE_CASH') && bs(runOf(spend.doc).final.report, 'cash') === usd(-50000));
+  const zero = addTransaction(d1, form(d1, 'payOperatingExpense', { amount: 0 }));
+  say('a zero amount is accepted with no journal entry and a NO_ACCOUNTING_EFFECT note', ok(zero) && zero.warnings.some((w) => w.code === 'NO_ACCOUNTING_EFFECT') && runOf(zero.doc).history[1].entries.length === 0);
+  say('every rejection above left the document unchanged', json(d1) === before);
+  let full = SIMPLE_DOCUMENT;
+  for (let i = 0; i < MAX_LAB_TRANSACTIONS; i++) full = { ...full, transactions: [...full.transactions, { id: `z${i}`, kind: 'issueEquity', amount: 1 } as Transaction] };
+  say(`the Lab refuses a transaction beyond ${MAX_LAB_TRANSACTIONS} (LAB_FULL)`, codes(addTransaction(full, { id: 'more', kind: 'issueEquity', amount: 1 })).includes('LAB_FULL'));
+}
+
+// ------------------------------------------------------------------
+console.log('C  linked records');
+h.section('C  linked records');
+{
+  let d = add(SIMPLE_DOCUMENT, 'purchaseEquipment', { cost: 36000, salvage: 6000, usefulLifeYears: 5, payment: 'cash' }); // t1
+  const r1 = runOf(d).final.report;
+  const assets = recordChoices('asset', r1, d);
+  say('buying equipment creates a selectable asset named after its transaction', assets.length === 1 && assets[0].id === 't1' && assets[0].label === 'Equipment bought in #1 ($36,000.00)');
+  say('its detail shows the engine record: cost, accumulated depreciation, 60 months of life, 12 this year',
+    /cost \$36,000\.00, accumulated depreciation \$0\.00, 60 months of life left, 12 months left this year/.test(assets[0].detail));
+  say('choosing it suggests 12 months (the most this year)', json(suggestionsFor('depreciate', { assetId: 't1' }, r1)) === json({ months: 12 }));
+  d = add(d, 'depreciate', { assetId: 't1', months: 7 }); // t2: 30,000 × 7/60 = 3,500
+  const r2 = runOf(d).final.report;
+  say('7 months of depreciation: 30,000 × 7 ÷ 60 = 3,500', bs(r2, 'accumulatedDepreciation') === usd(-3500) && r2.incomeStatement.netIncome === usd(-3500));
+  say('suggestion after 7 months is the 5 left this year', json(suggestionsFor('depreciate', { assetId: 't1' }, r2)) === json({ months: 5 }));
+  const over = addTransaction(d, form(d, 'depreciate', { assetId: 't1', months: 6 }));
+  say('6 more months is rejected (DEPRECIATION_PERIOD_EXCEEDED) and nothing changes', codes(over).includes('DEPRECIATION_PERIOD_EXCEEDED'));
+  const unknown = addTransaction(d, form(d, 'depreciate', { assetId: 'nope', months: 1 }));
+  say('naming an asset that does not exist is rejected (UNKNOWN_RECORD)', codes(unknown).includes('UNKNOWN_RECORD'));
+
+  d = add(d, 'purchaseEquipment', { cost: 20000, salvage: 0, usefulLifeYears: 4, payment: 'credit', loanClassification: 'noncurrent', loanRate: 0.06 }); // t3
+  const r3 = runOf(d).final.report;
+  const loans = recordChoices('loan', r3, d);
+  say('a credit purchase creates an equipment loan, named apart from the asset', loans.length === 1 && loans[0].id === 't3' && loans[0].label === 'Equipment loan from #3');
+  say('the noncash purchase appears as a noncash investing and financing item, not a cash flow',
+    r3.cashFlow.noncash.items.length === 1 && r3.cashFlow.noncash.items[0].investing === usd(-20000) && r3.cashFlow.noncash.items[0].financing === usd(20000) && r3.cashFlow.investing.total === usd(-36000));
+  say('choosing the loan suggests its outstanding principal as the interest-bearing principal (20,000)', json(suggestionsFor('accrueInterest', { loanId: 't3' }, r3)) === json({ principal: 20000 }));
+  d = add(d, 'accrueInterest', { loanId: 't3', principal: 20000, months: 6, settlement: 'accrued' }); // 20,000 × 6% × 6/12 = 600
+  const r4 = runOf(d).final.report;
+  say('interest 20,000 × 6% × 6 ÷ 12 = 600 owed; the basis is disclosed', bs(r4, 'interestPayable') === usd(600) && json(r4.disclosures.interest.map((x) => [x.principal, x.annualRatePpm, x.months, x.amount])) === json([[usd(20000), 60000, 6, usd(600)]]));
+  say('paying interest suggests the 600 owed', json(suggestionsFor('payInterest', { loanId: 't3' }, r4)) === json({ amount: 600 }));
+  const payTooMuch = addTransaction(d, form(d, 'payInterest', { loanId: 't3', amount: 600.01 }));
+  say('paying 600.01 of 600 owed is rejected (INTEREST_PAYMENT_EXCEEDS_ACCRUED)', codes(payTooMuch).includes('INTEREST_PAYMENT_EXCEEDS_ACCRUED'));
+  d = add(d, 'payInterest', { loanId: 't3', amount: 250 });
+  const r5 = runOf(d).final.report;
+  say('a partial payment of 250: interest payable 350, operating cash −250 (interest paid)', bs(r5, 'interestPayable') === usd(350) && r5.cashFlow.operatingDirect.lines.find((l) => l.key === 'interestPaid')?.amount === usd(-250));
+  say('repaying the noncurrent portion suggests 20,000', json(suggestionsFor('repayDebt', { loanId: 't3', portion: 'noncurrent' }, r5)) === json({ amount: 20000 }));
+  d = add(d, 'reclassifyDebt', { loanId: 't3', amount: 5000 });
+  d = add(d, 'repayDebt', { loanId: 't3', portion: 'current', amount: 5000 });
+  const r6 = runOf(d).final.report;
+  say('reclassify 5,000 then repay it: current notes 0, noncurrent 15,000, financing −5,000', bs(r6, 'notesPayableCurrent') === 0 && bs(r6, 'notesPayableNoncurrent') === usd(15000) && r6.cashFlow.financing.total === usd(-5000));
+
+  d = add(d, 'prepayExpense', { amount: 12000, coverageMonths: 12 }); // t8
+  const p = recordChoices('prepaid', runOf(d).final.report, d);
+  say('a prepayment is selectable with its 12 months', p.length === 1 && p[0].label === 'Prepayment in #8 ($12,000.00, 12 months)' && /12 of 12 months left/.test(p[0].detail));
+  d = add(d, 'recognizePrepaid', { prepaidId: 't8', months: 3 });
+  say('3 months recognised: 3,000 expense, 9,000 left; suggestion is the 9 months left', bs(runOf(d).final.report, 'prepaidExpenses') === usd(9000) && json(suggestionsFor('recognizePrepaid', { prepaidId: 't8' }, runOf(d).final.report)) === json({ months: 9 }));
+  say('recognising 10 more months is rejected (PREPAID_RECOGNITION_EXCEEDS_REMAINING)', codes(addTransaction(d, form(d, 'recognizePrepaid', { prepaidId: 't8', months: 10 }))).includes('PREPAID_RECOGNITION_EXCEEDS_REMAINING'));
+
+  d = add(d, 'dividend', { amount: 8000, settlement: 'declared' }); // t10
+  let dv = recordChoices('dividend', runOf(d).final.report, d);
+  say('a declared dividend is selectable with 8,000 unpaid', dv.length === 1 && dv[0].label === 'Dividend declared in #10 ($8,000.00)' && dv[0].detail === 'unpaid $8,000.00');
+  d = add(d, 'payDividend', { declarationId: 't10', amount: 8000 });
+  dv = recordChoices('dividend', runOf(d).final.report, d);
+  say('once fully paid it is no longer offered for payment', dv.length === 0);
+  say('all 12 checks held after every step of this sequence', runOf(d).history.every((x) => allOk(x.state.report)));
+  const labels = recordLabels(d);
+  say('record labels cover every record created', ['t1', 't3', 't8', 't10'].every((id) => labels.has(id)));
+  const sample = runOf(SAMPLE_BUSINESS_DOCUMENT).final.report;
+  say('opening records are offered by name', recordChoices('loan', sample, SAMPLE_BUSINESS_DOCUMENT)[0].label === 'Bank loan (opening)' && recordChoices('dividend', sample, SAMPLE_BUSINESS_DOCUMENT)[0].detail === 'unpaid $2,000.00');
+}
+
+// ------------------------------------------------------------------
+console.log('D  edit, delete and reorder by replay');
+h.section('D  edit, delete and reorder');
+{
+  let d = add(SIMPLE_DOCUMENT, 'purchaseEquipment', { cost: 12000, salvage: 0, usefulLifeYears: 1, payment: 'cash' }); // t1
+  d = add(d, 'depreciate', { assetId: 't1', months: 6 }); // 6,000
+  d = add(d, 'purchaseInventory', { cost: 5000, payment: 'account' }); // t3
+  d = add(d, 'sale', { price: 9000, costOfGoods: 4000, payment: 'credit' }); // t4
+  const base = d;
+  const baseJson = json(base);
+
+  const edited = replaceTransaction(d, 0, form(d, 'purchaseEquipment', { cost: 24000, salvage: 0, usefulLifeYears: 1, payment: 'cash' }));
+  say('editing the purchase cost replays the later depreciation: 24,000 × 6 ÷ 12 = 12,000', ok(edited) && bs(runOf(edited.doc).final.report, 'accumulatedDepreciation') === usd(-12000));
+  say('an edit keeps the original id so the depreciation still names it', ok(edited) && edited.doc.transactions[0].id === 't1');
+  const badEdit = replaceTransaction(d, 0, form(d, 'purchaseEquipment', { cost: 100, salvage: 200, usefulLifeYears: 1, payment: 'cash' }));
+  say('an edit making salvage exceed cost is refused at that transaction (SALVAGE_EXCEEDS_COST)', !badEdit.ok && badEdit.failedAt === 0 && codes(badEdit).includes('SALVAGE_EXCEEDS_COST'));
+  const breaks = replaceTransaction(d, 2, form(d, 'purchaseInventory', { cost: 3000, payment: 'account' }));
+  say('reducing inventory bought below a later sale\'s cost is refused at the later sale', !breaks.ok && breaks.failedAt === 3 && codes(breaks).includes('INVENTORY_OVERSOLD'));
+  const msg = !breaks.ok ? refusalMessages(breaks, 2) : [];
+  say('the refusal names the later transaction it would break, with the engine figure', msg.length === 1 && msg[0].startsWith('#4 (Sell goods: price $9,000.00, cost $4,000.00, on credit) would no longer be accepted') && msg[0].includes('$3,000.00'));
+
+  const del = removeTransaction(d, 0);
+  say('deleting the purchase is refused because the depreciation names it (UNKNOWN_RECORD at #2)', !del.ok && del.failedAt === 0 && codes(del).includes('UNKNOWN_RECORD'));
+  say('the deletion refusal is explained as #1 of the candidate no longer being accepted', !del.ok && refusalMessages(del, null)[0].startsWith('#1 (Record depreciation: 6 months on t1)'));
+  const delOk = removeTransaction(d, 1);
+  say('deleting the depreciation is accepted: net income rises by 6,000', ok(delOk) && runOf(delOk.doc).final.report.incomeStatement.netIncome === runOf(d).final.report.incomeStatement.netIncome + usd(6000));
+  const mv = moveTransaction(d, 3, 2);
+  say('moving the sale before the inventory purchase is refused (INVENTORY_OVERSOLD)', !mv.ok && codes(mv).includes('INVENTORY_OVERSOLD'));
+  const mvOk = moveTransaction(d, 2, 0);
+  say('moving the inventory purchase first is accepted and the final statements are unchanged', ok(mvOk) && json(runOf(mvOk.doc).final.report.balanceSheet) === json(runOf(d).final.report.balanceSheet));
+  say('out-of-range indices are refused', !replaceTransaction(d, 9, form(d, 'issueEquity', { amount: 1 })).ok && !removeTransaction(d, -1).ok && !moveTransaction(d, 0, 4).ok);
+  say('none of these actions changed the original document', json(base) === baseJson);
+}
+
+// ------------------------------------------------------------------
+console.log('E  undo, redo and reset');
+h.section('E  undo, redo and reset');
+{
+  let s: LabSession = sessionOf(SIMPLE_DOCUMENT);
+  const docs: LabDocument[] = [s.doc];
+  for (const amount of [1000, 2000, 3000]) {
+    const r = addTransaction(s.doc, form(s.doc, 'issueEquity', { amount }));
+    if (ok(r)) { s = commit(s, r.doc); docs.push(r.doc); }
+  }
+  say('three commits: three undo steps, no redo', s.past.length === 3 && s.future.length === 0 && s.doc === docs[3]);
+  const u1 = undo(s);
+  say('undo restores exactly the previous document object', u1.doc === docs[2] && u1.future[0] === docs[3]);
+  const u3 = undo(undo(u1));
+  say('three undos return to the opening document; a fourth does nothing', u3.doc === docs[0] && undo(u3) === u3);
+  const r1 = redo(u3);
+  say('redo moves forward again', r1.doc === docs[1] && r1.future.length === 2);
+  say('a restored document replays to the same report it had', json(runOf(r1.doc).final.report) === json(replay({ transactions: docs[1].transactions, opening: docs[1].opening, settings: docs[1].settings }).ok && runOf(docs[1]).final.report));
+  const branch = addTransaction(r1.doc, form(r1.doc, 'issueEquity', { amount: 9 }));
+  const s2 = ok(branch) ? commit(r1, branch.doc) : r1;
+  say('a new action after undo clears redo', s2.future.length === 0 && s2.past.length === 2 && redo(s2) === s2);
+  say('committing the same document is a no-op', commit(s2, s2.doc) === s2);
+  let long = sessionOf(SIMPLE_DOCUMENT);
+  for (let i = 0; i < MAX_UNDO + 10; i++) long = commit(long, { ...long.doc, transactions: [...long.doc.transactions, { id: `e${i}`, kind: 'issueEquity', amount: 1 } as Transaction] });
+  say(`undo history is capped at ${MAX_UNDO} steps`, long.past.length === MAX_UNDO);
+  const reset = resetTransactions(docs[3]);
+  say('reset clears the transactions and keeps the opening position and settings', reset.transactions.length === 0 && reset.opening === docs[3].opening && reset.settings === docs[3].settings && json(runOf(reset).final.report) === json(runOf(SIMPLE_DOCUMENT).final.report));
+  const sr = commit(s, reset);
+  say('reset is undoable: undo brings the three transactions back', undo(sr).doc === docs[3] && undo(sr).doc.transactions.length === 3);
+}
+
+// ------------------------------------------------------------------
+console.log('F  settings and the opening position');
+h.section('F  settings and opening');
+{
+  let d = add(SIMPLE_DOCUMENT, 'purchaseInventory', { cost: 10000, payment: 'cash' });
+  d = add(d, 'sale', { price: 30000, costOfGoods: 10000, payment: 'cash' }); // pre-tax 20,000
+  const on = changeSettings(d, { incomeTax: { enabled: true, rate: 0.25 } });
+  say('turning tax on replays: tax 25% × 20,000 = 5,000 owed, net income 15,000', ok(on) && runOf(on.doc).final.report.incomeStatement.totalIncomeTax === usd(5000) && bs(runOf(on.doc).final.report, 'incomeTaxPayable') === usd(5000) && runOf(on.doc).final.report.incomeStatement.netIncome === usd(15000));
+  const paid = ok(on) ? add(on.doc, 'payIncomeTax', { amount: 3000 }) : d;
+  const off = changeSettings(paid, { incomeTax: { enabled: false, rate: 0.25 } });
+  say('turning tax off after a tax payment is refused at the payment (TAX_OVERPAID)', !off.ok && off.failedAt === 2 && codes(off).includes('TAX_OVERPAID'));
+  say('the refusal names the payment', !off.ok && refusalMessages(off, null)[0].startsWith('#3 (Pay income tax: $3,000.00) would no longer be accepted'));
+  const lower = changeSettings(paid, { incomeTax: { enabled: true, rate: 0.1 } });
+  // At 10%, tax on 20,000 is 2,000, below the 3,000 already paid when the payment is replayed.
+  say('lowering the rate to 10% is refused at the 3,000 payment: tax is only 2,000 then (TAX_OVERPAID)', !lower.ok && lower.failedAt === 2 && codes(lower).includes('TAX_OVERPAID'));
+  // C2: a later transaction lowers tax below what was paid. Pay all 5,000, then spend 8,000:
+  // pre-tax 20,000 − 8,000 = 12,000, tax 25% = 3,000, paid 5,000 → receivable 2,000, payable 0.
+  const c2 = ok(on) ? add(add(on.doc, 'payIncomeTax', { amount: 5000 }), 'payOperatingExpense', { amount: 8000 }) : d;
+  const rc2 = runOf(c2).final.report;
+  say('C2: paying 5,000 then a loss-making 8,000 expense leaves tax 3,000 and a 2,000 receivable, payable 0',
+    rc2.incomeStatement.totalIncomeTax === usd(3000) && bs(rc2, 'incomeTaxReceivable') === usd(2000) && bs(rc2, 'incomeTaxPayable') === 0 && allOk(rc2));
+  const r2run = runOf(c2);
+  const c2step = changes(stateAt(r2run, 3).report, stateAt(r2run, 4).report);
+  say('C2: the receivable appears as a tax accrual with no refund: cash moves only by the 8,000 expense',
+    c2step['bs:cash'] === usd(-8000) && c2step['bs:incomeTaxReceivable'] === usd(2000) && c2step['cf-dir:incomeTaxesPaid'] === 0);
+  const badRate = changeSettings(d, { incomeTax: { enabled: true, rate: 1.5 } });
+  say('a rate above 100% is refused by the engine (INVALID_TAX_RATE)', codes(badRate).includes('INVALID_TAX_RATE'));
+
+  // Opening draft round trip.
+  const draft = draftFromOpening(SAMPLE_BUSINESS_DOCUMENT.name, SAMPLE_BUSINESS_DOCUMENT.opening);
+  const back = openingFromDraft(draft);
+  say('the sample opening survives draft and back: every balance and record identical',
+    back.ok && Object.entries(SAMPLE_BUSINESS_DOCUMENT.opening.balances).every(([k, v]) => (back.opening.balances as Record<string, number>)[k] === v)
+    && Object.entries(back.opening.balances).every(([k, v]) => v === 0 || (SAMPLE_BUSINESS_DOCUMENT.opening.balances as Record<string, number>)[k] === v)
+    && json(back.opening.loans) === json(SAMPLE_BUSINESS_DOCUMENT.opening.loans) && json(back.opening.assets) === json(SAMPLE_BUSINESS_DOCUMENT.opening.assets)
+    && json(back.opening.prepaids) === json(SAMPLE_BUSINESS_DOCUMENT.opening.prepaids) && json(back.opening.dividends) === json(SAMPLE_BUSINESS_DOCUMENT.opening.dividends));
+  const more = openingFromDraft({ ...draft, assets: [...draft.assets, { id: 'Van', cost: 20000, accumulatedDepreciation: 0, salvage: 2000, remainingLifeMonths: 60 }] });
+  say('adding equipment in the draft sets PP&E from the records (70,000), never typed', more.ok && more.opening.balances.propertyPlantEquipment === usd(70000));
+  const unbalanced = more.ok ? validateOpening(more.opening) : null;
+  say('the engine reports the 20,000 gap (OPENING_UNBALANCED); nothing balances it automatically', !!unbalanced && unbalanced.errors.some((e) => e.code === 'OPENING_UNBALANCED') && more.ok && openingImbalance(more.opening) === usd(20000));
+  const fixed = more.ok ? withBalancingEquity(more.opening, 'commonStockAndApic', 'Owner contributed the van') : null;
+  say('an explicit adjustment (paid-in capital +20,000, with its reason) balances it', !!fixed && validateOpening(fixed).errors.length === 0 && fixed.equityAdjustments?.[0].amount === usd(20000) && fixed.equityAdjustments?.[0].reason === 'Owner contributed the van');
+  const missing = openingFromDraft({ ...draft, balances: { ...draft.balances, cash: null } });
+  say('a blank figure is reported, not taken as zero', !missing.ok && missing.errors.some((e) => e.startsWith('cash')));
+
+  const s2 = add(SAMPLE_BUSINESS_DOCUMENT, 'depreciate', { assetId: 'Workshop tools', months: 12 });
+  const noTools = openingFromDraft({ ...draftFromOpening(s2.name, s2.opening), assets: [] });
+  const fixedNoTools = noTools.ok ? withBalancingEquity(noTools.opening, 'retainedEarnings', 'Tools sold last year') : null;
+  const changed = fixedNoTools ? changeOpening(s2, fixedNoTools) : null;
+  say('removing the opening equipment is refused while a depreciation names it', !!changed && !changed.ok && codes(changed).includes('UNKNOWN_RECORD'));
+  const cleared = fixedNoTools ? changeOpening({ ...s2, transactions: [] }, fixedNoTools, 'Bikes without tools') : null;
+  say('applied with the transactions cleared it is accepted, renamed, with the adjustment disclosed', !!cleared && ok(cleared) && cleared.doc.name === 'Bikes without tools' && runOf(cleared.doc).final.report.retainedEarnings.openingAdjustments === usd(-40000));
+}
+
+// ------------------------------------------------------------------
+console.log('G  persistence');
+h.section('G  persistence');
+// A document that uses every kind, including a credit purchase and a manual entry.
+let RICH: LabDocument = withTax(SAMPLE_BUSINESS_DOCUMENT);
+{
+  RICH = add(RICH, 'issueEquity', { amount: 10000 });
+  RICH = add(RICH, 'borrow', { amount: 20000, classification: 'current', annualRate: 0.05 });
+  RICH = add(RICH, 'purchaseEquipment', { cost: 9000, salvage: 1000, usefulLifeYears: 2, payment: 'credit', loanClassification: 'noncurrent', loanRate: 0.07 });
+  RICH = add(RICH, 'depreciate', { assetId: 't3', months: 6 });
+  RICH = add(RICH, 'purchaseInventory', { cost: 8000, payment: 'account' });
+  RICH = add(RICH, 'sale', { price: 20000, costOfGoods: 12000, payment: 'credit' });
+  RICH = add(RICH, 'collectReceivable', { amount: 15000 });
+  RICH = add(RICH, 'paySupplier', { amount: 9000 });
+  RICH = add(RICH, 'payOperatingExpense', { amount: 1500 });
+  RICH = add(RICH, 'prepayExpense', { amount: 2400, coverageMonths: 6 });
+  RICH = add(RICH, 'recognizePrepaid', { prepaidId: 't10', months: 2 });
+  RICH = add(RICH, 'accrueInterest', { loanId: 't2', principal: 20000, months: 3, settlement: 'paid' });
+  RICH = add(RICH, 'accrueInterest', { loanId: 'Bank loan', principal: 30000, months: 6, settlement: 'accrued' });
+  RICH = add(RICH, 'payInterest', { loanId: 'Bank loan', amount: 500 });
+  RICH = add(RICH, 'reclassifyDebt', { loanId: 'Bank loan', amount: 4000 });
+  RICH = add(RICH, 'repayDebt', { loanId: 'Bank loan', portion: 'current', amount: 3000 });
+  RICH = add(RICH, 'dividend', { amount: 1000, settlement: 'declared' });
+  RICH = add(RICH, 'payDividend', { declarationId: 'Last year’s dividend', amount: 2000 });
+  RICH = add(RICH, 'payIncomeTax', { amount: 100 });
+  const raw = manualToTransaction(nextTransactionId(RICH), 'Write down damaged stock', [
+    { account: 'costOfGoodsSold', side: 'debit', amount: 300, cashFlow: '' },
+    { account: 'inventory', side: 'credit', amount: 300, cashFlow: '' },
+  ]);
+  const rr = raw.ok ? addTransaction(RICH, raw.tx) : null;
+  if (rr && ok(rr)) RICH = rr.doc;
+  const kindsUsed = new Set(RICH.transactions.map((t) => t.kind));
+  say('the persistence fixture uses all 19 transaction kinds', TRANSACTION_KINDS.every((k) => kindsUsed.has(k)) && RICH.transactions.length === 20);
+
+  const round = reviveLabDocument(JSON.parse(JSON.stringify(RICH)));
+  say('a full document survives JSON and strict revival exactly', !!round && json(round) === json(RICH));
+  say('the revived document replays to the identical report', !!round && json(runOf(round).final.report) === json(runOf(RICH).final.report));
+
+  const mutate = (f: (x: any) => void) => { const x = JSON.parse(JSON.stringify(RICH)); f(x); return reviveLabDocument(x); }; // eslint-disable-line @typescript-eslint/no-explicit-any
+  const extra = mutate((x) => { x.transactions[0].hack = 'x'; x.evil = 1; x.opening.assets[0].note = 'y'; });
+  say('unknown fields are dropped, not carried', !!extra && !('hack' in extra.transactions[0]) && !('evil' in extra) && !('note' in (extra.opening.assets ?? [])[0]));
+  const cases: [string, (x: any) => void][] = [ // eslint-disable-line @typescript-eslint/no-explicit-any
+    ['an amount stored as a string', (x) => { x.transactions[0].amount = '10000'; }],
+    ['a fractional cent amount', (x) => { x.transactions[0].amount = 1000000.5; }],
+    ['NaN (stored as null)', (x) => { x.transactions[0].amount = null; }],
+    ['an unknown transaction kind', (x) => { x.transactions[0].kind = 'mint'; }],
+    ['a missing id', (x) => { delete x.transactions[1].id; }],
+    ['a repeated id', (x) => { x.transactions[1].id = x.transactions[0].id; }],
+    ['a bad choice value', (x) => { x.transactions[1].classification = 'someday'; }],
+    ['a credit purchase without loan terms', (x) => { delete x.transactions[2].loan; }],
+    ['a journal line on an unknown account', (x) => { x.transactions[19].lines[0].account = 'goodwill'; }],
+    ['a journal with too many lines', (x) => { x.transactions[19].lines = Array(13).fill(x.transactions[19].lines[0]); }],
+    ['a sequence that no longer replays (collect more than owed)', (x) => { x.transactions[6].amount = 99999999; }],
+    ['a linked record that does not exist', (x) => { x.transactions[3].assetId = 'ghost'; }],
+    ['an unbalanced opening position', (x) => { x.opening.balances.cash += 1; }],
+    ['an opening balance on an income account', (x) => { x.opening.balances.revenue = 100; }],
+    ['opening records that do not match the balances', (x) => { x.opening.assets[0].cost += 100; }],
+    ['settings with a string rate', (x) => { x.settings.incomeTax.rate = '25%'; }],
+    ['settings without the tax switch', (x) => { delete x.settings.incomeTax.enabled; }],
+    ['transactions that are not a list', (x) => { x.transactions = { 0: x.transactions[0] }; }],
+    ['too many transactions', (x) => { x.transactions = Array(MAX_LAB_TRANSACTIONS + 1).fill(x.transactions[0]); }],
+    ['no opening position', (x) => { delete x.opening; }],
+  ];
+  for (const [name, f] of cases) say(`rejected: ${name}`, mutate(f) === null);
+  say('non-objects are rejected without throwing', [null, undefined, 42, 'doc', [], true].every((v) => reviveLabDocument(v) === null));
+  const proto = reviveLabDocument(JSON.parse('{"__proto__":{"polluted":1},"name":"x","opening":{"balances":{"cash":100,"commonStockAndApic":100}},"settings":{"incomeTax":{"enabled":false,"rate":0.25}},"transactions":[]}'));
+  say('a __proto__ key does not pollute objects', !!proto && ({} as Record<string, unknown>).polluted === undefined);
+  say('a long name is cut to 40 characters; a blank one gets a default', mutate((x) => { x.name = 'n'.repeat(80); })?.name.length === 40 && mutate((x) => { x.name = '  '; })?.name === 'Untitled business');
+
+  // Fuzz: random single-field corruptions of the rich document. Every
+  // result is null or a document that replays with every transaction accepted.
+  const rnd = mulberry32(5150);
+  const paths: (string | number)[][] = [];
+  const walk = (v: unknown, p: (string | number)[]) => {
+    if (v && typeof v === 'object') for (const [k, c] of Object.entries(v)) walk(c, [...p, Array.isArray(v) ? Number(k) : k]);
+    else paths.push(p);
+  };
+  walk(JSON.parse(JSON.stringify(RICH)), []);
+  const junk = [null, -1, 0, 1, 1.5, 1e300, '', 'x', true, [], {}, 'cash', 'debit', 'paid'];
+  let survived = 0, refused = 0, threw = 0, invalidAccepted = 0;
+  for (let i = 0; i < 600; i++) {
+    const x = JSON.parse(JSON.stringify(RICH));
+    const p = paths[Math.floor(rnd() * paths.length)];
+    let o = x; for (const k of p.slice(0, -1)) o = o[k];
+    o[p[p.length - 1]] = junk[Math.floor(rnd() * junk.length)];
+    try {
+      const d = reviveLabDocument(x);
+      if (d === null) refused++;
+      else { survived++; const e = evaluate(d); if (!e.ok || !allOk(e.run.final.report)) invalidAccepted++; }
+    } catch { threw++; }
+  }
+  say(`600 seeded single-field corruptions: none throw (${refused} refused, ${survived} still valid)`, threw === 0 && refused > 300);
+  say('every corrupted payload that was kept replays with all transactions accepted and all checks holding', invalidAccepted === 0);
+
+  // The real storage path: versioned envelope through persist.ts.
+  say('the Lab has its own storage keys, cleared with everything else', STORAGE_KEYS.accountingLab === 'spire:accounting.lab' && STORAGE_KEYS.accountingScenarios === 'spire:accounting.scenarios');
+  savePersisted(STORAGE_KEYS.accountingLab, RICH);
+  const loaded = loadPersisted<LabDocument>(STORAGE_KEYS.accountingLab, DEFAULT_LAB_DOCUMENT, (r) => reviveLabDocument(r));
+  say('saved and loaded through localStorage, the document comes back identical', json(loaded) === json(RICH));
+  fakeStorage.setItem(STORAGE_KEYS.accountingLab, '{"version":1,"data":{"name":"x"');
+  say('corrupt JSON in storage falls back to the default document', loadPersisted(STORAGE_KEYS.accountingLab, DEFAULT_LAB_DOCUMENT, (r) => reviveLabDocument(r)) === DEFAULT_LAB_DOCUMENT);
+  fakeStorage.setItem(STORAGE_KEYS.accountingLab, JSON.stringify({ version: 1, data: { ...JSON.parse(JSON.stringify(RICH)), transactions: [{ id: 'a', kind: 'collectReceivable', amount: 99999999 }] } }));
+  say('a stored document whose transactions no longer replay falls back to the default', loadPersisted(STORAGE_KEYS.accountingLab, DEFAULT_LAB_DOCUMENT, (r) => reviveLabDocument(r)) === DEFAULT_LAB_DOCUMENT);
+  fakeStorage.setItem(STORAGE_KEYS.accountingLab, JSON.stringify({ version: 999, data: RICH }));
+  say('a payload from another schema version is discarded and removed', loadPersisted(STORAGE_KEYS.accountingLab, DEFAULT_LAB_DOCUMENT, (r) => reviveLabDocument(r)) === DEFAULT_LAB_DOCUMENT && fakeStorage.getItem(STORAGE_KEYS.accountingLab) === null);
+  savePersisted(STORAGE_KEYS.accountingLab, RICH);
+  savePersisted(STORAGE_KEYS.accountingScenarios, []);
+  clearAllPersisted();
+  say('clearing all data removes the Lab document and scenarios', fakeStorage.getItem(STORAGE_KEYS.accountingLab) === null && fakeStorage.getItem(STORAGE_KEYS.accountingScenarios) === null);
+}
+
+// ------------------------------------------------------------------
+console.log('H  saved scenarios');
+h.section('H  saved scenarios');
+{
+  let list: LabScenario[] = [];
+  list = saveScenario(list, 'Year one', RICH, 1000, 'a');
+  list = saveScenario(list, 'Simple', SIMPLE_DOCUMENT, 2000, 'b');
+  say('saving adds newest first, in the common envelope (module, schema version, saved time, state)',
+    list.length === 2 && list[0].name === 'Simple' && list[1].module === 'accountingLab' && list[1].schemaVersion === LAB_SCHEMA_VERSION && list[1].savedAt === 1000 && list[1].state === RICH);
+  list = saveScenario(list, '  year ONE ', SIMPLE_DOCUMENT, 3000, 'c');
+  say('saving under an existing name (any case) updates it instead of duplicating', list.length === 2 && list.find((s) => s.id === 'a')?.state === SIMPLE_DOCUMENT && list.find((s) => s.id === 'a')?.savedAt === 3000);
+  say('a blank name saves nothing', saveScenario(list, '   ', RICH, 1, 'z') === list);
+  const renamed = renameScenario(list, 'a', 'Plan A');
+  say('rename changes only the name', renamed.find((s) => s.id === 'a')?.name === 'Plan A' && renamed.length === 2);
+  say('renaming to another scenario\'s name is refused', renameScenario(renamed, 'a', 'simple') === renamed);
+  say('delete removes it', deleteScenario(renamed, 'a').length === 1 && deleteScenario(renamed, 'a')[0].id === 'b');
+  let many: LabScenario[] = [];
+  for (let i = 0; i < MAX_LAB_SCENARIOS + 5; i++) many = saveScenario(many, `S${i}`, SIMPLE_DOCUMENT, i, `id${i}`);
+  say(`the list is capped at ${MAX_LAB_SCENARIOS}, dropping the oldest`, many.length === MAX_LAB_SCENARIOS && many[0].name === `S${MAX_LAB_SCENARIOS + 4}`);
+
+  const good: LabScenario = { id: 'g', name: 'Good', module: 'accountingLab', schemaVersion: LAB_SCHEMA_VERSION, savedAt: 5, state: RICH };
+  const l1 = loadScenario(JSON.parse(JSON.stringify(good)));
+  say('loading validates the stored state and returns the same document', l1.ok && json(l1.doc) === json(RICH));
+  const tampered = JSON.parse(JSON.stringify(good)); tampered.state.transactions[6].amount = 99999999;
+  const l2 = loadScenario(tampered);
+  say('a tampered scenario is refused with a message, not reconstructed', !l2.ok && l2.message.includes('no longer replays'));
+  const l3 = loadScenario({ ...good, schemaVersion: 99 });
+  say('a scenario from another schema version is refused', !l3.ok && l3.message.includes('incompatible'));
+  const revived = reviveScenarios([good, tampered, { ...good, id: 'x', module: 'vantage' }, { ...good, id: 'y', name: '' }, 'junk', { ...good }, { ...good, id: 'h', name: 'Also good', state: SIMPLE_DOCUMENT }]);
+  say('stored scenarios: valid ones kept, the tampered, foreign-module, nameless, malformed and duplicate-id ones dropped and counted',
+    revived.scenarios.map((s) => s.id).join() === 'g,h' && revived.dropped === 5);
+  say('a non-list of scenarios revives to an empty list', reviveScenarios({ a: 1 }).scenarios.length === 0);
+}
+
+// ------------------------------------------------------------------
+console.log('I  forms');
+h.section('I  forms');
+{
+  const tc = (dollars: number) => { const r = toTransaction('issueEquity', { amount: dollars }, 'x'); return r.ok ? (r.tx as { amount: number }).amount : null; };
+  say('dollars become cents once, half away from zero: 0.005 → 1, 1.005 → 101, 1,234.565 → 123,457, 0.004 → 0', tc(0.005) === 1 && tc(1.005) === 101 && tc(1234.565) === 123457 && tc(0.004) === 0);
+  say('an empty money field is an error, never zero', !toTransaction('issueEquity', { amount: null }, 'x').ok);
+  say('a negative money field is an error', !toTransaction('issueEquity', { amount: -1 }, 'x').ok);
+  say('months must be whole and within range', !toTransaction('depreciate', { assetId: 'a', months: 13 }, 'x').ok && !toTransaction('depreciate', { assetId: 'a', months: 1.5 }, 'x').ok && toTransaction('depreciate', { assetId: 'a', months: 12 }, 'x').ok);
+  say('coverage of 0 months is an error (1 to 12)', !toTransaction('prepayExpense', { amount: 1, coverageMonths: 0 }, 'x').ok);
+  say('a rate above 100% is an error', !toTransaction('borrow', { amount: 1, classification: 'current', annualRate: 1.01 }, 'x').ok);
+  say('a linked transaction without a record is an error naming the record', (() => { const r = toTransaction('payDividend', { declarationId: null, amount: 1 }, 'x'); return !r.ok && r.errors[0].message === 'Choose the declared dividend.'; })());
+  const credit = toTransaction('purchaseEquipment', { cost: 100, salvage: 0, usefulLifeYears: 3, payment: 'credit', loanClassification: 'current', loanRate: 0.04 }, 'x');
+  say('a credit purchase nests the loan terms the engine expects', credit.ok && json(credit.tx) === json({ id: 'x', kind: 'purchaseEquipment', cost: 10000, salvage: 0, usefulLifeYears: 3, payment: 'credit', loan: { classification: 'current', annualRate: 0.04 } }));
+  const cash = toTransaction('purchaseEquipment', { cost: 100, salvage: 0, usefulLifeYears: 3, payment: 'cash', loanClassification: 'current', loanRate: 0.04 }, 'x');
+  say('a cash purchase carries no loan fields', cash.ok && !('loan' in cash.tx) && !('loanRate' in cash.tx));
+  let roundTrips = 0;
+  for (const t of RICH.transactions) {
+    if (t.kind === 'journal') continue;
+    const back = toTransaction(t.kind, fromTransaction(t), t.id);
+    if (back.ok && json(back.tx) === json(t)) roundTrips++;
+  }
+  say('every non-manual transaction in the fixture survives form values and back exactly (19 of 19)', roundTrips === 19);
+  say('every engine kind has a form, with a label and a plain-language summary', TRANSACTION_KINDS.every((k) => { const s = kindSpec(k); return s.label.length > 0 && s.summary.length > 10; }) && KIND_SPECS.length === 19);
+  say('only the manual journal entry is marked advanced', KIND_SPECS.filter((k) => k.advanced).map((k) => k.kind).join() === 'journal');
+
+  const m1 = manualToTransaction('j', '', [{ account: 'cash', side: 'debit', amount: 10, cashFlow: '' }, { account: 'revenue', side: 'credit', amount: 10, cashFlow: '' }]);
+  say('a manual cash line without a cash flow line is an error', !m1.ok && m1.errors[0].message.includes('cash flow'));
+  const m2 = manualToTransaction('j', '  ', [{ account: 'cash', side: 'debit', amount: 10, cashFlow: 'receiptsFromCustomers' }, { account: 'revenue', side: 'credit', amount: 10, cashFlow: '' }]);
+  say('a valid manual entry converts to integer-cent lines with a default memo', m2.ok && json(m2.tx) === json({ id: 'j', kind: 'journal', memo: 'Manual journal entry', lines: [{ account: 'cash', side: 'debit', amount: 1000, cashFlow: 'receiptsFromCustomers' }, { account: 'revenue', side: 'credit', amount: 1000 }] }));
+  say('manual entries need two lines and positive amounts', !manualToTransaction('j', 'x', [{ account: 'cash', side: 'debit', amount: 1, cashFlow: 'receiptsFromCustomers' }]).ok && !manualToTransaction('j', 'x', [{ account: 'inventory', side: 'debit', amount: 0, cashFlow: '' }, { account: 'accountsPayable', side: 'credit', amount: 0, cashFlow: '' }]).ok);
+  say('the typed debits and credits are totalled in cents for the balance hint', json(manualTotals([{ account: 'cash', side: 'debit', amount: 0.1, cashFlow: '' }, { account: 'revenue', side: 'credit', amount: 0.05, cashFlow: '' }, { account: 'revenue', side: 'credit', amount: 0.05, cashFlow: '' }])) === json({ debits: 10, credits: 10 }));
+  const fict = m2.ok ? addTransaction(SIMPLE_DOCUMENT, { id: 'j', kind: 'journal', memo: 'x', lines: [{ account: 'cash', side: 'debit', amount: 1000, cashFlow: 'receiptsFromCustomers' }, { account: 'commonStockAndApic', side: 'credit', amount: 1000 }] }) : null;
+  say('a manual entry inventing customer receipts against paid-in capital is rejected (CASH_FLOW_COUNTERPART)', !!fict && codes(fict).includes('CASH_FLOW_COUNTERPART'));
+  const notes = addTransaction(SIMPLE_DOCUMENT, { id: 'j', kind: 'journal', memo: 'x', lines: [{ account: 'cash', side: 'debit', amount: 100, cashFlow: 'proceedsFromBorrowing' }, { account: 'notesPayableCurrent', side: 'credit', amount: 100 }] });
+  say('a manual entry to notes payable (bypassing the loan records) is rejected (RAW_ACCOUNT_NOT_ALLOWED)', codes(notes).includes('RAW_ACCOUNT_NOT_ALLOWED'));
+}
+
+// ------------------------------------------------------------------
+let JOURNEY: LabDocument = SIMPLE_DOCUMENT;
+console.log('J  statement consistency');
+h.section('J  statement consistency');
+{
+  // The integrated year of ACCOUNTING_LAB_SPEC §11.9, entered through the
+  // forms one transaction at a time (tax 25%), as a student would.
+  let d = withTax(SIMPLE_DOCUMENT);
+  const steps: [TransactionKind, FormValues][] = [
+    ['borrow', { amount: 60000, classification: 'noncurrent', annualRate: 0.1 }],
+    ['purchaseEquipment', { cost: 48000, salvage: 0, usefulLifeYears: 4, payment: 'cash' }],
+    ['prepayExpense', { amount: 6000, coverageMonths: 12 }],
+    ['purchaseInventory', { cost: 30000, payment: 'account' }],
+    ['sale', { price: 50000, costOfGoods: 20000, payment: 'credit' }],
+    ['collectReceivable', { amount: 35000 }],
+    ['paySupplier', { amount: 18000 }],
+    ['depreciate', { assetId: 't2', months: 12 }],
+    ['recognizePrepaid', { prepaidId: 't3', months: 8 }],
+    ['accrueInterest', { loanId: 't1', principal: 60000, months: 12, settlement: 'accrued' }],
+    ['payInterest', { loanId: 't1', amount: 4500 }],
+    ['reclassifyDebt', { loanId: 't1', amount: 15000 }],
+    ['repayDebt', { loanId: 't1', portion: 'current', amount: 5000 }],
+    ['dividend', { amount: 4000, settlement: 'declared' }],
+    ['payDividend', { declarationId: 't14', amount: 2500 }],
+    ['payIncomeTax', { amount: 1200 }],
+  ];
+  for (const [k, v] of steps) d = add(d, k, v);
+  const run = runOf(d);
+  const y = run.final.report;
+  say('the spec\'s integrated year, entered through the forms: NI 6,000, assets 172,800, L 70,800, E 102,000',
+    y.incomeStatement.netIncome === usd(6000) && y.balanceSheet.totalAssets === usd(172800) && y.balanceSheet.totalLiabilities === usd(70800) && y.balanceSheet.totalEquity === usd(102000));
+  say('operating cash flow 5,300 by both methods; investing −48,000; financing 52,500; cash 109,800',
+    y.cashFlow.operatingIndirect.total === usd(5300) && y.cashFlow.operatingDirect.total === usd(5300) && y.cashFlow.investing.total === usd(-48000) && y.cashFlow.financing.total === usd(52500) && y.cashFlow.closingCash === usd(109800));
+  say('dividends 4,000 declared, 2,500 paid, 1,500 unpaid, disclosed apart from cash flows', json(y.cashFlow.dividends) === json({ declared: usd(4000), paidInCash: usd(2500), unpaidAtEnd: usd(1500) }));
+
+  // figures() reads the report; it never computes.
+  const f = figures(y);
+  say('figures() returns the engine\'s own values: NI, total assets, closing cash, gross profit, total equity',
+    f['is=netIncome'] === y.incomeStatement.netIncome && f['bs=totalAssets'] === y.balanceSheet.totalAssets && f['cf=closingCash'] === y.cashFlow.closingCash && f['is=grossProfit'] === y.incomeStatement.grossProfit && f['bs=totalEquity'] === y.balanceSheet.totalEquity);
+  const count = (p: string[]) => Object.keys(f).filter((k) => p.some((x) => k.startsWith(x))).length;
+  say('every statement line is keyed once (IS 6, BS 15, indirect operating 8, direct 5, investing 1, financing 4)',
+    count(['is:']) === y.incomeStatement.revenue.length + y.incomeStatement.costOfSales.length + y.incomeStatement.operatingExpenses.length + y.incomeStatement.nonOperatingExpenses.length + y.incomeStatement.incomeTax.length && count(['bs:']) === y.balanceSheet.assets.length + y.balanceSheet.liabilities.length + y.balanceSheet.equity.length
+    && count(['cf-adj:', 'cf-wc:']) === y.cashFlow.operatingIndirect.noncashAdjustments.length + y.cashFlow.operatingIndirect.workingCapital.length
+    && count(['cf-dir:']) === y.cashFlow.operatingDirect.lines.length && count(['cf-inv:']) === y.cashFlow.investing.lines.length && count(['cf-fin:']) === y.cashFlow.financing.lines.length
+    && json([count(['is:']), count(['bs:']), count(['cf-adj:', 'cf-wc:']), count(['cf-dir:']), count(['cf-inv:']), count(['cf-fin:'])]) === json([6, 15, 8, 5, 1, 4]));
+  let cashOnly = true, taxNotCash = true, effectsMatch = true, sums = true, ident = true;
+  for (let k = 1; k <= run.history.length; k++) {
+    const b = stateAt(run, k - 1).report, a = stateAt(run, k).report;
+    const c = changes(b, a);
+    const rec = run.history[k - 1];
+    // Independent: the step's own cash lines.
+    const ownCash = rec.entries.flatMap((e) => e.lines).filter((l) => l.account === 'cash').reduce((t, l) => t + (l.side === 'debit' ? l.amount : -l.amount), 0);
+    if (c['bs:cash'] !== ownCash || c['cf=netChange'] !== ownCash) cashOnly = false;
+    // Tax recomputation changes tax expense and payable but no cash flow line.
+    if (c['is:incomeTaxExpense'] !== 0 && rec.transaction.kind !== 'payIncomeTax' && c['cf-dir:incomeTaxesPaid'] !== 0) taxNotCash = false;
+    // Plain effects restate exactly the transaction's own entries.
+    const pe = plainEffects(rec.entries);
+    for (const e of pe) {
+      const line = e.account === 'accumulatedDepreciation' ? -(c[`bs:${e.account}`] ?? 0) : (c[`bs:${e.account}`] ?? c[`is:${e.account}`]);
+      if (line !== e.change && e.account !== 'retainedEarnings' && e.account !== 'incomeTaxPayable') effectsMatch = false;
+    }
+    // Change in each subtotal = sum of the changes in its lines (both from engine reports).
+    const sumOf = (keys: readonly string[]) => keys.reduce((t, x) => t + (c[x] ?? 0), 0);
+    const aLines = a.balanceSheet.assets.map((l) => `bs:${l.key}`);
+    const leLines = a.balanceSheet.liabilities.concat(a.balanceSheet.equity).map((l) => `bs:${l.key}`);
+    if (sumOf(aLines) !== c['bs=totalAssets'] || sumOf(leLines) !== c['bs=totalLiabilitiesAndEquity']) sums = false;
+    if (c['bs=totalAssets'] !== c['bs=totalLiabilitiesAndEquity']) ident = false;
+  }
+  say('each step\'s change in cash equals its own cash lines and nothing else (the tax accrual moves no cash)', cashOnly);
+  say('a tax recomputation never appears as income taxes paid', taxNotCash);
+  say('the plain-language effects match the statement changes account by account', effectsMatch);
+  say('change in total assets = change in total liabilities and equity at every step', ident && sums);
+  const t5 = changes(stateAt(run, 4).report, stateAt(run, 5).report);
+  // Sale on credit at 25%: revenue +50,000, COGS +20,000, pre-tax +30,000 → tax +7,500 (no cash).
+  say('the credit sale: revenue +50,000, COGS +20,000, tax +7,500 owed, cash 0', t5['is:revenue'] === usd(50000) && t5['is:costOfGoodsSold'] === usd(20000) && t5['is:incomeTaxExpense'] === usd(7500) && t5['bs:incomeTaxPayable'] === usd(7500) && t5['bs:cash'] === 0);
+  const pe5 = plainEffects(run.history[4].entries);
+  say('its plain effects: receivables up 50,000, revenue up, COGS up, inventory down 20,000; no cash', json(pe5.map((e) => [e.account, e.change])) === json([['accountsReceivable', usd(50000)], ['revenue', usd(50000)], ['costOfGoodsSold', usd(20000)], ['inventory', usd(-20000)]]) && !touchesCash(run.history[4].entries));
+  const pe8 = plainEffects(run.history[7].entries);
+  say('depreciation reads as expense up and accumulated depreciation up, "lowers the equipment\'s carrying amount"', pe8.length === 2 && pe8[1].account === 'accumulatedDepreciation' && pe8[1].change === usd(12000) && pe8[1].note === 'lowers the equipment’s carrying amount');
+  const pe14 = plainEffects(run.history[13].entries);
+  say('a declared dividend lowers equity directly, not through profit, and moves no cash', pe14.some((e) => e.account === 'retainedEarnings' && e.change === usd(-4000) && e.note === 'lowers equity directly, not through profit') && !touchesCash(run.history[13].entries));
+  say('changes at the opening step do not exist (no "before")', run.history.length === 16);
+  say('fmtCents is exact for large and negative values', fmtCents(-123456789012) === '−1,234,567,890.12' && fmtCents(5, { signed: true, symbol: true }) === '+$0.05' && fmtCents(0) === '0.00');
+  JOURNEY = d;
+}
+
+// ------------------------------------------------------------------
+console.log('K  messages');
+h.section('K  messages');
+{
+  const d = add(add(SIMPLE_DOCUMENT, 'purchaseInventory', { cost: 1234.5, payment: 'account' }), 'sale', { price: 100, costOfGoods: 100, payment: 'credit' });
+  const r = runOf(d).final.report;
+  const msg = (kind: TransactionKind, v: FormValues) => { const res = addTransaction(d, form(d, kind, v)); return res.ok ? '' : refusalMessages(res, d.transactions.length)[0]; };
+  say('overselling quotes the inventory on hand from the engine ($1,134.50)', msg('sale', { price: 10, costOfGoods: 2000, payment: 'cash' }).includes('$1,134.50'));
+  say('over-collecting quotes what customers owe ($100.00) and marks it a Lab rule', /owe only \$100\.00.*A Lab rule/.test(msg('collectReceivable', { amount: 101 })));
+  say('overpaying a supplier quotes accounts payable and says advances are not modelled', /\$1,234\.50.*advance/.test(msg('paySupplier', { amount: 2000 })));
+  say('paying tax with tax off suggests turning tax on', msg('payIncomeTax', { amount: 1 }).includes('turn income tax on'));
+  say('no message shows raw cents or "undefined"', ['sale', 'collectReceivable', 'paySupplier'].every((k) => !/\d{5,} cents|undefined|NaN/.test(msg(k as TransactionKind, { amount: 99999, price: 1, costOfGoods: 99999, payment: 'cash' }))));
+  const unknown = friendlyErrors([{ code: 'SOMETHING_NEW', message: 'Engine says no' }], null, r);
+  say('an unrecognised engine reason is shown as the engine wrote it', unknown[0] === 'Engine says no');
+  say('describe() names each transaction with the amounts entered', describe(d.transactions[1], d) === 'Sell goods: price $100.00, cost $100.00, on credit');
+}
+
+// ------------------------------------------------------------------
+console.log('L  seeded random sessions');
+h.section('L  seeded random sessions');
+{
+  // Random actions on a session: add (valid or not), edit, delete, move,
+  // tax on/off, undo, redo, reset. After every action the current document
+  // must replay with every transaction accepted and every check holding; a
+  // refused action must leave the session object untouched; undo and redo
+  // must follow an independently kept stack.
+  const kinds = KIND_SPECS.filter((k) => !k.advanced).map((k) => k.kind);
+  let actions = 0, refusedN = 0, acceptedN = 0, broken = 0, untouched = 0, stackOk = 0, stackChecks = 0;
+  for (let seq = 0; seq < 40; seq++) {
+    const rnd = mulberry32(9000 + seq);
+    const pick = <T,>(xs: readonly T[]) => xs[Math.floor(rnd() * xs.length)];
+    let s = sessionOf(seq % 2 ? SAMPLE_BUSINESS_DOCUMENT : SIMPLE_DOCUMENT);
+    const modelPast: LabDocument[] = [];
+    const modelFuture: LabDocument[] = [];
+    const doCommit = (next: LabDocument) => { modelPast.push(s.doc); if (modelPast.length > MAX_UNDO) modelPast.shift(); modelFuture.length = 0; s = commit(s, next); };
+    for (let i = 0; i < 40; i++) {
+      actions++;
+      const r = runOf(s.doc).final.report;
+      const roll = rnd();
+      const before = s;
+      let res: ActionResult | null = null;
+      if (roll < 0.55) {
+        const kind = pick(kinds);
+        const spec = kindSpec(kind);
+        let v: FormValues = { ...spec.defaults };
+        const rf = spec.fields.find((x) => x.kind === 'record');
+        if (rf) { const ch = recordChoices(rf.record!, r, s.doc); v[rf.key] = ch.length ? pick(ch).id : 'missing'; v = { ...v, ...suggestionsFor(kind, v, r) }; }
+        for (const fd of spec.fields) if (fd.kind === 'money') v[fd.key] = Math.round(rnd() * (rnd() < 0.2 ? 200000 : 20000) * 100) / 100;
+        if (kind === 'sale') v.costOfGoods = Math.round(rnd() * 10000);
+        const conv = toTransaction(kind, v, nextTransactionId(s.doc));
+        if (conv.ok) res = addTransaction(s.doc, conv.tx);
+      } else if (roll < 0.65 && s.doc.transactions.length) {
+        const i2 = Math.floor(rnd() * s.doc.transactions.length);
+        const t = s.doc.transactions[i2];
+        if (t.kind !== 'journal') { const v = fromTransaction(t); for (const fd of kindSpec(t.kind).fields) if (fd.kind === 'money') v[fd.key] = Math.round(rnd() * 30000); const conv = toTransaction(t.kind, v, t.id); if (conv.ok) res = replaceTransaction(s.doc, i2, conv.tx); }
+      } else if (roll < 0.72 && s.doc.transactions.length) res = removeTransaction(s.doc, Math.floor(rnd() * s.doc.transactions.length));
+      else if (roll < 0.78 && s.doc.transactions.length > 1) res = moveTransaction(s.doc, Math.floor(rnd() * s.doc.transactions.length), Math.floor(rnd() * s.doc.transactions.length));
+      else if (roll < 0.83) res = changeSettings(s.doc, { incomeTax: { enabled: !s.doc.settings.incomeTax.enabled, rate: 0.25 } });
+      else if (roll < 0.9) { const prev = modelPast.pop(); s = undo(s); if (prev) { modelFuture.unshift(before.doc); } stackChecks++; if (s.doc === (prev ?? before.doc)) stackOk++; }
+      else if (roll < 0.96) { const nxt = modelFuture.shift(); s = redo(s); if (nxt) { modelPast.push(before.doc); } stackChecks++; if (s.doc === (nxt ?? before.doc)) stackOk++; }
+      else { if (s.doc.transactions.length) doCommit(resetTransactions(s.doc)); }
+      if (res) {
+        if (res.ok) { acceptedN++; doCommit(res.doc); }
+        else { refusedN++; if (s === before) untouched++; }
+      }
+      const e = evaluate(s.doc);
+      if (!e.ok || !allOk(e.run.final.report) || !e.run.history.every((x) => x.status === 'accepted' && allOk(x.state.report))) broken++;
+    }
+  }
+  console.log(`    ${actions} actions: ${acceptedN} accepted, ${refusedN} refused, ${stackChecks} undo/redo`);
+  say('40 seeded sessions of 40 actions: the current document always replays fully accepted with every check holding', broken === 0 && actions === 1600);
+  say('every refused action left the session untouched', untouched === refusedN && refusedN > 100);
+  say('undo and redo always matched the independently kept stacks', stackOk === stackChecks && stackChecks > 50);
+  say('both accepted and refused actions occurred in volume', acceptedN > 300);
+}
+
+// ------------------------------------------------------------------
+console.log('M  rendered screen');
+h.section('M  rendered screen');
+{
+  const session: LabSession = { doc: JOURNEY, past: [SIMPLE_DOCUMENT], future: [] };
+  const props = { session, onSession: () => {}, scenarios: [], onScenarios: () => {}, droppedScenarios: 0, notices: [], onDismissNotices: () => {} };
+  const html = renderToStaticMarkup(createElement(AccountingLab, props));
+  say('the screen renders the business name, the three statements and the details tabs',
+    html.includes('Simple company') && html.includes('aria-label="Income statement"') && html.includes('aria-label="Balance sheet"') && html.includes('aria-label="Cash flow statement"') && html.includes('role="tablist"'));
+  say('the equation bar shows the engine totals: assets $172,800.00 = liabilities $70,800.00 + equity $102,000.00',
+    html.includes('$172,800.00') && html.includes('$70,800.00') && html.includes('$102,000.00'));
+  say('statement figures come straight from the report: NI 6,000.00, cash now 109,800.00, gross profit 30,000.00',
+    html.includes('>6,000.00<') && html.includes('109,800.00') && html.includes('>30,000.00<'));
+  say('"12 of 12 checks hold" is shown, from the engine\'s invariants', html.includes('12 of 12 checks hold'));
+  say('the latest transaction is selected with its change column', html.includes('Change<br/>from #16') && html.includes('#16 Pay income tax: $1,200.00'));
+  say('the cash flow ties are shown as checks that hold', html.includes('equals cash on the balance sheet') && html.includes('is the same by the indirect'));
+  say('unpaid dividends are disclosed apart from financing cash flows', html.includes('Dividends declared this year 4,000.00: paid in cash 2,500.00, still owed 1,500.00'));
+  say('no NaN, Infinity or undefined anywhere in the markup', !/NaN|Infinity|undefined/.test(html));
+  say('undo is enabled with history and redo is disabled without it', /<button type="button" class="al-btn" title="Undo[^"]*">Undo/.test(html) && /<button type="button" class="al-btn" disabled="" title="Redo/.test(html));
+
+  const run = runOf(JOURNEY);
+  const step = (k: number) => {
+    const b = stateAt(run, k - 1).report, a = stateAt(run, k).report;
+    return renderToStaticMarkup(createElement(ChangeSummary, { doc: JOURNEY, step: k, record: run.history[k - 1], delta: changes(b, a), latest: false, onLatest: () => {} }));
+  };
+  const dep = step(8);
+  say('the depreciation step says no cash moved and shows the plain effects', dep.includes('No cash moved.') && dep.includes('Depreciation expense') && dep.includes('up $12,000.00'));
+  say('it explains the tax recalculation as an accrual, not a cash payment (tax −3,000.00)', dep.includes('tax expense −3,000.00') && dep.includes('This is an accrual, not a cash payment.'));
+  say('a step before the latest says later transactions are not included', dep.includes('Viewing the position after #8 of 16'));
+  say('the journal entry sits behind a closed "Journal entry (debits = credits)" disclosure', dep.includes('Journal entry (debits = credits)') && dep.includes('aria-expanded="false"') && !dep.includes('<table class="al-journal">'));
+  const pay = step(16);
+  say('the tax payment step names its cash flow (Income taxes paid)', pay.includes('Cash moved: Income taxes paid.'));
+
+  const b5 = stateAt(run, 4).report, a5 = stateAt(run, 5).report;
+  const v = { after: a5, before: b5, delta: changes(b5, a5), showBefore: true, showAll: false, step: '#5' };
+  const is5 = renderToStaticMarkup(createElement(IncomeStatement, { v }));
+  say('with "show before": before, change and after columns; revenue 0.00 → +50,000.00 → 50,000.00',
+    is5.includes('Before<br/>#5') && /Revenue<\/th><td[^>]*>0\.00<\/td><td[^>]*><span class="al-chg is-up"><span aria-hidden="true">▲ <\/span>\+50,000\.00<\/span><\/td><td[^>]*>50,000\.00</.test(is5));
+  say('changed lines are highlighted and arrows are hidden from screen readers', is5.includes('is-changed') && is5.includes('aria-hidden="true">▲'));
+  const cfI = renderToStaticMarkup(createElement(CashFlowStatement, { v: { ...v, showBefore: false }, method: 'indirect' }));
+  const cfD = renderToStaticMarkup(createElement(CashFlowStatement, { v: { ...v, showBefore: false }, method: 'direct' }));
+  say('indirect view starts from net income; direct view lists receipts and payments', cfI.includes('indirect method') && cfI.includes('>Net income<') && cfD.includes('direct method') && !cfD.includes('>Net income<'));
+  say('zero lines are hidden by default but shown on request', !renderToStaticMarkup(createElement(BalanceSheet, { v: { ...v, showAll: false } })).includes('Income tax receivable') && renderToStaticMarkup(createElement(BalanceSheet, { v: { ...v, showAll: true } })).includes('Income tax receivable'));
+
+  const hist = renderToStaticMarkup(createElement(History, { doc: JOURNEY, step: 3, onSelect: () => {}, onEdit: () => {}, onDelete: () => {}, onMove: () => {}, editingIndex: null }));
+  say('history lists the opening and 16 transactions; the selected one has aria-current', (hist.match(/class="al-history-item"/g) ?? []).length === 17 && hist.includes('aria-current="step"'));
+  say('each transaction has labelled edit, move and delete buttons; the ends cannot move further', hist.includes('aria-label="Edit #1"') && hist.includes('aria-label="Delete #16"') && /disabled="" aria-label="Move #1 earlier"/.test(hist) && /disabled="" aria-label="Move #16 later"/.test(hist));
+
+  const formHtml = renderToStaticMarkup(createElement(TransactionForm, { doc: SIMPLE_DOCUMENT, report: runOf(SIMPLE_DOCUMENT).final.report, editing: null, nextId: 't1', onSubmit: () => null, onCancelEdit: () => {}, advanced: false, onAdvanced: () => {} }));
+  say('the form groups every non-advanced kind, without the manual entry unless Advanced is on', (formHtml.match(/<option value=/g) ?? []).length === 18 && !formHtml.includes('value="journal"') && (formHtml.match(/<optgroup/g) ?? []).length === 6);
+  const formAdv = renderToStaticMarkup(createElement(TransactionForm, { doc: SIMPLE_DOCUMENT, report: runOf(SIMPLE_DOCUMENT).final.report, editing: null, nextId: 't1', onSubmit: () => null, onCancelEdit: () => {}, advanced: true, onAdvanced: () => {} }));
+  say('with Advanced on, the manual journal entry is offered', formAdv.includes('value="journal"'));
+  say('every input and select in the form sits inside a label', !/<(input|select)(?![^>]*aria-label)[^>]*>/.test(formHtml.replace(/<label[\s\S]*?<\/label>/g, '')));
+  const editHtml = renderToStaticMarkup(createElement(TransactionForm, { doc: JOURNEY, report: stateAt(run, 7).report, editing: { index: 7, tx: JOURNEY.transactions[7] }, nextId: 't17', onSubmit: () => null, onCancelEdit: () => {}, advanced: false, onAdvanced: () => {} }));
+  say('editing shows "Edit #8" with Save and Cancel, and the kind cannot change', editHtml.includes('Edit #8') && editHtml.includes('Save changes') && editHtml.includes('Cancel') && /<select[^>]*disabled=""/.test(editHtml));
+}
+
+// ------------------------------------------------------------------
+console.log('N  separation');
+h.section('N  separation');
+{
+  const read = (p: string) => readFileSync(p, 'utf8');
+  const labLib = readdirSync('src/lib/accountingLab').map((f) => read(`src/lib/accountingLab/${f}`)).join('\n');
+  say('the Lab\'s interface layer has no React and no storage access', !/from ['"]react/.test(labLib) && !/\blocalStorage\b/.test(labLib));
+  const ui = ['src/modules/AccountingLab.tsx', ...readdirSync('src/components/accounting').map((f) => `src/components/accounting/${f}`)].map(read).join('\n');
+  say('no component builds a ledger or report itself (no buildReport, applyEntries, postTransaction or replay)', !/\b(buildReport|applyEntries|postTransaction|replay|checkInvariants)\b/.test(ui));
+  const display = ['src/components/accounting/Statements.tsx', 'src/components/accounting/LabPanels.tsx', 'src/modules/AccountingLab.tsx'].map(read).join('\n');
+  say('the statement, panel and module components contain no summation (.reduce)', !/\.reduce\(/.test(display));
+  say('statement amounts are only ever formatted from report fields (no "+ " between amounts in Statements.tsx)', !/amount\s*\+|\+\s*[a-z]+\.amount|total\w*\s*[+-]\s*\w+\.total/.test(read('src/components/accounting/Statements.tsx')));
+  say('the engine is unchanged by the interface: engine files import nothing from accountingLab', !readdirSync('src/lib/accounting').some((f) => /accountingLab/.test(read(`src/lib/accounting/${f}`))));
+}
+
+const summary = h.finish(MIN_ASSERTIONS);
+console.log('');
+for (const l of summary.lines) console.log(l);
+process.exit(summary.exitCode);

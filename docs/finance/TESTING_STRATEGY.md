@@ -71,6 +71,8 @@ npm run verify:math      # the financial verification suite
 npm run verify:data      # the data checks catch each known fault
 npm run verify:learn     # the educational framework
 npm run verify:accounting   # the Accounting Lab engine (Phases 5A and 5B)
+npm run verify:accounting-lab   # the Accounting Lab interface (Phase 5C)
+npm run browser:accounting-lab  # local only: drives the Lab in Chrome (needs `npm run dev -- --port 5179`)
 npm run fixture:dataset -- /tmp/x --fault market-outage   # a broken dataset to try the gate on
 npm run build
 
@@ -88,6 +90,7 @@ Check the result with `echo $?` after `npm run verify:math`: it should print 0. 
 - `.github/workflows/verify.yml` runs on every push and pull request with read-only permissions and no secrets. Its steps are `npm ci`, `npx tsc -b`, `npm run verify:harness`, `npm run verify:math` and `npm run build`, in that order. Any non-zero exit fails the job, and no step uses `continue-on-error`.
 - Since Phase 3B, `verify.yml` also runs `npm run verify:data` in the same job, and a second job, `pipeline-fixtures`, runs `ingest/test_pipeline.py` against a Postgres service container that exists only for the job (no secrets, no network fetches, read-only permissions). A third job, `publish-gate`, runs the refresh workflow's export validation on synthetic files: a deliberately broken dataset must be refused with exit 1, and a dry-run publish step runs only after the valid one passes.
 - Since Phase 5A, `verify.yml` also runs `npm run verify:accounting` (the Accounting Lab engine) after `verify:learn` and before the build, in the same job.
+- Since Phase 5C, `verify.yml` also runs `npm run verify:accounting-lab` (the Accounting Lab interface) after `verify:accounting`. The browser script `browser:accounting-lab` is not run in CI (browser tests in CI still need approval, §2).
 - Since Phase 3B finalisation, the price and market fetch steps in `refresh-data.yml` no longer use `continue-on-error`; no workflow step does. A failed fetch, or market coverage below 95%, stops the run before export.
 - Since the lifecycle safeguard, `refresh-data.yml` ingests from `ingest/universe.csv` (by CIK) and fetches market data only for the companies ingested. A company-level identity or retrieval failure quarantines that company within the 2% ceiling. A systemic failure (no ticker map, a broadly failing map, a malformed registry, a database error, the ceiling exceeded) still exits non-zero before export. The export receives the previous dataset (`PREVIOUS_DATA`) to archive an inactive company's last file.
 - Since Phase 3B, `refresh-data.yml` copies the published data to `$RUNNER_TEMP` before export, runs `ingest/validate_pipeline.py` after the analytical views are built, and runs `npm run validate:data` against the copy after the export and the company-count guard. Either failing stops the job before build and commit.
@@ -260,6 +263,12 @@ Once tooling is approved:
 | Property (5B) | The oracle covers all 19 transaction kinds, the records and every available-balance rule; every fifth sequence starts from an opening position with records; each sequence is replayed and must rebuild the identical final state; all 15 rejection rules must occur |
 
 Failure detection was demonstrated by six engine mutations in Phase 5A and twelve more in Phase 5B, in a working copy (ACCOUNTING_LAB_SPEC §10.8, §11.10): each made the suite exit 1 or 2.
+
+### 4.9 Accounting Lab interface (Phase 5C)
+
+**Status: implemented in Phase 5C.** `npm run verify:accounting-lab` (`scripts/verify-accounting-lab.ts`, 204 assertions, minimum 204) runs in the `verify` job. It is bundled with React external (as `verify:learn`) so it can render the screen with `react-dom/server`, and installs an in-memory `localStorage` (`scripts/verify/fake-storage.ts`) so the real persistence path is exercised. Randomness is seeded (`mulberry32`). Coverage is listed in ACCOUNTING_LAB_SPEC §12.5: interface state, transaction submission and rejection, linked records, persistence and revival of corrupted data, undo, redo and reset, saved scenarios, statement consistency with the engine, rendered markup, and source checks that components do not compute statement figures. Five mutations of the Lab layer each made it fail.
+
+Browser testing: `scripts/browser-accounting-lab.mjs` (35 checks) drives the real screen in Chrome with `puppeteer-core` through a multi-transaction year (debt, equipment, depreciation, prepaid, inventory, credit sales, collections, interest, reclassification, repayment, dividends, tax), refusal, undo and redo, persistence, scenarios, the sample business, a manual entry, keyboard tab navigation and phone width. It runs locally against a dev server and is not in CI; adding it to CI remains the approval item in §2.
 
 ## 5. Test catalogue for confirmed findings
 

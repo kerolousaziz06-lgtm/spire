@@ -53,7 +53,7 @@ export function Landing({ onEnter, brand = 'SPIRE' }: Props) {
           <span>DOWNTOWN MANHATTAN</span>
         </div>
 
-        <p className="ed-tagline">Portfolio risk, company valuation, deals, and personal finance.</p>
+        <p className="ed-tagline">Portfolio risk, company valuation, deals, personal finance, and accounting.</p>
       </section>
 
       <section className="ed-modules">
@@ -72,6 +72,9 @@ export function Landing({ onEnter, brand = 'SPIRE' }: Props) {
         <ModuleCard index={4} num="05" name="Screener" kind="THE UNIVERSE"
           desc="Rank 189 companies at once. Filter on the ratios, see where each sits in its sector."
           onEnter={() => onEnter('screener')} />
+        <ModuleCard index={5} num="06" name="Accounting Lab" kind="HOW STATEMENTS MOVE"
+          desc="Run a small business one transaction at a time. Watch all three statements respond."
+          onEnter={() => onEnter('accounting')} />
       </section>
 
       <footer className="ed-footer">
