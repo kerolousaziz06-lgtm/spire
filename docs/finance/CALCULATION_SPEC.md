@@ -591,7 +591,7 @@ Files: `src/lib/budget.ts`, `src/modules/Ledger.tsx`, `src/lib/retirement.ts`.
 
 ### 6.2 Retirement projection (L1, M10)
 
-**Status: Implemented in Phase 3H on the recommended real model, one engine shared with the Portfolio draws (§2.15).** The inflation default (2%) is the Phase 3H choice for open question 17; see the REMEDIATION_PLAN backlog. The "current behaviour" paragraph below describes the code before Phase 3H.
+**Status: Implemented in Phase 3H on the recommended real model, one engine shared with the Portfolio draws (§2.15).** The inflation default (2%) was approved after Phase 3H (PRODUCT_SPEC P1). The "current behaviour" paragraph below describes the code before Phase 3H.
 
 **Current behaviour:** starting balance = cash on hand (the emergency fund); contribution = current savings run-rate × 12; spending = average monthly expenses × 12, held flat in nominal dollars for up to 75 years; return and volatility = the Portfolio's nominal assumptions; normal draws; 30 years of retirement fixed; spending deducted after the year's return.
 
@@ -929,7 +929,7 @@ No methodology was changed for these; each needs a decision with evidence.
 | 14 | Fair-value band width | 4.7 |
 | 15 | LBO entry EBITDA when D&A is missing | 5.2 |
 | 16 | LBO cash shortfall method | 5.3 |
-| 17 | Resolved in 3H (real model, shared draws); inflation default 2% awaits product sign-off | 6.2 |
+| 17 | Resolved in 3H (real model, shared draws); inflation default 2% approved | 6.2 |
 | 18 | Spending band sourcing (relabelled in 3H) | 6.3 |
 | 19 | M&A extensions (debt, fees, purchase-price allocation) | 7.3 |
 | 20 | Unit-change rescaling; cross-format paste confirmation | 8.1, 8.2 |

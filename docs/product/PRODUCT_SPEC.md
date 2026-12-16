@@ -211,7 +211,7 @@ Detailed module specifications: REMEDIATION_PLAN §C.
 
 | # | Question | Where it matters |
 |---|---|---|
-| P1 | Default inflation value and its source | Ledger, Portfolio |
+| P1 | ~~Default inflation value and its source~~ **Decided after Phase 3H:** 2%, citing the Federal Reserve's longer-run goal for PCE inflation (a target, not a forecast); user-adjustable from −2% to 15% in Settings | Ledger, Portfolio |
 | P2 | Naming pattern for Vantage and Ledger | Navigation |
 | P3 | How the Summary verdict combines guideline, sector and history | Vantage |
 | P4 | Whether to show percentiles for sectors with fewer than, say, 5 peers (current pipeline minimum is 3; 3–9 flagged as small samples since Phase 3B) | Vantage, Screener |

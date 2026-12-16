@@ -116,7 +116,7 @@ Each item: **Finding · Issue · Principle · Intended behaviour · Files and de
 - **Intended behaviour:** CALCULATION_SPEC §6.2. Real-terms model recommended (**Needs approval**); inflation default and source **Needs approval**; separate starting-savings input (linkable to the Portfolio total); editable retirement length; per-year median chart.
 - **Files and dependencies:** `src/lib/retirement.ts` (or consolidation into `montecarlo.ts`, **Needs approval**), `src/modules/Ledger.tsx` (`GoalsTab`), `src/components/RetirementCard.tsx`, `src/lib/settings.ts` (inflation). Depends on A8's return definition.
 - **Tests:** T-L1: with zero volatility, real model equals a closed-form annuity calculation; with inflation 0, real and nominal views match; cash on hand does not change the retirement result; with volatility, success rate falls when inflation rises.
-- **Status (Phase 3H): done** on the recommended real model in `retirement.ts`, which reuses the Portfolio engine's model and per-path draws rather than a separate generator (the consolidation goal without merging files). Inflation default 2% (Fed longer-run goal) pending product sign-off. One plan shared by the Ledger and the Stress Test card; cash on hand is never an input.
+- **Status (Phase 3H): done** on the recommended real model in `retirement.ts`, which reuses the Portfolio engine's model and per-path draws rather than a separate generator (the consolidation goal without merging files). Inflation default 2% (Fed longer-run goal), approved after Phase 3H (PRODUCT_SPEC P1). One plan shared by the Ledger and the Stress Test card; cash on hand is never an input.
 
 ### A11. Screener negative debt-to-equity filtering
 
@@ -454,7 +454,7 @@ Issues found while doing a phase, outside that phase's scope. Each item names th
 
 **Found in Phase 3H (stress scenarios and retirement):**
 - **Scenario declines are unsourced.** The per-asset table in `crashes.ts` is round numbers (for example TIPS −2% in 2008, REITs and gold in one table). Sourcing each value, or a licensed monthly series for a historical mode, is what would let any scenario be called historical.
-- **Inflation default (PRODUCT_SPEC P1).** 2%, citing the Federal Reserve's longer-run PCE goal as a target, not a forecast. Needs product sign-off; the bounds are −2% to 15%.
+- **Inflation default (PRODUCT_SPEC P1).** 2%, citing the Federal Reserve's longer-run PCE goal as a target, not a forecast; bounds −2% to 15%. **Approved after Phase 3H.**
 - **CLAUDE.md** in the main checkout (untracked) already drops the −23% diversified 2008 figure; nothing in the branch repeats it.
 - **Sequence experiments (Phase 4).** An interactive view that replays one simulated path's returns in a different order, or puts a stress scenario in the first retirement years, would show sequence risk directly. The engine's deterministic core (`projectPath` with any growth function) already supports it.
 - **Scenarios inside retirement.** Stress scenarios are not yet applied to the retirement plan (for example a 2008-style shock in the year of retirement).
