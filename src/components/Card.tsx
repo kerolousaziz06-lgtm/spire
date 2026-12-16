@@ -35,12 +35,14 @@ type StatCardProps = {
   deltaSuffix?: string;    // e.g. "%"
   hint?: string;           // small sub-label under the value
   delay?: number;
+  /** An optional explanation trigger under the hint (Phase 4A). */
+  extra?: ReactNode;
 };
 
 // Turns a number like +21 into a green "▲ +21%" and -3 into a
 // red "▼ -3%". Color is ALWAYS paired with an arrow, never alone —
 // that's an accessibility rule (don't rely on color to convey meaning).
-export function StatCard({ label, value, delta, deltaSuffix = '%', hint, delay = 0 }: StatCardProps) {
+export function StatCard({ label, value, delta, deltaSuffix = '%', hint, delay = 0, extra }: StatCardProps) {
   const hasDelta = typeof delta === 'number';
   const positive = (delta ?? 0) >= 0;
   return (
@@ -56,6 +58,7 @@ export function StatCard({ label, value, delta, deltaSuffix = '%', hint, delay =
         )}
         {hint && <span className="statcard-hint">{hint}</span>}
       </div>
+      {extra}
     </Card>
   );
 }

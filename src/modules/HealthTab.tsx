@@ -6,7 +6,7 @@
 // Leverage / Efficiency), then the DuPont breakdown as a visual
 // centerpiece. Every number carries its meaning and verdict.
 // ============================================================
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import type { CompanyInput, Metric, Health } from '../lib/analysis';
 import { missingFields } from '../lib/analysis';
 import { MissingData } from '../components/MissingData';
@@ -15,6 +15,9 @@ import { rateable, groupLabel, type FinancialGroup } from '../lib/financialSecto
 import { ReconNotice } from '../components/ReconNotice';
 import { Card } from '../components/Card';
 import { MetricRow } from '../components/MetricRow';
+import { Explain } from '../components/learn/Explain';
+import { CONCEPTS } from '../lib/learn/concepts';
+import { explainNetMargin, explainRoe, netMarginFormula } from '../lib/learn/explain';
 import './HealthTab.css';
 
 // Roll a group of metrics into one overall health for the headline.
@@ -35,6 +38,18 @@ export function HealthTab({ input, group = null }: { input: CompanyInput; group?
   const lev = useMemo(() => applyReconciliation(assessLeverage(input, ctx), issues), [input, issues, ctx]);
   const eff = useMemo(() => applyReconciliation(assessEfficiency(input, ctx), issues), [input, issues, ctx]);
   const dp = useMemo(() => dupont(input), [input]);
+
+  // Optional explanations (Phase 4A pilot): built from the metrics and the
+  // DuPont parts above, never recomputed.
+  const learn = useMemo(() => {
+    const out: Record<string, ReactNode> = {};
+    const nm = prof.find((m) => m.key === 'netMargin');
+    const roe = prof.find((m) => m.key === 'roe');
+    const roa = prof.find((m) => m.key === 'roa');
+    if (nm) out.netMargin = <Explain concept={CONCEPTS.netMargin} context={explainNetMargin(nm, input)} formula={netMarginFormula(nm, input)} />;
+    if (roe && roa) out.roe = <Explain concept={CONCEPTS.roe} context={explainRoe(roe, roa, dp)} />;
+    return out;
+  }, [prof, input, dp]);
 
   const all = [...prof, ...liq, ...lev, ...eff];
   const rated = all.filter((m) => m.health !== null);
@@ -76,7 +91,7 @@ export function HealthTab({ input, group = null }: { input: CompanyInput; group?
         </Card>
       )}
 
-      <Section title="Profitability" note="How much profit the company squeezes from sales" metrics={prof} delay={1} />
+      <Section title="Profitability" note="How much profit the company squeezes from sales" metrics={prof} delay={1} learn={learn} />
       <Section title="Liquidity" note="Can it cover its short-term bills?" metrics={liq} delay={2} />
       <Section title="Leverage" note="How much debt — and can it handle it?" metrics={lev} delay={3} />
       <Section title="Efficiency & Cash Quality" note="Is it well-run, and is profit backed by real cash?" metrics={eff} delay={4} />
@@ -118,8 +133,8 @@ export function HealthTab({ input, group = null }: { input: CompanyInput; group?
   );
 }
 
-function Section({ title, note, metrics, delay }:
-  { title: string; note: string; metrics: Metric[]; delay: number }) {
+function Section({ title, note, metrics, delay, learn = {} }:
+  { title: string; note: string; metrics: Metric[]; delay: number; learn?: Record<string, ReactNode> }) {
   return (
     <Card delay={delay} className="health-section">
       <div className="section-head">
@@ -127,7 +142,7 @@ function Section({ title, note, metrics, delay }:
         <span className="section-note">{note}</span>
       </div>
       <div className="health-metrics">
-        {metrics.map((m) => <MetricRow key={m.key} metric={m} />)}
+        {metrics.map((m) => <MetricRow key={m.key} metric={m} learn={learn[m.key]} />)}
       </div>
     </Card>
   );

@@ -61,6 +61,9 @@ jobs:
       - name: Company universe and data coverage (Phase 3I)
         run: npm run verify:universe
 
+      - name: Educational framework (Phase 4A)
+        run: npm run verify:learn
+
       - name: Build
         run: npm run build
 

@@ -31,6 +31,9 @@ import { ASSET_BY_ID } from '../lib/assets';
 import { CRASH_EVENTS, replayCrash } from '../lib/crashes';
 import { fmtMoney, fmtPctSigned, fmtPct } from '../lib/format';
 import { BASIS_LABEL, DEFAULT_ASSUMPTIONS, DISTRIBUTION_NOTE, REBALANCING_LABEL, type Assumptions, type Rebalancing, type ValueBasis } from '../lib/settings';
+import { Explain } from '../components/learn/Explain';
+import { CONCEPTS } from '../lib/learn/concepts';
+import { explainPercentile5 } from '../lib/learn/explain';
 import './StressTest.css';
 
 
@@ -197,7 +200,8 @@ export function StressTest({ holdings, onHoldings, onResetHoldings, assumptions 
           <div className="stat-row">
             <StatCard label="5th percentile" value={fmtMoney(result.p5)}
               delta={result.startValue > 0 ? Math.round(((result.p5 - result.startValue) / result.startValue) * 100) : undefined}
-              hint="1 in 20 paths ended below" delay={2} />
+              hint="1 in 20 paths ended below" delay={2}
+              extra={<Explain concept={CONCEPTS.percentile5} context={explainPercentile5(result, inflation !== 0 ? basis : 'nominal')} />} />
             <StatCard label="95th percentile" value={fmtMoney(result.p95)}
               delta={result.startValue > 0 ? Math.round(((result.p95 - result.startValue) / result.startValue) * 100) : undefined}
               hint="1 in 20 paths ended above" delay={3} />

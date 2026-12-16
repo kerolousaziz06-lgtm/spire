@@ -18,6 +18,7 @@
     "verify:scenarios": "esbuild scripts/verify-scenarios.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/verify-scenarios.mjs --log-level=error && node node_modules/.cache/verify-scenarios.mjs",
     "verify:universe": "esbuild scripts/verify-universe.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/verify-universe.mjs --log-level=error && node node_modules/.cache/verify-universe.mjs",
     "verify:data": "esbuild scripts/verify-data-selftest.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/verify-data-selftest.mjs --log-level=error && node node_modules/.cache/verify-data-selftest.mjs",
+    "verify:learn": "esbuild scripts/verify-learn.ts --bundle --packages=external --jsx=automatic --platform=node --format=esm --outfile=node_modules/.cache/verify-learn.mjs --log-level=error && node node_modules/.cache/verify-learn.mjs",
     "validate:data": "esbuild scripts/validate-data.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/validate-data.mjs --log-level=error && node node_modules/.cache/validate-data.mjs",
     "fixture:dataset": "esbuild scripts/write-fixture-dataset.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/write-fixture-dataset.mjs --log-level=error && node node_modules/.cache/write-fixture-dataset.mjs",
     "dev:api": "node ingest/devapi.mjs",

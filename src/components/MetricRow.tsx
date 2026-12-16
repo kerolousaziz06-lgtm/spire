@@ -6,10 +6,12 @@
 // or not defined (CALCULATION_SPEC §1.1) shows that state in words and the
 // reason in place of a meaning, and is never rated.
 // ============================================================
+import type { ReactNode } from 'react';
 import type { Metric } from '../lib/analysis';
 import './MetricRow.css';
 
-export function MetricRow({ metric }: { metric: Metric }) {
+/** `learn`: an optional, closed-by-default explanation (Phase 4A). */
+export function MetricRow({ metric, learn }: { metric: Metric; learn?: ReactNode }) {
   const absent = metric.state !== 'available';
   return (
     <div className={`mr ${absent ? 'mr--absent' : ''}`} data-state={metric.state}>
@@ -25,6 +27,7 @@ export function MetricRow({ metric }: { metric: Metric }) {
       </div>
       <p className="mr-meaning">{metric.meaning}</p>
       {!absent && metric.reason && <p className="mr-meaning mr-note">{metric.reason}</p>}
+      {learn}
     </div>
   );
 }

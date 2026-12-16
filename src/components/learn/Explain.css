@@ -1,0 +1,68 @@
+/* Optional explanations (Phase 4A). Quiet by default: a small text
+   trigger, no icon, nothing expanded until asked. The full visual system
+   is Phase 7; this follows the existing tokens. */
+
+.lx { margin-top: 6px; }
+
+.lx-trigger {
+  display: inline-flex; align-items: center; gap: 6px;
+  background: none; border: none; padding: 2px 0;
+  color: var(--text-secondary); cursor: pointer;
+  font-family: var(--font-mono, inherit); font-size: 10px;
+  letter-spacing: 0.12em; text-transform: uppercase;
+}
+.lx-trigger:hover { color: var(--text-primary); }
+.lx-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.lx-trigger[aria-expanded='true'] { color: var(--text-primary); }
+.lx-trigger-mark { width: 1ch; text-align: center; }
+
+.lx-panel { margin-top: 8px; }
+.lx-panel[hidden] { display: none; }
+
+.lx-body {
+  border-left: 1px solid var(--border-strong);
+  padding: 2px 0 2px 12px;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--text-secondary);
+  max-width: 64ch;
+}
+.lx-body p { margin: 0 0 8px; }
+.lx-summary { color: var(--text-primary); }
+
+.lx-context { margin-bottom: 10px; }
+.lx-part { margin: 0 0 6px; }
+.lx-part--result { color: var(--text-primary); }
+.lx-kind {
+  display: block;
+  font-family: var(--font-mono, inherit); font-size: 10px;
+  letter-spacing: 0.12em; text-transform: uppercase;
+  color: var(--text-muted);
+  margin-bottom: 1px;
+}
+
+.lx-formula {
+  font-family: var(--font-mono, inherit); font-size: 12px;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.lx-formula b { font-weight: 600; }
+.lx-op { color: var(--text-muted); }
+
+.lx-fields { margin: 0 0 8px; display: grid; gap: 6px; }
+.lx-field dt {
+  font-family: var(--font-mono, inherit); font-size: 10px;
+  letter-spacing: 0.12em; text-transform: uppercase;
+  color: var(--text-muted);
+}
+.lx-field dd { margin: 0; }
+
+.lx-note, .lx-try { color: var(--text-secondary); }
+.lx-note { font-style: italic; }
+
+/* A stat card's explanation sits inside a narrow tile. */
+.statcard .lx-body { max-width: none; }
+
+@media (max-width: 640px) {
+  .lx-body { padding-left: 10px; max-width: none; }
+}
