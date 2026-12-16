@@ -464,10 +464,14 @@ Issues found while doing a phase, outside that phase's scope. Each item names th
 - **Default plan reads alarmingly.** With the sample budget the linked spending is $102,787 a year against a $100,000 portfolio, so the default success rate is 4%. It is the honest result of the sample data; Phase 4 content may want a gentler sample.
 
 **Found in Phase 3I (company universe and data coverage):** evidence and counts are in DATA_COVERAGE_SPEC §9.
-- **Exporter inclusion rule (C9): blocks Stage A publication.**
-  - `export_static` skips a company with neither current revenue nor current net income (CLX, FERG).
-  - The Screener drops a row with neither revenue nor market cap (CHTR).
-  - The gate correctly requires published = processed. The two filters must become one rule: publish with blanks, or hold back upstream. Needs a decision.
+- **Exporter inclusion rule (C9): decided, publish with blanks; implemented.** Every processed company has a company file and a Screener row with reasons for its blanks. The Stage A gate now passes.
+- **Revenue tag defect (C11, review queue Q1): highest priority, and it affects the committed dataset.** When a filer reports both an ASC 606 contract-revenue tag and `Revenues` for the same period, the resolver takes the contract tag, which for many filers is a subset.
+  - 44 companies differ from `Revenues` by more than 10% in the same 10-K; 32 candidate company files are affected.
+  - In the committed `public/data`: BLK, HUM, NTRS, SF, VIRT, WMB and DHR (DHR on a 2018 comparison).
+  - Examples: CHTR $0.889B against $54.774B (FY2025), HUM $5.8B against $129.7B.
+  - It also feeds growth: the Screener's CHTR −5.5% comes from the component series.
+  - The gate cannot see it, because each figure is consistent with its own tag. A fix changes the resolver's revenue method, so it needs per-filer evidence (which line is the income statement's top line) and fixtures.
+- **Vantage balance check and noncontrolling interests.** CLX: assets − liabilities = $0.121B against parent equity of −$0.039B, so Vantage says the balance sheet "cannot be right". The $0.16B gap is probably noncontrolling interest; the Phase 3D check should allow for it once NCI is collected.
 - **Successors and spin-offs (C8).** The 3-year history guard held back XOM (holding-company successor CIK), FDXF, HONA, Q, SKYD, SN and VYLR. At Stage B scale it would exceed the 2% ceiling. Proposal: successor linking with filing evidence, and a spin-off rule.
 - **Split-tag series (review queue Q2).** Quarters filed under one tag and the year under another (PPG interest), so no fourth quarter and no TTM. Affects 11 concepts, up to 26 companies each.
 - **CHTR revenue (Q1).** The priority revenue tag holds a component; needs the income-statement presentation.
@@ -478,5 +482,5 @@ Issues found while doing a phase, outside that phase's scope. Each item names th
   - a licensed size ranking;
   - ~11 GB of raw SEC documents, or a streaming parse of the bulk zip;
   - off-repository distribution.
-- **Exporter skip message.** It no longer asserts "shell or successor CIK" when the cause can also be a broken series or a fiscal-year change. A per-company cause in the log would be better.
+- **Exporter skip message.** Superseded by C9: the only remaining skip is for a missing balance sheet, and its message says the gate will refuse the dataset.
 - **Screener at 500 rows.** 793 KB raw, 153 KB gzip, parse 1.7 ms. Fine now; at ~3,000 rows, virtualised rendering and a split file are UI and distribution work (DATA_COVERAGE_SPEC §6.6).

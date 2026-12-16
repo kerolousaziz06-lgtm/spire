@@ -384,6 +384,23 @@ def test_sql(dsn: str) -> None:
                 ok, detail = False, f"{type(e).__name__}: {str(e).splitlines()[0]}"
             check(name, ok is True, str(detail))
 
+        # Decision C9 (Phase 3I): the Screener export is every processed
+        # company. NULLNM has neither revenue nor a market cap; it used to be
+        # filtered out of the export while the sector statistics, computed
+        # over the view, still counted it.
+        import export_analytics as X
+
+        def screener_export():
+            cur.execute(X.SCREENER_SQL)
+            names = [d[0] for d in cur.description]
+            return [dict(zip(names, r)) for r in cur.fetchall()]
+        chk("C9: the Screener export has a row for every company in the screener view",
+            lambda: (lambda rows, n: (len(rows) == n, f"{len(rows)} rows, view {n}"))(
+                screener_export(), one("SELECT count(*) FROM screener")[0]))
+        chk("C9: a company with no revenue and no market cap is exported, its figures blank",
+            lambda: (lambda r: (len(r) == 1 and r[0]["revenue"] is None and r[0]["market_cap"] is None, r[:1]))(
+                [r for r in screener_export() if r["ticker"] == "NULLNM"]))
+
         chk("four valid consecutive quarters form a TTM",
             lambda: (lambda g: (g is not None and float(g[0]) == 1000 + 1001 + 1002 + 1003, g))(ttm("GOOD")))
         chk("TTM records the window start",

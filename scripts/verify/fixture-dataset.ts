@@ -47,11 +47,15 @@ export function company(r: Row): Company {
     netIncome: r.net_income, shareholdersEquity: r.equity, totalAssets: r.total_assets,
     cash: r.cash, totalDebt: r.total_debt, sharePrice: 10,
   };
-  for (const k of Object.keys(input)) asOf[k] = k === 'sharePrice' ? '2026-12-15' : REF;
+  const blanked: { field: string; reason: string }[] = [];
+  for (const [k, v] of Object.entries(input)) {
+    if (v === null) blanked.push({ field: k, reason: 'no current twelve-month figure: the quarters do not form a TTM' });
+    else asOf[k] = k === 'sharePrice' ? '2026-12-15' : REF;
+  }
   return {
     ticker: r.ticker, input,
     meta: {
-      asOf, blanked: [], derived: [], annualBasis: [], referenceDate: REF, sourceNotes: {},
+      asOf, blanked, derived: [], annualBasis: [], referenceDate: REF, sourceNotes: {},
       price: r.price_as_of ? { value: 10, asOf: r.price_as_of, ageDays: days('2026-12-15', r.price_as_of) } : null,
     },
   };
@@ -94,6 +98,8 @@ function sectors(rows: Row[]): Row[] {
 function growth(rows: Row[]): Row[] {
   const g: Row[] = [];
   for (const r of rows) {
+    // No revenue history to grow from (a blank company): no growth rows.
+    if (r.yoy_growth === null) { r.cagr_3y = null; continue; }
     // Four fiscal years; the latest carries the row's growth figures.
     const rev = [1000, 1100, 1210, 1210 * (1 + r.yoy_growth)];
     const ends = ['2022-12-31', '2023-12-31', '2024-12-31', '2025-12-31'];
@@ -110,6 +116,20 @@ function growth(rows: Row[]): Row[] {
   }
   return g;
 }
+/** A processed company with no current revenue or net income and no market
+ *  cap (CLX, FERG, CHTR in the Phase 3I candidate): published with every
+ *  flow figure, and everything computed from one, blank with a reason
+ *  (decision C9). Its balance sheet and price stay. */
+export function blankFlows(r: Row) {
+  for (const k of ['revenue', 'net_income', 'market_cap', 'gross_margin', 'operating_margin', 'net_margin',
+    'roe', 'roa', 'free_cash_flow', 'yoy_growth', 'cagr_3y', 'pe', 'ps', 'ev_ebitda', 'ev_revenue',
+    'gross_profit', 'gross_profit_basis', 'operating_income', 'd_and_a', 'ebitda', 'ocf', 'capex',
+    'enterprise_value', 'flows_from', 'flows_as_of', 'net_income_as_of', 'cash_flow_as_of',
+    'ebitda_as_of', 'growth_as_of', 'ev_balance_as_of']) r[k] = null;
+  r.input_status = { revenue: 'no_ttm', net_income: 'no_ttm', gross_profit: 'no_ttm', operating_income: 'no_ttm',
+    depreciation_amortization: 'no_ttm', operating_cash_flow: 'no_ttm', capex: 'no_ttm' };
+}
+
 /** Lifecycle outcomes by ticker. A company whose outcome is not
  *  `processed` is left out of the published files, as the export does. */
 export type Lifecycle = Record<string, Partial<UniverseRow>>;

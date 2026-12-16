@@ -350,7 +350,7 @@ The source CSV records its revision and retrieval date. Every CIK in it was chec
 
 | Stage | Universe | Status |
 |---|---|---|
-| A | S&P 500 + the 9 existing non-members (LNG, LPLA, MKTX, SF, TFX, THC, TW, VIRT, XRAY), AES kept inactive | **Executed** as an isolated candidate. **Does not pass the publication gate** (§9.7), so it is not publishable as built. |
+| A | S&P 500 + the 9 existing non-members (LNG, LPLA, MKTX, SF, TFX, THC, TW, VIRT, XRAY), AES kept inactive | **Executed** as an isolated candidate. **Passes the publication gate** after decision C9 (§9.7), but is **not ready to publish**: the revenue tag defect (§9.5, Q1) gives wrong revenue for 32 of its companies, which the gate cannot detect. |
 | B | ~3,000 US-listed operating companies | **Prepared only:** sizing, eligibility rules and tooling exist, nothing was ingested. The disk budget was set to S&P 500 only, and Stage A has not passed its gate. |
 | C | ~6,000 companies, international | **Requirements only** (§9.8) |
 
@@ -386,6 +386,8 @@ The source CSV records its revision and retrieval date. Every CIK in it was chec
 - **Lifecycle.** Existing rows are never rewritten; a CIK that SEC's map contradicts goes to `investigate`.
 
 ### 9.4 Coverage: baseline against candidate
+
+The tables were measured on the 500 company files before decision C9. After C9 the candidate publishes 502 companies: CLX and FERG are added with their flows blank. That gives DCF 146 of 456, LBO 349 of 456 and market caps 449 of 502, and leaves the field percentages within 0.4 points. "Available" means a current figure exists, not that it is right: the revenue counts include the 32 wrong-tag values of Q1 (§9.5).
 
 | Field | Baseline (188) | Candidate (500) |
 |---|---|---|
@@ -456,7 +458,7 @@ Review queue, by impact on the candidate. None of these is mapped; each needs tw
 
 | # | Item | Affected | Evidence seen | Proposed evidence |
 |---|---|---|---|---|
-| Q1 | CHTR revenue | 1 company, and through it the Communication Services statistics | Priority tag `RevenueFromContractWithCustomerIncludingAssessedTax` holds ~$0.9B/yr, a component; `Revenues` ~$55B. The compatibility test correctly refused the swap (up to 98% apart). | Income-statement presentation: which element is the top line |
+| Q1 | **Revenue: a contract-revenue subset chosen over the total.** Highest priority; also affects the committed dataset | 44 companies whose chosen tag and `Revenues` differ by more than 10% in the same 10-K, for the latest fiscal year both report. **32 candidate company files** show a revenue more than 10% off the filed total. In the **committed `public/data`**: BLK, HUM, NTRS, SF, VIRT, WMB and DHR (DHR's comparison year is 2018). | CHTR FY2025: `RevenueFromContractWithCustomerIncludingAssessedTax` $0.889B, `Revenues` $54.774B (accession 0001091667-26-000017). HUM $5.8B vs $129.7B; MET $2.4B vs $77.1B; AMT $0.9B vs $10.6B. The resolver puts the ASC 606 tags first, and the compatibility test only runs when the chosen tag is stale, so a current subset is never questioned. Some differences run the other way (BLK, WMB, GIS: chosen > `Revenues`). | Per filer: which element is the income statement's top line (presentation linkbase), plus the same-filing comparison. A rule preferring the total wherever both are filed for one period is a resolver method change (C11) and needs this evidence and a fixture per pattern. |
 | Q2 | Split-tag series (annual figure under a sibling tag) | interest 26, net income 18, pre-tax 16, D&A 15, capex 13, revenue 12, cost of revenue 11 | PPG, IFF interest: quarters under `InterestExpense`, years under `InterestExpenseNonoperating` | Agreement of the sibling's annual figure with the sum of four filed quarters, plus the filing's statement line |
 | Q3 | Interest expense: operating and nonoperating variants | `InterestExpenseOperating` 27, `InterestExpenseNonoperating` 18 among companies missing interest | Current filings | Statement line; banks excluded (interest is their cost of goods) |
 | Q4 | Capex | 134 companies without capex; 72 of them file `PaymentsToAcquireProductiveAssets` | Already rejected in the registry: it includes intangibles | Cash-flow statement line and a separate PP&E figure; otherwise stays rejected |
@@ -488,26 +490,34 @@ Review queue, by impact on the candidate. None of these is mapped; each needs tw
 
 ### 9.7 Publication gate on the candidate
 
-`validate-data` on the Stage A candidate: **FAIL, not relaxed.**
+`validate-data` on the Stage A candidate, after decision C9: **PASS, 48 of 48 rules** (with the baseline comparison). Before C9: FAIL, not relaxed.
 
 **Failures fixed as bugs:**
 - **ROA date for 3 companies (HII, HOOD, HSY).** The check compared ROA's period with the balance date, while ROA uses the assets date. `assets_as_of` is now exported and checked.
-- **Price age, 499 rows.** `generated` used the machine's local date and the database uses UTC. The export now stamps UTC (`utc_today`, tested in a UTC+14 zone).
+- **Price age, 499 rows.** `generated` used the machine's local date and the database uses UTC. The export now stamps UTC (`utc_today`, tested in a UTC+14 zone). The final candidate was exported in the local zone and stamped 2026-12-16, the UTC date.
 
-**Failures that remain.** All come from one inconsistency between the two exporters (pre-existing, first reached at this scale):
+**Failures resolved by decision C9.** All came from one inconsistency between the two exporters (pre-existing, first reached at this scale):
 - **CLX and FERG:** Screener rows but no company file.
-  - `export_static` skips a company with neither current revenue nor current net income.
+  - `export_static` skipped a company with neither current revenue nor current net income.
   - CLX: the FY2026 annual figure is missing from companyfacts, so the April–June quarter cannot be derived.
   - FERG: a fiscal-year change, with a 10-KT for 2025-08-01..2025-12-31 and no four contiguous quarters.
-  - Both have market caps, so the Screener keeps them.
-- **CHTR:** a company file but no Screener row. Its revenue is blank (Q1) and it has no market cap, which the Screener filter `revenue OR market_cap` drops.
-- **Consequences** of the CHTR row: the Communication Services sector count (18 vs 17), two eligibility counts, and 16 in-sector percentiles.
+  - Both have market caps, so the Screener kept them.
+- **CHTR:** a company file but no Screener row.
+  - Its Screener revenue is blank (no TTM) and it has no market cap, so the Screener filter `revenue OR market_cap` dropped it.
+  - Its company file shows the FY2025 annual figure of the wrong tag ($0.889B, Q1).
+- **Consequences** of the CHTR row: the Communication Services sector count (18 vs 17), two eligibility counts, and 16 in-sector percentiles. The SQL computed these over all companies, while the export dropped the row.
 
-**Proposed policy** (decision C9, not applied). Published = processed in all three outputs, as the gate already asserts. Either:
-- **(a)** a processed company always gets a company file and a Screener row, with blanks and reasons; or
-- **(b)** a company without current revenue and net income is held back upstream with a quarantine reason (`no_current_flows`), counted against the ceiling. In Stage A that would hold back 9 of 509 (1.8%).
+**Decision C9 (approved after Phase 3I): publish with blanks.** Every processed company gets a company file and a Screener row. Each unavailable figure is blank, with its reason in `meta.blanked` and `input_status`.
+- `export_static` no longer skips a company for lacking revenue and net income.
+- The Screener export has no row filter (`export_analytics.SCREENER_SQL`).
+- Shells and successor CIKs are still held back upstream by the history guard, with their reason in `universe.json`.
+- A company with no balance sheet is still left out of `export_static`. That is a broken identity, not a blank, and the gate's published = processed rule then refuses the dataset, so it fails closed.
 
-Either way, the two exporters' filters must be the same rule.
+In the candidate: CLX 9 of 18 figures, FERG 10 of 18, CHTR 14 of 18. All three appear in the Screener with dashes. Tests: the Screener SQL returns a company with no revenue and no market cap (pipeline fixtures). The gate passes a blank company and refuses it when either its file or its row is missing (`verify:data`).
+
+**What the gate does not catch.** A figure that is consistent with its own tag, dates and ratios passes, even when the tag is the wrong quantity. CHTR's $0.889B revenue passes every rule. Q1 is the known case, and is why Stage A is not ready to publish although the gate passes.
+
+**Vantage balance check and noncontrolling interests (not investigated further).** For CLX, Vantage reports "the balance sheet does not balance". The figures: assets $7.832B − liabilities $7.711B = $0.121B, against parent equity of −$0.039B. The $0.16B gap is probably a noncontrolling interest, which the Phase 3D check does not allow for. This is a backlog item.
 
 **Quarantine at scale (C8).** 7 of 509 were held back (ceiling 10), all `incomplete_history`:
 - XOM: a 2026 holding-company reorganisation. SEC's map points at the successor CIK 2115436; the history is under CIK 34088.
@@ -523,7 +533,7 @@ The ceiling and the guard are unchanged.
 
 ### 9.8 Requirements before Stage B and Stage C
 
-- **Gate:** Stage A passes `validate-data` (C9 decided and implemented).
+- **Gate:** Stage A passes `validate-data` (done after C9), and Q1 is resolved, so the revenue figures are the filed totals.
 - **Share-class classification** from the cover page (`dei:Security12bTitle`, `TradingSymbol` per class). The SEC exchange map alone cannot tell a class of common stock from a preferred, warrant, unit or right: about 1,126 tickers look like those by suffix, which is a heuristic and is not used.
 - **Size ranking** for "~3,000 largest", which needs market data for every candidate: the licence question (C1, C3).
 - **Disk:** ~11 GB raw companyfacts, or a streaming parse of the bulk `companyfacts.zip` (§6.2).
@@ -543,5 +553,6 @@ The ceiling and the guard are unchanged.
 | C6 | Market cap across classes | Withheld for multi-class companies (§9.3). Vantage computes price × the filer's total common shares for 18 single-listed companies whose Yahoo cap disagreed (REITs with operating-partnership units, HSY's convertible class B, APP, PLTR, DELL, COIN). That is the usual basis when classes have equal economic rights; the per-class check needs the Stage B cover-page work. |
 | C7 | Mapping review | Registry and process in place (§9.5); reviewer to be named |
 | C8 | History guard for successors and spin-offs | New; proposal in §9.7 |
-| C9 | Exporter inclusion rule | New; proposal in §9.7; blocks Stage A publication |
+| C9 | Exporter inclusion rule | **Decided: publish with blanks** (§9.7); implemented and tested |
+| C11 | Revenue: total (`Revenues`) against an ASC 606 subset when both are filed | New; blocks Stage A publication and affects the committed dataset (Q1) |
 | C10 | Filed effective tax rate as the DCF default | New; method change, backlog |

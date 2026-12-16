@@ -18,10 +18,10 @@
 // ============================================================
 import { createHarness, EXIT_ABORTED, EXIT_FAIL, EXIT_PASS } from './verify/harness';
 import { expectedChecks, validate, type Dataset, type Row } from './verify/data-checks';
-import { CASES, dataset, REF, registryOf, UNIVERSE, type Lifecycle } from './verify/fixture-dataset';
+import { blankFlows, CASES, dataset, REF, registryOf, UNIVERSE, type Lifecycle } from './verify/fixture-dataset';
 import { mapCompany, type FactRow } from '../api/_lib/mapCompany';
 
-const MIN_ASSERTIONS = 84;
+const MIN_ASSERTIONS = 88;
 // An exception means verification did not run, not that it passed or failed.
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
@@ -150,6 +150,26 @@ for (const [what, ruleName, breakIt] of faults) {
   const { failed } = run(d, { baseline: base, universe: UNIVERSE.slice(1) });
   say('catches: company lost against the baseline with no recorded outcome',
     failed.has('no company lost against the baseline without a recorded lifecycle outcome'));
+}
+{
+  // Decision C9 (Phase 3I): a processed company with no current revenue,
+  // net income or market cap is published, blank with reasons, and the
+  // gate passes it. Leaving it out of either export is still refused.
+  const blank = () => dataset((rows) => blankFlows(rows.find((r) => r.ticker === 'DDD')!));
+  const ok = run(blank());
+  say('C9: a company published with its flows blank and reasons given passes the gate', ok.s.exitCode === EXIT_PASS);
+  if (ok.s.failed) for (const f of ok.s.failures) console.log(`          ${f.name}`);
+  const d = blank();
+  say('C9: ...its Screener row and company file both exist, figures blank',
+    d.screener.rows.some((r) => r.ticker === 'DDD' && r.revenue === null && r.market_cap === null)
+    && d.companies.get('DDD')?.input.revenue === null
+    && !!d.companies.get('DDD')?.meta.blanked.some((x) => x.field === 'revenue' && x.reason));
+  const noFile = blank(); noFile.companies.delete('DDD');
+  say('C9: the same company with no company file is refused (the old export_static skip)',
+    (({ s, failed }) => s.exitCode === EXIT_FAIL && failed.has('every screener row has a company file'))(run(noFile)));
+  const noRow = blank(); noRow.screener.rows = noRow.screener.rows.filter((r) => r.ticker !== 'DDD');
+  say('C9: the same company with no Screener row is refused (the old Screener filter)',
+    run(noRow).failed.has('the Screener, company files and index hold exactly the processed companies'));
 }
 {
   const { s } = run(dataset(), { cases: [] });

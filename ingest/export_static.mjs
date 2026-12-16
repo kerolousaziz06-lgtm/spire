@@ -40,32 +40,20 @@ for (const { ticker } of list.tickers) {
   if (!res.ok) { console.error(`  ${ticker}: HTTP ${res.status}, skipped`); skipped++; continue; }
   const body = await res.json();
 
-  // Only publish a company that will actually be useful. A payload of
-  // mostly blanks fills the sidebar with nothing and reads as broken,
-  // where its absence reads as an honest "not loaded".
+  // Every processed company is published (decision C9, Phase 3I): the
+  // Screener, the company files and the index hold exactly the processed
+  // companies, and the publication gate checks that they do. A company with
+  // no current revenue and no current net income -- a missing annual figure
+  // (CLX), a fiscal-year change (FERG) -- gets its file with those fields
+  // blank and the reason for each in meta.blanked, never a guess and never
+  // a silent omission. Shells and successor CIKs are held back upstream by
+  // the history guard (ingest.py), with their reason in universe.json.
   //
-  // The test is the three figures every operating company files, NOT a
-  // count. A count cannot tell a bank from a shell: JPMorgan legitimately
-  // fills 9 of 18 -- no gross profit, no classified balance sheet, no
-  // inventory -- while SEC's ticker map points XOM at a reorganisation
-  // shell that also fills 9, with a balance sheet and NO INCOME STATEMENT
-  // AT ALL. Requiring revenue, net income and total assets keeps every
-  // real filer and drops the shell.
-  // Requiring all three was too strict and dropped real filers: Broadcom,
-  // Mastercard, Caterpillar and Xcel each miss ONE of them for ordinary
-  // reasons, and a company at 9 of 18 is still useful -- JPMorgan sits
-  // there legitimately and the UI names every blank.
-  //
-  // The shell's actual signature is having NO INCOME STATEMENT AT ALL.
-  // SEC's ticker map points XOM at a reorganisation entity with a balance
-  // sheet and neither revenue nor net income; a real company always has
-  // at least one of the two.
-  if (body.input.revenue === null && body.input.netIncome === null) {
-    console.error(`  ${ticker}: no current revenue AND no current net income, skipped (a shell or successor CIK, or a series broken by a missing annual figure or a fiscal-year change)`);
-    skipped++; continue;
-  }
+  // A company with no balance sheet at all is not a blank but a broken
+  // identity: it is left out, which the gate's published = processed rule
+  // then refuses, so the dataset fails closed rather than publishing it.
   if (body.input.totalAssets === null) {
-    console.error(`  ${ticker}: no balance sheet, skipped`);
+    console.error(`  ${ticker}: no balance sheet, NOT published -- the publication gate will refuse this dataset`);
     skipped++; continue;
   }
   const filled = Object.values(body.input).filter((v) => v !== null).length;

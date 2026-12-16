@@ -44,6 +44,44 @@ OUT = os.environ.get("DATA_OUT", "public/data")
 PREVIOUS = os.environ.get("PREVIOUS_DATA", OUT)
 
 
+# The Screener export: one row for EVERY company in the screener view, i.e.
+# every processed company (decision C9). test_pipeline.py runs this exact
+# text against its fixtures.
+SCREENER_SQL = """
+    SELECT ticker, name, sector, industry,
+           revenue, net_income, market_cap,
+           gross_margin, operating_margin, net_margin, roe, roa,
+           debt_to_equity, free_cash_flow,
+           yoy_growth, cagr_3y,
+           pe, ps, ev_ebitda, ev_revenue,
+           annual_volatility, beta_vs_universe,
+           net_margin_pct_in_sector, growth_pct_in_sector,
+           cheapness_pct_in_sector, roe_pct_in_sector,
+           sector_size,
+           -- provenance: what each ratio was computed from,
+           -- over which period, and why an input is missing.
+           -- Lets scripts/validate-data.ts recompute every
+           -- ratio from the file alone.
+           reference_date, flows_from, flows_as_of,
+           net_income_as_of, cash_flow_as_of, ebitda_as_of,
+           balance_as_of, assets_as_of, debt_as_of, cash_as_of,
+           debt_equity_as_of, ev_balance_as_of,
+           price_as_of, growth_as_of,
+           gross_profit, gross_profit_basis, operating_income,
+           d_and_a, ebitda, ocf, capex, total_assets, equity,
+           cash, total_debt, enterprise_value,
+           negative_equity, input_status, source_notes,
+           sic
+    FROM screener
+    -- Every processed company has a row (decision C9, Phase
+    -- 3I), its unavailable figures blank with their reasons in
+    -- input_status. Filtering rows here made the Screener and
+    -- the company files disagree (CHTR: a file, no row) and
+    -- shifted the sector counts and ranks the SQL had computed
+    -- over all of them.
+    ORDER BY market_cap DESC NULLS LAST"""
+
+
 def archive_bodies(universe: list[dict]) -> dict[str, dict]:
     """archive/<CIK>.json for each inactive company: its last published file,
     unchanged and with its own dates, plus the lifecycle record. Carried
@@ -98,37 +136,7 @@ def main() -> int:
     conn = psycopg2.connect(dsn)
     try:
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-            screener = fetch(cur, """
-                SELECT ticker, name, sector, industry,
-                       revenue, net_income, market_cap,
-                       gross_margin, operating_margin, net_margin, roe, roa,
-                       debt_to_equity, free_cash_flow,
-                       yoy_growth, cagr_3y,
-                       pe, ps, ev_ebitda, ev_revenue,
-                       annual_volatility, beta_vs_universe,
-                       net_margin_pct_in_sector, growth_pct_in_sector,
-                       cheapness_pct_in_sector, roe_pct_in_sector,
-                       sector_size,
-                       -- provenance: what each ratio was computed from,
-                       -- over which period, and why an input is missing.
-                       -- Lets scripts/validate-data.ts recompute every
-                       -- ratio from the file alone.
-                       reference_date, flows_from, flows_as_of,
-                       net_income_as_of, cash_flow_as_of, ebitda_as_of,
-                       balance_as_of, assets_as_of, debt_as_of, cash_as_of,
-                       debt_equity_as_of, ev_balance_as_of,
-                       price_as_of, growth_as_of,
-                       gross_profit, gross_profit_basis, operating_income,
-                       d_and_a, ebitda, ocf, capex, total_assets, equity,
-                       cash, total_debt, enterprise_value,
-                       negative_equity, input_status, source_notes,
-                       sic
-                FROM screener
-                -- A row with no revenue and no market cap can be filtered
-                -- and sorted but says nothing; it pads the table and makes
-                -- the screen look broken rather than empty.
-                WHERE revenue IS NOT NULL OR market_cap IS NOT NULL
-                ORDER BY market_cap DESC NULLS LAST""")
+            screener = fetch(cur, SCREENER_SQL)
 
             sectors = fetch(cur, """
                 SELECT sector, companies, with_ev_ebitda,
