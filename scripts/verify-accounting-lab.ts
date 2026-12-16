@@ -47,6 +47,7 @@ import {
   type ActionResult, type FormValues, type LabDocument, type LabScenario, type LabSession,
 } from '../src/lib/accountingLab';
 import { EXPERIMENTS, fillStep, replacesBusiness, type Experiment } from '../src/lib/accountingLab';
+import { BUSINESS_TEMPLATES, V1_TRANSACTION_KINDS } from '../src/lib/accountingLab';
 import { LAB_STORAGE_KEYS, loadLabDocument, loadLabScenarios, migrateV1toV2, saveLabDocument, saveLabScenarios, type KeyValueStore } from '../src/lib/accountingLab';
 import { LAB_CONCEPTS, conceptFor, explainCashMethods, explainOpening, explainReconciliation, explainTransaction } from '../src/lib/learn/accounting';
 import { CONCEPTS } from '../src/lib/learn/concepts';
@@ -58,8 +59,8 @@ import { ChangeSummary, History } from '../src/components/accounting/LabPanels';
 import { TransactionForm } from '../src/components/accounting/TransactionForm';
 import { BalanceSheet, CashFlowStatement, IncomeStatement } from '../src/components/accounting/Statements';
 
-// 5D: 241. 5E.2: + legacy fingerprint (1) + section Q persistence v2 (28).
-const MIN_ASSERTIONS = 270;
+// 5D: 241. 5E.2: + legacy fingerprint (1) + section Q persistence v2 (28) + Tier 1 fixture (3).
+const MIN_ASSERTIONS = 273;
 const LAB_LEGACY_DIGEST = 'dc2e8ee2f67a8d7bb3bfaabbb495ceefd6fbb1c56e6f4966ceb068b6f8088fc9';
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
@@ -335,6 +336,28 @@ h.section('F  settings and opening');
   say('applied with the transactions cleared it is accepted, renamed, with the adjustment disclosed', !!cleared && ok(cleared) && cleared.doc.name === 'Bikes without tools' && runOf(cleared.doc).final.report.retainedEarnings.openingAdjustments === usd(-40000));
 }
 
+// Phase 5E.2: a document that uses every Tier 1 kind, built through the form layer on the taxed sample business.
+let TIER1: LabDocument = withTax(SAMPLE_BUSINESS_DOCUMENT);
+{
+  TIER1 = add(TIER1, 'accrueExpense', { nature: 'wages', amount: 8000 });
+  TIER1 = add(TIER1, 'payAccrued', { nature: 'wages', amount: 5000 });
+  TIER1 = add(TIER1, 'payWages', { amount: 3000 });
+  TIER1 = add(TIER1, 'receiveAdvance', { amount: 12000, coverageMonths: 12 });
+  TIER1 = add(TIER1, 'recognizeDeferred', { contractId: 't4', months: 3 });
+  TIER1 = add(TIER1, 'receiveDeposit', { amount: 5000 });
+  TIER1 = add(TIER1, 'applyDeposit', { depositId: 't6', amount: 3000, costOfGoods: 1800 });
+  TIER1 = add(TIER1, 'refundDeposit', { depositId: 't6', amount: 2000 });
+  TIER1 = add(TIER1, 'sale', { price: 20000, costOfGoods: 8000, payment: 'credit' });
+  TIER1 = add(TIER1, 'estimateCreditLosses', { expectedLossRate: 0.05 });
+  TIER1 = add(TIER1, 'writeOffReceivable', { amount: 1000 });
+  TIER1 = add(TIER1, 'recoverReceivable', { amount: 400 });
+  TIER1 = add(TIER1, 'collectReceivable', { amount: 24800, allowanceRelease: 500 });
+  TIER1 = add(TIER1, 'disposeAsset', { assetId: 'Workshop tools', proceeds: 37000 });
+  TIER1 = add(TIER1, 'repurchaseShares', { amount: 10000 });
+  TIER1 = add(TIER1, 'reissueTreasuryShares', { cost: 6000, proceeds: 7000 });
+  TIER1 = add(TIER1, 'reissueTreasuryShares', { cost: 4000, proceeds: 2500 });
+}
+
 // ------------------------------------------------------------------
 console.log('G  persistence');
 h.section('G  persistence');
@@ -377,7 +400,12 @@ let RICH: LabDocument = withTax(SAMPLE_BUSINESS_DOCUMENT);
     console.log(`    legacy fingerprint: ${digest}`);
     say('regression: the v1 corpus (fixture steps, sample business, experiment starts) reports byte-identically to the Phase 5D engine', digest === LAB_LEGACY_DIGEST);
   }
-  say('the persistence fixture uses all 19 transaction kinds', TRANSACTION_KINDS.every((k) => kindsUsed.has(k)) && RICH.transactions.length === 20);
+  // 5E.2: was TRANSACTION_KINDS (19 kinds then); the 14 Tier 1 kinds are covered by the TIER1 fixture below.
+  say('the persistence fixture uses all 19 version 1 transaction kinds', V1_TRANSACTION_KINDS.every((k) => kindsUsed.has(k)) && RICH.transactions.length === 20);
+  say('the Tier 1 fixture uses all 14 Tier 1 kinds, and the two fixtures cover all 33', TRANSACTION_KINDS.every((k) => kindsUsed.has(k) || TIER1.transactions.some((t) => t.kind === k)) && TRANSACTION_KINDS.length === 33);
+  const round1 = reviveLabDocument(JSON.parse(JSON.stringify(TIER1)));
+  say('the Tier 1 document survives JSON and strict revival exactly, and replays to the identical report', !!round1 && json(round1) === json(TIER1) && json(runOf(round1).final.report) === json(runOf(TIER1).final.report));
+  say('a version 1 reader refuses the Tier 1 document rather than misreading it', reviveLabDocument(JSON.parse(JSON.stringify(TIER1)), 1) === null);
 
   const round = reviveLabDocument(JSON.parse(JSON.stringify(RICH)));
   say('a full document survives JSON and strict revival exactly', !!round && json(round) === json(RICH));
@@ -507,13 +535,14 @@ h.section('I  forms');
   const cash = toTransaction('purchaseEquipment', { cost: 100, salvage: 0, usefulLifeYears: 3, payment: 'cash', loanClassification: 'current', loanRate: 0.04 }, 'x');
   say('a cash purchase carries no loan fields', cash.ok && !('loan' in cash.tx) && !('loanRate' in cash.tx));
   let roundTrips = 0;
-  for (const t of RICH.transactions) {
+  for (const t of [...RICH.transactions, ...TIER1.transactions]) {
     if (t.kind === 'journal') continue;
     const back = toTransaction(t.kind, fromTransaction(t), t.id);
     if (back.ok && json(back.tx) === json(t)) roundTrips++;
   }
-  say('every non-manual transaction in the fixture survives form values and back exactly (19 of 19)', roundTrips === 19);
-  say('every engine kind has a form, with a label and a plain-language summary', TRANSACTION_KINDS.every((k) => { const s = kindSpec(k); return s.label.length > 0 && s.summary.length > 10; }) && KIND_SPECS.length === 19);
+  // 5E.2: was RICH only, 19 of 19; TIER1 adds 17.
+  say('every non-manual transaction in both fixtures survives form values and back exactly (36 of 36)', roundTrips === 36);
+  say('every engine kind has a form, with a label and a plain-language summary', TRANSACTION_KINDS.every((k) => { const s = kindSpec(k); return s.label.length > 0 && s.summary.length > 10; }) && KIND_SPECS.length === 33); // 5E.2: was 19
   say('only the manual journal entry is marked advanced', KIND_SPECS.filter((k) => k.advanced).map((k) => k.kind).join() === 'journal');
 
   const m1 = manualToTransaction('j', '', [{ account: 'cash', side: 'debit', amount: 10, cashFlow: '' }, { account: 'revenue', side: 'credit', amount: 10, cashFlow: '' }]);
@@ -740,7 +769,7 @@ h.section('M  rendered screen');
   say('each transaction has labelled edit, move and delete buttons; the ends cannot move further', hist.includes('aria-label="Edit #1"') && hist.includes('aria-label="Delete #16"') && /disabled="" aria-label="Move #1 earlier"/.test(hist) && /disabled="" aria-label="Move #16 later"/.test(hist));
 
   const formHtml = renderToStaticMarkup(createElement(TransactionForm, { doc: SIMPLE_DOCUMENT, report: runOf(SIMPLE_DOCUMENT).final.report, editing: null, nextId: 't1', onSubmit: () => null, onCancelEdit: () => {}, advanced: false, onAdvanced: () => {} }));
-  say('the form groups every non-advanced kind, without the manual entry unless Advanced is on', (formHtml.match(/<option value=/g) ?? []).length === 18 && !formHtml.includes('value="journal"') && (formHtml.match(/<optgroup/g) ?? []).length === 6);
+  say('the form groups every non-advanced kind, without the manual entry unless Advanced is on', (formHtml.match(/<option value=/g) ?? []).length === 32 && !formHtml.includes('value="journal"') && (formHtml.match(/<optgroup/g) ?? []).length === 9); // 5E.2: was 18 options, 6 groups
   const formAdv = renderToStaticMarkup(createElement(TransactionForm, { doc: SIMPLE_DOCUMENT, report: runOf(SIMPLE_DOCUMENT).final.report, editing: null, nextId: 't1', onSubmit: () => null, onCancelEdit: () => {}, advanced: true, onAdvanced: () => {} }));
   say('with Advanced on, the manual journal entry is offered', formAdv.includes('value="journal"'));
   say('every input and select in the form sits inside a label', !/<(input|select)(?![^>]*aria-label)[^>]*>/.test(formHtml.replace(/<label[\s\S]*?<\/label>/g, '')));
@@ -775,13 +804,14 @@ h.section('O  explanations');
     return { delta: changes(b, a), a, rec, e: explainTransaction(rec.transaction as Transaction, changes(b, a), rec.entries, a) };
   };
   say('every transaction kind maps to one of the Lab ideas', TRANSACTION_KINDS.every((k) => (LAB_CONCEPTS as readonly string[]).includes(conceptFor(k))));
-  say('the eleven topics each have their own idea, with the six fields filled in',
-    LAB_CONCEPTS.length === 11 && new Set(LAB_CONCEPTS.map((i) => CONCEPTS[i].label)).size === 11
+  // 5E.2: was eleven (11); deferred revenue, credit losses, disposals and treasury stock added.
+  say('the fifteen topics each have their own idea, with the six fields filled in',
+    LAB_CONCEPTS.length === 15 && new Set(LAB_CONCEPTS.map((i) => CONCEPTS[i].label)).size === 15
     && LAB_CONCEPTS.every((i) => ['measures', 'calculation', 'highLow', 'limitations', 'assumptions', 'notNormalWhen'].every((f) => (CONCEPTS[i] as unknown as Record<string, string>)[f].length > 20)));
 
   let allKinds = true, cashTruth = true, noncashWords = true, niTruth = true, clean = true, taxNote = true;
   const seen = new Set<string>();
-  for (const doc of [RICH, JOURNEY]) {
+  for (const doc of [RICH, JOURNEY, TIER1]) {
     for (let k = 1; k <= doc.transactions.length; k++) {
       const { delta, rec, e } = explainStep(doc, k);
       const all = textOf(e);
@@ -798,7 +828,7 @@ h.section('O  explanations');
       if (e.status !== 'explained' || !e.parts.some((p) => p.kind === 'matters') || !e.parts.some((p) => p.kind === 'driver')) allKinds = false;
     }
   }
-  say('all 19 kinds are explained with what changed, what drove it and why it matters', allKinds && TRANSACTION_KINDS.every((k) => seen.has(k)), [...TRANSACTION_KINDS].filter((k) => !seen.has(k)).join());
+  say('all 33 kinds are explained with what changed, what drove it and why it matters', allKinds && TRANSACTION_KINDS.every((k) => seen.has(k)), [...TRANSACTION_KINDS].filter((k) => !seen.has(k)).join());
   say('the cash figure quoted equals the step’s own journal cash lines', cashTruth);
   say('no noncash step is described as bringing in cash', noncashWords);
   say('the net income change quoted is the engine’s', niTruth);
@@ -827,7 +857,7 @@ h.section('O  explanations');
   say('the Lab explainers post, replay and total nothing', !/\b(postTransaction|replay|buildReport|applyEntries)\b/.test(src) && !/\.reduce\(/.test(src));
 
   const panel = renderToStaticMarkup(createElement(ConceptsPanel));
-  say('the Concepts tab offers eleven ideas, all closed', (panel.match(/aria-expanded="false"/g) ?? []).length === 11 && !panel.includes('aria-expanded="true"') && !panel.includes(CONCEPTS.labCapex.limitations));
+  say('the Concepts tab offers fifteen ideas, all closed (5E.2: was eleven)', (panel.match(/aria-expanded="false"/g) ?? []).length === 15 && !panel.includes('aria-expanded="true"') && !panel.includes(CONCEPTS.labCapex.limitations));
   const run = runOf(JOURNEY);
   const change = renderToStaticMarkup(createElement(ChangeSummary, { doc: JOURNEY, step: 8, record: run.history[7], delta: changes(stateAt(run, 7).report, stateAt(run, 8).report), latest: false, onLatest: () => {}, report: stateAt(run, 8).report }));
   say('the change summary offers "Why did it change?" closed, with no explanation shown unasked', change.includes('Why did it change?') && !change.includes('Why it matters'));

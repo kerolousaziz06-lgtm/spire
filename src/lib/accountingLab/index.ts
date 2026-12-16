@@ -9,3 +9,4 @@ export * from './view';
 export * from './opening';
 export * from './experiments';
 export * from './storage';
+export * from './templates';

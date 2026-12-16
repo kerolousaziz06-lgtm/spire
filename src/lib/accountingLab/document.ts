@@ -151,7 +151,7 @@ function attempt(doc: LabDocument): ActionResult {
 // ---- ids ---------------------------------------------------------------------------------------
 
 function openingRecordIds(o: OpeningPosition): string[] {
-  return [...(o.assets ?? []), ...(o.loans ?? []), ...(o.prepaids ?? []), ...(o.dividends ?? [])].map((r) => r.id);
+  return [...(o.assets ?? []), ...(o.loans ?? []), ...(o.prepaids ?? []), ...(o.dividends ?? []), ...(o.contracts ?? []), ...(o.deposits ?? [])].map((r) => r.id);
 }
 
 /** The next free transaction id: t1, t2, ... never reusing a transaction or opening record id. */
@@ -296,6 +296,27 @@ const FIELDS: Record<Exclude<TransactionKind, 'journal' | 'purchaseEquipment'>, 
   dividend: { amount: 'cents', settlement: ['paid', 'declared'] },
   payDividend: { declarationId: 'id', amount: 'cents' },
   payIncomeTax: { amount: 'cents' },
+  // Schema 2 (Phase 5E.2).
+  accrueExpense: { nature: ['wages', 'other'], amount: 'cents' },
+  payAccrued: { nature: ['wages', 'other'], amount: 'cents' },
+  payWages: { amount: 'cents' },
+  receiveAdvance: { amount: 'cents', coverageMonths: 'int' },
+  recognizeDeferred: { contractId: 'id', months: 'int' },
+  receiveDeposit: { amount: 'cents' },
+  applyDeposit: { depositId: 'id', amount: 'cents', costOfGoods: 'cents' },
+  refundDeposit: { depositId: 'id', amount: 'cents' },
+  estimateCreditLosses: { expectedLossRate: 'rate' },
+  writeOffReceivable: { amount: 'cents' },
+  recoverReceivable: { amount: 'cents' },
+  disposeAsset: { assetId: 'id', proceeds: 'cents' },
+  repurchaseShares: { amount: 'cents' },
+  reissueTreasuryShares: { cost: 'cents', proceeds: 'cents' },
+};
+
+/** Optional fields, schema 2 only: kept when present, never added. */
+const OPTIONAL_FIELDS: Partial<Record<TransactionKind, Record<string, FieldType>>> = {
+  collectReceivable: { allowanceRelease: 'cents' },
+  recoverReceivable: { allowanceRelease: 'cents' },
 };
 
 function field(raw: Obj, key: string, t: FieldType): unknown {
@@ -346,14 +367,17 @@ function reviveTransaction(raw: unknown, schema: LabSchema): Transaction {
     }
     return { id, kind, ...base } as unknown as Transaction;
   }
-  return { id, kind, ...copyFields(raw, FIELDS[kind]) } as unknown as Transaction;
+  const out: Obj = { id, kind, ...copyFields(raw, FIELDS[kind]) };
+  if (schema === 2) for (const [k, t] of Object.entries(OPTIONAL_FIELDS[kind] ?? {})) if (raw[k] !== undefined) out[k] = field(raw, k, t);
+  return out as unknown as Transaction;
 }
 
 function reviveOpening(raw: unknown, schema: LabSchema): OpeningPosition {
   if (!isObj(raw) || !isObj(raw.balances)) throw new Invalid();
   const balances: OpeningPosition['balances'] = {};
   for (const [k, v] of Object.entries(raw.balances)) {
-    if (!isAccountId(k) || account(k).statement !== 'BS' || !cents(v)) throw new Invalid();
+    // Schema 1 could only hold the Phase 5B accounts; the Tier 1 accounts are schema 2.
+    if (!isAccountId(k) || account(k).statement !== 'BS' || !cents(v) || (schema === 1 && account(k).optional)) throw new Invalid();
     balances[k] = v;
   }
   const list = (x: unknown): Obj[] => {
@@ -377,6 +401,13 @@ function reviveOpening(raw: unknown, schema: LabSchema): OpeningPosition {
   if (prepaids.length) out.prepaids = prepaids as unknown as OpeningPosition['prepaids'];
   const dividends = list(raw.dividends).map((d) => ({ id: need(str(d.id), d.id as string), ...copyFields(d, { unpaid: 'cents' }) }));
   if (dividends.length) out.dividends = dividends as unknown as OpeningPosition['dividends'];
+  if (schema === 2) {
+    const contracts = list(raw.contracts).map((c) => ({ id: need(str(c.id), c.id as string), ...copyFields(c, { remaining: 'cents', remainingMonths: 'int' }) }));
+    if (contracts.length) out.contracts = contracts as unknown as OpeningPosition['contracts'];
+    const deposits = list(raw.deposits).map((d) => ({ id: need(str(d.id), d.id as string), ...copyFields(d, { unapplied: 'cents' }) }));
+    if (deposits.length) out.deposits = deposits as unknown as OpeningPosition['deposits'];
+    if (raw.accrued !== undefined) out.accrued = copyFields(need(isObj(raw.accrued), raw.accrued as Obj), { wages: 'cents', other: 'cents' }) as unknown as OpeningPosition['accrued'];
+  }
   return out;
 }
 

@@ -25,6 +25,8 @@ const NO_RECORD_HINT: Record<RecordType, string> = {
   loan: 'Borrow first (or buy equipment with a loan), or start from the sample business.',
   prepaid: 'Pay an expense in advance first, or start from the sample business.',
   dividend: 'Declare a dividend to be paid later first, or start from the sample business.',
+  contract: 'Receive a payment for future service first, or start from the Tidepool Software template.',
+  deposit: 'Receive a customer deposit first.',
 };
 
 type Props = {
@@ -147,7 +149,7 @@ export function TransactionForm({ doc, report, editing, nextId, onSubmit, onCanc
 
       {kind === 'journal'
         ? <ManualEntry memo={memo} onMemo={setMemo} lines={lines} onLines={setLines} totals={totals!} />
-        : spec.fields.filter((f) => isShown(f, values)).map((f) => (
+        : spec.fields.filter((f) => isShown(f, values) && (f.onlyWith !== 'allowance' || report.balances.allowanceForCreditLosses > 0 || values[f.key] != null)).map((f) => (
           <Field key={f.key} f={f} uid={uid} value={values[f.key]} onChange={(v) => set(f.key, v, f.kind === 'record' || (kind === 'repayDebt' && f.key === 'portion'))}
             choices={f.kind === 'record' ? choices : []} />
         ))}

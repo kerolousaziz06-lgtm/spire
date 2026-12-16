@@ -22,7 +22,10 @@ export type LabConceptId = Extract<keyof typeof CONCEPTS, `lab${string}`>;
 /** Every Lab idea, in the order the Concepts tab lists them. */
 export const LAB_CONCEPTS: readonly LabConceptId[] = [
   'labDoubleEntry', 'labAccrual', 'labRecognition', 'labWorkingCapital', 'labCapex', 'labDebt',
-  'labPrepaid', 'labEquity', 'labIncomeTax', 'labCashMethods', 'labReconciliation',
+  'labPrepaid', 'labEquity', 'labIncomeTax', 'labCashMethods',
+  // Phase 5E.2.
+  'labDeferredRevenue', 'labCreditLosses', 'labDisposals', 'labTreasury',
+  'labReconciliation',
 ];
 
 const KIND_CONCEPT: Record<TransactionKind, LabConceptId> = {
@@ -32,6 +35,11 @@ const KIND_CONCEPT: Record<TransactionKind, LabConceptId> = {
   collectReceivable: 'labWorkingCapital', payOperatingExpense: 'labRecognition', prepayExpense: 'labPrepaid',
   recognizePrepaid: 'labPrepaid', dividend: 'labEquity', payDividend: 'labEquity', payIncomeTax: 'labIncomeTax',
   journal: 'labDoubleEntry',
+  accrueExpense: 'labAccrual', payAccrued: 'labAccrual', payWages: 'labRecognition',
+  receiveAdvance: 'labDeferredRevenue', recognizeDeferred: 'labDeferredRevenue', receiveDeposit: 'labDeferredRevenue',
+  applyDeposit: 'labDeferredRevenue', refundDeposit: 'labDeferredRevenue',
+  estimateCreditLosses: 'labCreditLosses', writeOffReceivable: 'labCreditLosses', recoverReceivable: 'labCreditLosses',
+  disposeAsset: 'labDisposals', repurchaseShares: 'labTreasury', reissueTreasuryShares: 'labTreasury',
 };
 
 export const conceptFor = (kind: TransactionKind): LabConceptId => KIND_CONCEPT[kind];
@@ -44,6 +52,7 @@ const move = (c: number) => `${c > 0 ? 'up' : 'down'} ${money(Math.abs(c))}`;
 const INCOME_LINES: [string, string][] = [
   ['is:revenue', 'revenue'], ['is:costOfGoodsSold', 'cost of goods sold'], ['is:depreciationExpense', 'depreciation expense'],
   ['is:operatingExpense', 'operating expense'], ['is:interestExpense', 'interest expense'], ['is:incomeTaxExpense', 'income tax expense'],
+  ['is:wagesExpense', 'wages'], ['is:creditLossExpense', 'credit loss expense'], ['is:gainLossOnDisposal', 'gain (loss) on disposal'],
 ];
 
 /** The change in each noncash add-back and working-capital line of the indirect view. */
@@ -89,6 +98,20 @@ function why(tx: Transaction): string {
     case 'payDividend': return 'The dividend was recorded when declared, so paying it lowers cash and the liability only. It is financing cash flow.';
     case 'payIncomeTax': return 'The tax was recorded as expense when the profit arose, so paying it lowers cash and the liability, not profit.';
     case 'journal': return 'A manual entry must still keep the books balanced: every debit has an equal credit.';
+    case 'payWages': return 'Wages for work done this period are an expense of this period; paid at once, the expense and the cash move together.';
+    case 'accrueExpense': return 'An expense belongs to the period that used the work or service, so it is recorded now and owed until paid.';
+    case 'payAccrued': return 'The expense was recorded when it was incurred, so paying it lowers cash and the liability without touching profit again.';
+    case 'receiveAdvance': return 'Cash received for service not yet provided is owed to the customer as service, so it is a liability until the service is provided.';
+    case 'recognizeDeferred': return 'Revenue is recognised as the promised service is provided; here service is provided evenly, so each month earns its share. No cash moves now.';
+    case 'receiveDeposit': return 'With no contract yet, the business may have to give the money back, so a deposit is a liability and not revenue.';
+    case 'applyDeposit': return 'Delivering the goods earns the revenue; the deposit received earlier pays for them, so no cash moves now.';
+    case 'refundDeposit': return 'Returning a deposit settles the liability. It was never revenue, so it is not an expense either.';
+    case 'estimateCreditLosses': return 'Expected credit losses are recognised before any customer defaults, through the allowance. A lower estimate reverses expense recorded earlier.';
+    case 'writeOffReceivable': return 'The loss was expected and expensed through the allowance, so writing off a balance changes neither profit nor cash, and net receivables stay the same.';
+    case 'recoverReceivable': return 'A recovery is recorded only when the customer actually pays: the receivable is reinstated, then collected in cash.';
+    case 'disposeAsset': return 'A gain or loss on a sale compares the price with the carrying amount. The cash belongs to investing, so operating cash flow removes the gain or adds back the loss.';
+    case 'repurchaseShares': return 'Buying back shares returns cash to shareholders. It reduces equity and is financing cash flow; it is neither an asset nor an expense.';
+    case 'reissueTreasuryShares': return 'Transactions with the company’s own shareholders never create income: any difference from cost stays in equity.';
   }
 }
 

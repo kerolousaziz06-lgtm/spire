@@ -19,7 +19,7 @@ import {
 
 export type FieldValue = number | string | null;
 export type FormValues = Record<string, FieldValue>;
-export type RecordType = 'asset' | 'loan' | 'prepaid' | 'dividend';
+export type RecordType = 'asset' | 'loan' | 'prepaid' | 'dividend' | 'contract' | 'deposit';
 export type FieldKind = 'money' | 'months' | 'years' | 'rate' | 'choice' | 'record';
 
 export interface FieldSpec {
@@ -33,6 +33,10 @@ export interface FieldSpec {
   max?: number;
   /** Shown (and required) only when another field has this value. */
   when?: { key: string; equals: string };
+  /** May be left blank; a blank optional field is left out of the transaction. */
+  optional?: boolean;
+  /** Shown only when the business has this balance (or the field already holds a value). */
+  onlyWith?: 'allowance';
 }
 
 export interface KindSpec {
@@ -48,7 +52,12 @@ export interface KindSpec {
   advanced?: boolean;
 }
 
-export const RECORD_NOUN: Record<RecordType, string> = { asset: 'equipment', loan: 'loan', prepaid: 'prepayment', dividend: 'declared dividend' };
+export const RECORD_NOUN: Record<RecordType, string> = {
+  asset: 'equipment', loan: 'loan', prepaid: 'prepayment', dividend: 'declared dividend', contract: 'advance payment', deposit: 'customer deposit',
+};
+
+const natures = [{ value: 'wages', label: 'Wages' }, { value: 'other', label: 'Another expense (utilities, repairs…)' }] as const;
+const allowanceRelease = (help: string, onlyWith?: 'allowance'): FieldSpec => ({ key: 'allowanceRelease', label: 'Allowance to release (optional)', kind: 'money', optional: true, help, ...(onlyWith ? { onlyWith } : {}) });
 
 const debtClass = [
   { value: 'noncurrent', label: 'Noncurrent (due after a year)' },
@@ -96,11 +105,23 @@ export const KIND_SPECS: readonly KindSpec[] = [
       { key: 'payment', label: 'Payment', kind: 'choice', options: [{ value: 'credit', label: 'On credit (customer pays later)' }, { value: 'cash', label: 'Cash now' }] },
     ], defaults: { price: 15000, costOfGoods: 9000, payment: 'credit' } },
   { kind: 'collectReceivable', group: 'Buying and selling', label: 'Collect from customers', summary: 'Customers pay what they owe for earlier credit sales.',
-    fields: [{ key: 'amount', label: 'Cash collected', kind: 'money' }], defaults: { amount: 10000 } },
+    fields: [{ key: 'amount', label: 'Cash collected', kind: 'money' },
+      allowanceRelease('Needed only if the allowance for credit losses would be larger than what customers still owe after this collection. Releasing it is a re-estimate: it reduces credit loss expense, as its own journal entry.', 'allowance')],
+    defaults: { amount: 10000, allowanceRelease: null } },
   { kind: 'paySupplier', group: 'Buying and selling', label: 'Pay suppliers', summary: 'Cash settles amounts owed to suppliers.',
     fields: [{ key: 'amount', label: 'Cash paid', kind: 'money' }], defaults: { amount: 10000 } },
   { kind: 'payOperatingExpense', group: 'Buying and selling', label: 'Pay an operating expense', summary: 'Cash pays a cost of running the business this period, such as rent or insurance used.',
     fields: [{ key: 'amount', label: 'Expense paid', kind: 'money' }], defaults: { amount: 5000 } },
+
+  // ---- employees and accrued expenses (Phase 5E.2)
+  { kind: 'payWages', group: 'Wages and amounts owed', label: 'Pay wages', summary: 'Employees are paid in cash for work done this period.',
+    fields: [{ key: 'amount', label: 'Wages paid', kind: 'money' }], defaults: { amount: 8000 } },
+  { kind: 'accrueExpense', group: 'Wages and amounts owed', label: 'Record wages or expenses owed', summary: 'Work done or a cost incurred this period, not yet paid: an expense now and a liability until paid. No cash moves.',
+    fields: [{ key: 'nature', label: 'What is owed', kind: 'choice', options: natures }, { key: 'amount', label: 'Amount owed', kind: 'money' }],
+    defaults: { nature: 'wages', amount: 8000 } },
+  { kind: 'payAccrued', group: 'Wages and amounts owed', label: 'Pay wages or expenses owed', summary: 'Cash settles an amount recorded as owed. Not an expense again: it was recorded when incurred.',
+    fields: [{ key: 'nature', label: 'What is paid', kind: 'choice', options: natures }, { key: 'amount', label: 'Cash paid', kind: 'money' }],
+    defaults: { nature: 'wages', amount: null } },
 
   // ---- equipment
   { kind: 'purchaseEquipment', group: 'Equipment', label: 'Buy equipment', summary: 'A long-lived asset is bought for cash or with a loan from the seller.',
@@ -115,6 +136,11 @@ export const KIND_SPECS: readonly KindSpec[] = [
   { kind: 'depreciate', group: 'Equipment', label: 'Record depreciation', summary: 'Part of a piece of equipment’s cost becomes an expense for the months it was used. No cash moves.', needs: 'asset',
     fields: [{ key: 'assetId', label: 'Equipment', kind: 'record', record: 'asset' }, { key: 'months', label: 'Months of use', kind: 'months', min: 0, max: 12 }],
     defaults: { assetId: null, months: 12 } },
+  { kind: 'disposeAsset', group: 'Equipment', label: 'Sell or scrap equipment', summary: 'Equipment leaves the business. Gain or loss = proceeds − carrying amount (cost − accumulated depreciation). The proceeds are investing cash.', needs: 'asset',
+    fields: [
+      { key: 'assetId', label: 'Equipment', kind: 'record', record: 'asset' },
+      { key: 'proceeds', label: 'Cash received for it', kind: 'money', help: 'Enter 0 if it is scrapped. Record depreciation up to the sale first: the Lab uses the carrying amount as recorded.' },
+    ], defaults: { assetId: null, proceeds: 0 } },
 
   // ---- prepaid expenses
   { kind: 'prepayExpense', group: 'Prepaid expenses', label: 'Pay an expense in advance', summary: 'Cash pays for months not yet used, such as a year of insurance. It is an asset until used.',
@@ -123,6 +149,38 @@ export const KIND_SPECS: readonly KindSpec[] = [
   { kind: 'recognizePrepaid', group: 'Prepaid expenses', label: 'Use up a prepaid expense', summary: 'Months that have passed move from the prepaid asset to expense. No cash moves.', needs: 'prepaid',
     fields: [{ key: 'prepaidId', label: 'Prepayment', kind: 'record', record: 'prepaid' }, { key: 'months', label: 'Months used', kind: 'months', min: 0, max: 12 }],
     defaults: { prepaidId: null, months: 3 } },
+
+  // ---- customers paying in advance (Phase 5E.2)
+  { kind: 'receiveAdvance', group: 'Customers paying ahead', label: 'Receive payment for future service', summary: 'A customer pays now for service you will provide evenly over the coming months. Until then you owe the service: deferred revenue, a contract liability.',
+    fields: [
+      { key: 'amount', label: 'Cash received', kind: 'money' },
+      { key: 'coverageMonths', label: 'Months of service', kind: 'months', min: 1, max: 12, help: 'The arrangement modelled here transfers the service evenly over these months, so revenue is recognised month by month. That follows from this arrangement; it is not a rule for every contract.' },
+    ], defaults: { amount: 12000, coverageMonths: 12 } },
+  { kind: 'recognizeDeferred', group: 'Customers paying ahead', label: 'Provide service paid for in advance', summary: 'Months of service provided turn deferred revenue into revenue. No cash moves.', needs: 'contract',
+    fields: [{ key: 'contractId', label: 'Advance payment', kind: 'record', record: 'contract' }, { key: 'months', label: 'Months of service provided', kind: 'months', min: 0, max: 12 }],
+    defaults: { contractId: null, months: 3 } },
+  { kind: 'receiveDeposit', group: 'Customers paying ahead', label: 'Receive a customer deposit', summary: 'A customer pays before any contract exists, for example to hold an order. A liability, not revenue, until it is applied to a sale or refunded.',
+    fields: [{ key: 'amount', label: 'Deposit received', kind: 'money' }], defaults: { amount: 5000 } },
+  { kind: 'applyDeposit', group: 'Customers paying ahead', label: 'Deliver goods paid by a deposit', summary: 'Goods are delivered and the deposit pays for them: revenue now, no cash now. Their cost leaves inventory.', needs: 'deposit',
+    fields: [
+      { key: 'depositId', label: 'Deposit', kind: 'record', record: 'deposit' },
+      { key: 'amount', label: 'Part of the deposit used', kind: 'money' },
+      { key: 'costOfGoods', label: 'Cost of the goods delivered', kind: 'money' },
+    ], defaults: { depositId: null, amount: null, costOfGoods: 0 } },
+  { kind: 'refundDeposit', group: 'Customers paying ahead', label: 'Refund a customer deposit', summary: 'Cash returns an unused deposit. No revenue and no expense.', needs: 'deposit',
+    fields: [{ key: 'depositId', label: 'Deposit', kind: 'record', record: 'deposit' }, { key: 'amount', label: 'Cash refunded', kind: 'money' }],
+    defaults: { depositId: null, amount: null } },
+
+  // ---- credit losses (Phase 5E.2)
+  { kind: 'estimateCreditLosses', group: 'Customers who may not pay', label: 'Estimate credit losses', summary: 'Set the allowance for receivables you expect not to collect: your expected loss rate × gross receivables. The change is credit loss expense, or a reversal of it. No cash moves.',
+    fields: [{ key: 'expectedLossRate', label: 'Expected loss rate', kind: 'rate', help: 'Simplified: one rate for all receivables, chosen by you. US GAAP (the CECL model) uses the company’s own estimate, usually by groups of similar receivables.' }],
+    defaults: { expectedLossRate: 0.05 } },
+  { kind: 'writeOffReceivable', group: 'Customers who may not pay', label: 'Write off a receivable', summary: 'A customer balance judged uncollectible is removed against the allowance. No expense now (it was estimated earlier) and no cash.',
+    fields: [{ key: 'amount', label: 'Amount written off', kind: 'money' }], defaults: { amount: null } },
+  { kind: 'recoverReceivable', group: 'Customers who may not pay', label: 'Collect an amount written off', summary: 'A customer pays an amount written off earlier this year. Recorded when the cash arrives: the receivable is reinstated, then collected.',
+    fields: [{ key: 'amount', label: 'Cash received', kind: 'money' },
+      allowanceRelease('Needed only if, after the recovery, the allowance would be larger than what customers still owe. Releasing it is a re-estimate that reduces credit loss expense.')],
+    defaults: { amount: null, allowanceRelease: null } },
 
   // ---- shareholders
   { kind: 'dividend', group: 'Shareholders', label: 'Declare a dividend', summary: 'Part of retained earnings is given to shareholders. Not an expense.',
@@ -133,6 +191,13 @@ export const KIND_SPECS: readonly KindSpec[] = [
   { kind: 'payDividend', group: 'Shareholders', label: 'Pay a declared dividend', summary: 'Cash settles a dividend declared earlier.', needs: 'dividend',
     fields: [{ key: 'declarationId', label: 'Declaration', kind: 'record', record: 'dividend' }, { key: 'amount', label: 'Cash paid', kind: 'money' }],
     defaults: { declarationId: null, amount: null } },
+  { kind: 'repurchaseShares', group: 'Shareholders', label: 'Buy back shares', summary: 'The company pays cash for its own shares. They become treasury stock, a reduction of equity: not an asset, not an expense.',
+    fields: [{ key: 'amount', label: 'Cash paid', kind: 'money' }], defaults: { amount: 10000 } },
+  { kind: 'reissueTreasuryShares', group: 'Shareholders', label: 'Reissue treasury shares', summary: 'Treasury shares are sold again. Never income: above cost, the excess is paid-in capital; below cost, the shortfall reduces paid-in capital from earlier treasury sales, then retained earnings.',
+    fields: [
+      { key: 'cost', label: 'What the company paid for these shares', kind: 'money' },
+      { key: 'proceeds', label: 'Cash received now', kind: 'money' },
+    ], defaults: { cost: null, proceeds: null } },
 
   // ---- tax
   { kind: 'payIncomeTax', group: 'Income tax', label: 'Pay income tax', summary: 'Cash settles income tax already owed. Tax itself is accrued automatically when tax is on.',
@@ -165,6 +230,7 @@ export function toTransaction(kind: TransactionKind, values: FormValues, id: str
     const v = values[f.key];
     switch (f.kind) {
       case 'money': {
+        if (f.optional && (v === null || v === '')) break;
         const c = typeof v === 'number' ? toCents(v) : null;
         if (c === null) errors.push({ field: f.key, message: `Enter ${f.label.toLowerCase()}.` });
         else if (c < 0) errors.push({ field: f.key, message: `${f.label} cannot be negative.` });
@@ -230,7 +296,8 @@ export interface ManualLine {
 export const MANUAL_ACCOUNTS = ACCOUNTS.filter((a) => a.raw);
 
 /** Cash flow lines that move cash in the direction a cash line on `side` does. */
-export const cashFlowOptions = (side: Side) => CASH_FLOW_LINES.filter((l) => l.direction === (side === 'debit' ? 'inflow' : 'outflow'));
+// 5E.2: the Tier 1 lines (optional) are left out: each is matched only by accounts a manual entry cannot use.
+export const cashFlowOptions = (side: Side) => CASH_FLOW_LINES.filter((l) => !l.optional && l.direction === (side === 'debit' ? 'inflow' : 'outflow'));
 
 export const blankManualLines = (): ManualLine[] => [
   { account: '', side: 'debit', amount: null, cashFlow: '' },

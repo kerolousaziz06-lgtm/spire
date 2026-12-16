@@ -33,14 +33,32 @@
 // usage (months of depreciation or prepaid coverage, and months of interest
 // on a positive principal) is still recorded when months > 0, so the
 // period's months cannot be used twice.
+//
+// Phase 5E.2 (Tier 1, ACCOUNTS_SPEC §4.1–4.5): accrued wages and other
+// expenses; deferred revenue for service transferred evenly over stated
+// months; customer deposits received before a contract exists; credit
+// losses by the allowance method; disposals of equipment; treasury stock at
+// cost. Rules the student should see, each refused with its own code rather
+// than adjusted silently:
+//
+//   - the allowance never exceeds gross receivables: a collection or a
+//     recovery that would leave it too large must carry an explicit
+//     `allowanceRelease`, a re-estimate written as its own entry
+//     (Dr allowance / Cr credit loss expense);
+//   - a write-off is limited to the allowance ("increase the estimate
+//     first"); the direct write-off method is not a posting method;
+//   - a recovery is recorded when the cash is received, never before;
+//   - a reissue of treasury shares below cost is charged to paid-in capital
+//     from earlier treasury reissuance gains, then to retained earnings
+//     (ASC 505-30-30-10), never to other paid-in capital.
 // ============================================================
-import type { AccountId, CashFlowLineId, Side } from './chart';
+import type { AccountId, Activity, CashFlowLineId, Side } from './chart';
 import type { Balances } from './balances';
 import type { Issue, JournalEntry, JournalLine } from './journal';
-import { isCents, MAX_LINE_CENTS, rateToPpm, type Cents } from './money';
+import { applyRatePpm, formatCents, isCents, MAX_LINE_CENTS, rateToPpm, type Cents } from './money';
 import {
   interestFor, scheduleShare, MAX_PREPAID_MONTHS, MAX_USEFUL_LIFE_YEARS, PERIOD_MONTHS,
-  type Records,
+  type AccruedNature, type Records,
 } from './records';
 
 export { MAX_USEFUL_LIFE_YEARS } from './records';
@@ -62,14 +80,29 @@ export type Transaction =
   | (Base & { kind: 'purchaseInventory'; cost: Cents; payment: 'cash' | 'account' })
   | (Base & { kind: 'paySupplier'; amount: Cents })
   | (Base & { kind: 'sale'; price: Cents; costOfGoods: Cents; payment: 'cash' | 'credit' })
-  | (Base & { kind: 'collectReceivable'; amount: Cents })
+  | (Base & { kind: 'collectReceivable'; amount: Cents; allowanceRelease?: Cents })
   | (Base & { kind: 'payOperatingExpense'; amount: Cents })
   | (Base & { kind: 'prepayExpense'; amount: Cents; coverageMonths: number })
   | (Base & { kind: 'recognizePrepaid'; prepaidId: string; months: number })
   | (Base & { kind: 'dividend'; amount: Cents; settlement: 'paid' | 'declared' })
   | (Base & { kind: 'payDividend'; declarationId: string; amount: Cents })
   | (Base & { kind: 'payIncomeTax'; amount: Cents })
-  | (Base & { kind: 'journal'; memo: string; lines: JournalLine[] });
+  | (Base & { kind: 'journal'; memo: string; lines: JournalLine[] })
+  // Phase 5E.2, Tier 1.
+  | (Base & { kind: 'accrueExpense'; nature: AccruedNature; amount: Cents })
+  | (Base & { kind: 'payAccrued'; nature: AccruedNature; amount: Cents })
+  | (Base & { kind: 'payWages'; amount: Cents })
+  | (Base & { kind: 'receiveAdvance'; amount: Cents; coverageMonths: number })
+  | (Base & { kind: 'recognizeDeferred'; contractId: string; months: number })
+  | (Base & { kind: 'receiveDeposit'; amount: Cents })
+  | (Base & { kind: 'applyDeposit'; depositId: string; amount: Cents; costOfGoods: Cents })
+  | (Base & { kind: 'refundDeposit'; depositId: string; amount: Cents })
+  | (Base & { kind: 'estimateCreditLosses'; expectedLossRate: number })
+  | (Base & { kind: 'writeOffReceivable'; amount: Cents })
+  | (Base & { kind: 'recoverReceivable'; amount: Cents; allowanceRelease?: Cents })
+  | (Base & { kind: 'disposeAsset'; assetId: string; proceeds: Cents })
+  | (Base & { kind: 'repurchaseShares'; amount: Cents })
+  | (Base & { kind: 'reissueTreasuryShares'; cost: Cents; proceeds: Cents });
 
 export type TransactionKind = Transaction['kind'];
 
@@ -77,6 +110,9 @@ export const TRANSACTION_KINDS: readonly TransactionKind[] = Object.freeze([
   'issueEquity', 'borrow', 'repayDebt', 'reclassifyDebt', 'accrueInterest', 'payInterest',
   'purchaseEquipment', 'depreciate', 'purchaseInventory', 'paySupplier', 'sale', 'collectReceivable',
   'payOperatingExpense', 'prepayExpense', 'recognizePrepaid', 'dividend', 'payDividend', 'payIncomeTax', 'journal',
+  // Phase 5E.2 (Tier 1). Appended, so the first 19 are the kinds of Lab schema 1.
+  'accrueExpense', 'payAccrued', 'payWages', 'receiveAdvance', 'recognizeDeferred', 'receiveDeposit', 'applyDeposit', 'refundDeposit',
+  'estimateCreditLosses', 'writeOffReceivable', 'recoverReceivable', 'disposeAsset', 'repurchaseShares', 'reissueTreasuryShares',
 ] as TransactionKind[]);
 
 export interface BuildContext {
@@ -93,9 +129,10 @@ export interface BuildResult {
   errors: Issue[];
 }
 
-type Line = { account: AccountId; side: Side; amount: Cents; cashFlow?: CashFlowLineId; ref?: string };
-const dr = (account: AccountId, amount: Cents, o: { cashFlow?: CashFlowLineId; ref?: string } = {}): Line => ({ account, side: 'debit', amount, ...o });
-const cr = (account: AccountId, amount: Cents, o: { cashFlow?: CashFlowLineId; ref?: string } = {}): Line => ({ account, side: 'credit', amount, ...o });
+type LineOptions = { cashFlow?: CashFlowLineId; ref?: string; activity?: Activity };
+type Line = { account: AccountId; side: Side; amount: Cents } & LineOptions;
+const dr = (account: AccountId, amount: Cents, o: LineOptions = {}): Line => ({ account, side: 'debit', amount, ...o });
+const cr = (account: AccountId, amount: Cents, o: LineOptions = {}): Line => ({ account, side: 'credit', amount, ...o });
 
 /** One entry; zero-amount lines are dropped and an all-zero entry is omitted. */
 function makeEntry(tx: Transaction, n: number, memo: string, lines: Line[], purpose: JournalEntry['purpose'] = 'transaction'): JournalEntry | null {
@@ -103,6 +140,7 @@ function makeEntry(tx: Transaction, n: number, memo: string, lines: Line[], purp
     const out: JournalLine = { account: l.account, side: l.side, amount: l.amount };
     if (l.cashFlow) out.cashFlow = l.cashFlow;
     if (l.ref !== undefined) out.ref = l.ref;
+    if (l.activity !== undefined) out.activity = l.activity;
     return out;
   });
   if (kept.length === 0) return null;
@@ -150,6 +188,28 @@ export function buildEntries(tx: Transaction, ctx: BuildContext): BuildResult {
   const atMost = (code: string, v: Cents, available: Cents, what: string) => {
     if (v > available) fail(code, `${what}: ${v} exceeds the ${available} available (cents)`);
   };
+  /**
+   * The allowance after a step must stay within gross receivables. Nothing
+   * is clamped: if the student's release is not enough, the step is refused
+   * with the figure that would be needed; a release larger than the
+   * allowance is refused as well.
+   */
+  const checkAllowance = (grossAfter: Cents, allowanceBefore: Cents, release: Cents, what: string) => {
+    if (release > allowanceBefore) {
+      fail('ALLOWANCE_RELEASE_EXCEEDS_ALLOWANCE', `The allowance is ${formatCents(allowanceBefore)}; ${formatCents(release)} cannot be released from it`);
+      return;
+    }
+    const after = allowanceBefore - release;
+    if (after > grossAfter) {
+      fail('ALLOWANCE_EXCEEDS_RECEIVABLES', `${what} leaves gross receivables of ${formatCents(grossAfter)} below an allowance of ${formatCents(after)}. Release at least ${formatCents(after - grossAfter)} of the allowance with it (a re-estimate, which reduces credit loss expense).`);
+    }
+  };
+  const releaseEntry = (n: number, release: Cents) => (release > 0
+    ? makeEntry(tx, n, 'Re-estimate: release allowance no longer needed (reduces credit loss expense)', [
+        dr('allowanceForCreditLosses', release),
+        cr('creditLossExpense', release),
+      ])
+    : null);
 
   switch (tx.kind) {
     case 'issueEquity':
@@ -295,6 +355,7 @@ export function buildEntries(tx: Transaction, ctx: BuildContext): BuildResult {
       const asset = find(records.assets, tx.assetId, 'asset');
       const okM = int('Months', tx.months, 0, PERIOD_MONTHS);
       if (!asset || !okM) return done([]);
+      if (asset.disposal) { fail('ASSET_DISPOSED', `${asset.id} was disposed of and can no longer be depreciated`); return done([]); }
       if (asset.monthsTaken + tx.months > asset.scheduleMonths) {
         fail('DEPRECIATION_EXCEEDS_DEPRECIABLE_COST', `${asset.id} has ${asset.scheduleMonths - asset.monthsTaken} months of useful life (${asset.scheduleBase - (asset.accumulatedDepreciation - asset.opening.accumulatedDepreciation)} cents of depreciable cost) left; ${tx.months} months would go beyond it`);
       }
@@ -345,14 +406,22 @@ export function buildEntries(tx: Transaction, ctx: BuildContext): BuildResult {
       return done([revenue, cogs]);
     }
 
-    case 'collectReceivable':
+    case 'collectReceivable': {
       if (!amount('Amount collected', tx.amount)) return done([]);
+      const release = tx.allowanceRelease ?? 0;
+      if (tx.allowanceRelease !== undefined && !amount('Allowance released', tx.allowanceRelease)) return done([]);
       atMost('RECEIVABLE_OVERCOLLECTED', tx.amount, b.accountsReceivable, 'Collection from customers');
       if (errors.length) return done([]);
-      return done([makeEntry(tx, 1, 'Collect from customers', [
-        dr('cash', tx.amount, { cashFlow: 'receiptsFromCustomers' }),
-        cr('accountsReceivable', tx.amount),
-      ])]);
+      checkAllowance(b.accountsReceivable - tx.amount, b.allowanceForCreditLosses, release, `Collecting ${formatCents(tx.amount)}`);
+      if (errors.length) return done([]);
+      return done([
+        makeEntry(tx, 1, 'Collect from customers', [
+          dr('cash', tx.amount, { cashFlow: 'receiptsFromCustomers' }),
+          cr('accountsReceivable', tx.amount),
+        ]),
+        releaseEntry(2, release),
+      ]);
+    }
 
     case 'payOperatingExpense':
       if (!amount('Expense paid', tx.amount)) return done([]);
@@ -429,6 +498,234 @@ export function buildEntries(tx: Transaction, ctx: BuildContext): BuildResult {
         dr('incomeTaxPayable', tx.amount),
         cr('cash', tx.amount, { cashFlow: 'incomeTaxesPaid' }),
       ])]);
+
+    // ---- Phase 5E.2, Tier 1 ------------------------------------------------------------------
+
+    case 'accrueExpense': {
+      const okN = choice('Nature', tx.nature, ['wages', 'other'] as const);
+      const okA = amount('Amount accrued', tx.amount);
+      if (!okN || !okA) return done([]);
+      records.accrued[tx.nature] += tx.amount;
+      return done([makeEntry(tx, 1, tx.nature === 'wages' ? 'Accrue wages earned but not yet paid' : 'Accrue an expense incurred but not yet paid', [
+        dr(tx.nature === 'wages' ? 'wagesExpense' : 'operatingExpense', tx.amount),
+        cr('accruedLiabilities', tx.amount, { ref: tx.nature }),
+      ])]);
+    }
+
+    case 'payAccrued': {
+      const okN = choice('Nature', tx.nature, ['wages', 'other'] as const);
+      const okA = amount('Amount paid', tx.amount);
+      if (!okN || !okA) return done([]);
+      atMost('ACCRUAL_OVERPAID', tx.amount, records.accrued[tx.nature], `Payment of accrued ${tx.nature === 'wages' ? 'wages' : 'expenses'}`);
+      if (errors.length) return done([]);
+      records.accrued[tx.nature] -= tx.amount;
+      return done([makeEntry(tx, 1, tx.nature === 'wages' ? 'Pay accrued wages' : 'Pay an accrued expense', [
+        dr('accruedLiabilities', tx.amount, { ref: tx.nature }),
+        cr('cash', tx.amount, { cashFlow: tx.nature === 'wages' ? 'paymentsToEmployees' : 'paymentsForOperatingExpenses' }),
+      ])]);
+    }
+
+    case 'payWages':
+      if (!amount('Wages paid', tx.amount)) return done([]);
+      return done([makeEntry(tx, 1, 'Pay wages as they are earned', [
+        dr('wagesExpense', tx.amount),
+        cr('cash', tx.amount, { cashFlow: 'paymentsToEmployees' }),
+      ])]);
+
+    case 'receiveAdvance': {
+      const okA = amount('Amount received', tx.amount);
+      const okM = int('Service period (months)', tx.coverageMonths, 1, MAX_PREPAID_MONTHS);
+      if (!okA || !okM) return done([]);
+      if (tx.amount === 0) return done([]);
+      records.contracts.push({
+        id: tx.id, origin: 'advance', scheduleBase: tx.amount, scheduleMonths: tx.coverageMonths, monthsRecognized: 0,
+        remaining: tx.amount, opening: { remaining: 0 },
+      });
+      return done([makeEntry(tx, 1, `Receive payment in advance for ${tx.coverageMonths} months of service (contract liability)`, [
+        dr('cash', tx.amount, { cashFlow: 'receiptsFromCustomers' }),
+        cr('deferredRevenue', tx.amount, { ref: tx.id }),
+      ])]);
+    }
+
+    case 'recognizeDeferred': {
+      const c = find(records.contracts, tx.contractId, 'contract');
+      const okM = int('Months of service provided', tx.months, 0, MAX_PREPAID_MONTHS);
+      if (!c || !okM) return done([]);
+      if (c.monthsRecognized + tx.months > c.scheduleMonths) {
+        fail('DEFERRAL_EXCEEDS_REMAINING', `${c.id} has ${c.scheduleMonths - c.monthsRecognized} months (${formatCents(c.remaining)}) of service left; ${tx.months} months would go beyond it`);
+      }
+      if (errors.length) return done([]);
+      if (tx.months === 0) return done([]);
+      const rev = scheduleShare(c.scheduleBase, c.monthsRecognized, tx.months, c.scheduleMonths);
+      c.monthsRecognized += tx.months;
+      c.remaining -= rev;
+      return done([makeEntry(tx, 1, `Recognise revenue for ${tx.months} months of service provided`, [
+        dr('deferredRevenue', rev, { ref: c.id }),
+        cr('revenue', rev),
+      ])]);
+    }
+
+    case 'receiveDeposit': {
+      if (!amount('Deposit received', tx.amount)) return done([]);
+      if (tx.amount === 0) return done([]);
+      records.deposits.push({ id: tx.id, origin: 'receipt', received: tx.amount, applied: 0, refunded: 0, unapplied: tx.amount, opening: { unapplied: 0 } });
+      return done([makeEntry(tx, 1, 'Receive a customer deposit before any contract exists (a liability, not revenue)', [
+        dr('cash', tx.amount, { cashFlow: 'receiptsFromCustomers' }),
+        cr('customerDeposits', tx.amount, { ref: tx.id }),
+      ])]);
+    }
+
+    case 'applyDeposit': {
+      const d = find(records.deposits, tx.depositId, 'deposit');
+      const okA = amount('Deposit applied', tx.amount);
+      const okC = amount('Cost of goods sold', tx.costOfGoods);
+      if (!d || !okA || !okC) return done([]);
+      atMost('DEPOSIT_EXCEEDS_UNAPPLIED', tx.amount, d.unapplied, `Deposit ${d.id} applied to a sale`);
+      atMost('INVENTORY_OVERSOLD', tx.costOfGoods, b.inventory, 'Cost of the goods sold');
+      if (errors.length) return done([]);
+      d.applied += tx.amount;
+      d.unapplied -= tx.amount;
+      return done([
+        makeEntry(tx, 1, 'Deliver the goods: the deposit pays for the sale (revenue, no cash now)', [
+          dr('customerDeposits', tx.amount, { ref: d.id }),
+          cr('revenue', tx.amount),
+        ]),
+        makeEntry(tx, 2, 'Cost of the goods sold', [dr('costOfGoodsSold', tx.costOfGoods), cr('inventory', tx.costOfGoods)]),
+      ]);
+    }
+
+    case 'refundDeposit': {
+      const d = find(records.deposits, tx.depositId, 'deposit');
+      const okA = amount('Deposit refunded', tx.amount);
+      if (!d || !okA) return done([]);
+      atMost('DEPOSIT_EXCEEDS_UNAPPLIED', tx.amount, d.unapplied, `Refund of deposit ${d.id}`);
+      if (errors.length) return done([]);
+      d.refunded += tx.amount;
+      d.unapplied -= tx.amount;
+      return done([makeEntry(tx, 1, 'Refund a customer deposit', [
+        dr('customerDeposits', tx.amount, { ref: d.id }),
+        cr('cash', tx.amount, { cashFlow: 'refundsToCustomers' }),
+      ])]);
+    }
+
+    case 'estimateCreditLosses': {
+      const ppm = rate('Expected loss rate', tx.expectedLossRate);
+      if (ppm === null) return done([]);
+      const target = applyRatePpm(b.accountsReceivable, ppm);
+      const diff = target - b.allowanceForCreditLosses;
+      const basis = `${ppm / 10_000}% of gross receivables ${formatCents(b.accountsReceivable)} = ${formatCents(target)}`;
+      if (diff > 0) {
+        return done([makeEntry(tx, 1, `Increase the allowance for credit losses to ${basis}`, [
+          dr('creditLossExpense', diff),
+          cr('allowanceForCreditLosses', diff),
+        ])]);
+      }
+      return done([makeEntry(tx, 1, `Reduce the allowance for credit losses to ${basis} (a reversal of credit loss expense)`, [
+        dr('allowanceForCreditLosses', -diff),
+        cr('creditLossExpense', -diff),
+      ])]);
+    }
+
+    case 'writeOffReceivable': {
+      if (!amount('Amount written off', tx.amount)) return done([]);
+      atMost('WRITE_OFF_EXCEEDS_RECEIVABLE', tx.amount, b.accountsReceivable, 'Receivable written off');
+      if (errors.length) return done([]);
+      if (tx.amount > b.allowanceForCreditLosses) {
+        fail('WRITE_OFF_EXCEEDS_ALLOWANCE', `Writing off ${formatCents(tx.amount)} needs an allowance at least that large; it is ${formatCents(b.allowanceForCreditLosses)}. Increase the estimate of credit losses first.`);
+        return done([]);
+      }
+      records.creditLosses.writtenOff += tx.amount;
+      return done([makeEntry(tx, 1, 'Write off a receivable against the allowance (no expense now, no cash)', [
+        dr('allowanceForCreditLosses', tx.amount),
+        cr('accountsReceivable', tx.amount),
+      ])]);
+    }
+
+    case 'recoverReceivable': {
+      const okA = amount('Amount recovered', tx.amount);
+      const release = tx.allowanceRelease ?? 0;
+      if (tx.allowanceRelease !== undefined && !amount('Allowance released', tx.allowanceRelease)) return done([]);
+      if (!okA || errors.length) return done([]);
+      const left = records.creditLosses.writtenOff - records.creditLosses.recovered;
+      if (tx.amount > left) {
+        fail('RECOVERY_EXCEEDS_WRITTEN_OFF', `Only ${formatCents(left)} written off this period has not been recovered; ${formatCents(tx.amount)} cannot be recovered`);
+        return done([]);
+      }
+      // Reinstating the receivable raises the allowance by the same amount; gross receivables end where they were.
+      checkAllowance(b.accountsReceivable, b.allowanceForCreditLosses + tx.amount, release, `Recovering ${formatCents(tx.amount)}`);
+      if (errors.length) return done([]);
+      if (tx.amount === 0) return done([]);
+      records.creditLosses.recovered += tx.amount;
+      return done([
+        makeEntry(tx, 1, 'Reinstate the receivable written off earlier', [
+          dr('accountsReceivable', tx.amount),
+          cr('allowanceForCreditLosses', tx.amount),
+        ]),
+        makeEntry(tx, 2, 'Collect the recovered amount in cash', [
+          dr('cash', tx.amount, { cashFlow: 'receiptsFromCustomers' }),
+          cr('accountsReceivable', tx.amount),
+        ]),
+        releaseEntry(3, release),
+      ]);
+    }
+
+    case 'disposeAsset': {
+      const asset = find(records.assets, tx.assetId, 'asset');
+      const okP = amount('Sale proceeds', tx.proceeds);
+      if (!asset || !okP) return done([]);
+      if (asset.disposal) { fail('ASSET_DISPOSED', `${asset.id} was already disposed of`); return done([]); }
+      const carrying = asset.cost - asset.accumulatedDepreciation;
+      const gainLoss = tx.proceeds - carrying;
+      asset.disposal = {
+        entryId: `${tx.id}#1`, proceeds: tx.proceeds, cost: asset.cost, accumulatedDepreciation: asset.accumulatedDepreciation,
+        carryingAmount: carrying, gainLoss,
+      };
+      const lines: Line[] = [
+        dr('cash', tx.proceeds, { cashFlow: 'proceedsFromSaleOfAssets' }),
+        dr('accumulatedDepreciation', asset.accumulatedDepreciation, { ref: asset.id, activity: 'investing' }),
+        gainLoss < 0 ? dr('gainLossOnDisposal', -gainLoss) : cr('gainLossOnDisposal', gainLoss),
+        cr('propertyPlantEquipment', asset.cost, { ref: asset.id }),
+      ];
+      const result = gainLoss > 0 ? `gain ${formatCents(gainLoss)}` : gainLoss < 0 ? `loss ${formatCents(-gainLoss)}` : 'no gain or loss';
+      asset.cost = 0;
+      asset.accumulatedDepreciation = 0;
+      return done([makeEntry(tx, 1, `Dispose of equipment: proceeds ${formatCents(tx.proceeds)} − carrying amount ${formatCents(carrying)} = ${result}`, lines)]);
+    }
+
+    case 'repurchaseShares': {
+      if (!amount('Amount paid', tx.amount)) return done([]);
+      records.treasury.cost += tx.amount;
+      return done([makeEntry(tx, 1, 'Buy back shares (treasury stock, at cost)', [
+        dr('treasuryStock', tx.amount),
+        cr('cash', tx.amount, { cashFlow: 'repurchaseOfShares' }),
+      ])]);
+    }
+
+    case 'reissueTreasuryShares': {
+      const okC = amount('Cost of the shares reissued', tx.cost);
+      const okP = amount('Proceeds', tx.proceeds);
+      if (!okC || !okP) return done([]);
+      const t = records.treasury;
+      atMost('TREASURY_REISSUE_EXCEEDS_HELD', tx.cost, t.cost, 'Cost of treasury shares reissued');
+      if (tx.cost === 0 && tx.proceeds > 0) fail('TREASURY_COST_REQUIRED', 'State the cost of the treasury shares being reissued');
+      if (errors.length) return done([]);
+      const diff = tx.proceeds - tx.cost;
+      const fromGains = diff < 0 ? Math.min(-diff, t.gains) : 0;
+      const toRetained = diff < 0 ? -diff - fromGains : 0;
+      t.cost -= tx.cost;
+      t.gains += diff > 0 ? diff : -fromGains;
+      t.retainedEarningsCharged += toRetained;
+      const memo = diff > 0 ? `Reissue treasury shares above cost: ${formatCents(diff)} to paid-in capital, treasury stock`
+        : diff < 0 ? `Reissue treasury shares below cost: ${formatCents(-diff)} shortfall${fromGains ? `, ${formatCents(fromGains)} from earlier treasury reissuance gains` : ''}${toRetained ? `, ${formatCents(toRetained)} charged to retained earnings` : ''}`
+        : 'Reissue treasury shares at cost';
+      return done([makeEntry(tx, 1, memo, [
+        dr('cash', tx.proceeds, { cashFlow: 'proceedsFromReissuingShares' }),
+        dr('paidInCapitalTreasury', fromGains),
+        dr('retainedEarnings', toRetained),
+        cr('treasuryStock', tx.cost),
+        cr('paidInCapitalTreasury', diff > 0 ? diff : 0),
+      ], 'treasuryReissuance')]);
+    }
 
     case 'journal': {
       if (!Array.isArray(tx.lines)) {

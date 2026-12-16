@@ -133,7 +133,7 @@ export function cashFlowLabel(e: JournalEntry): string[] {
 export function recordLabels(doc: LabDocument): Map<string, string> {
   const m = new Map<string, string>();
   const o = doc.opening;
-  for (const r of [...(o.assets ?? []), ...(o.loans ?? []), ...(o.prepaids ?? []), ...(o.dividends ?? [])]) m.set(r.id, `${r.id} (opening)`);
+  for (const r of [...(o.assets ?? []), ...(o.loans ?? []), ...(o.prepaids ?? []), ...(o.dividends ?? []), ...(o.contracts ?? []), ...(o.deposits ?? [])]) m.set(r.id, `${r.id} (opening)`);
   doc.transactions.forEach((t, i) => {
     const n = `#${i + 1}`;
     switch (t.kind) {
@@ -141,6 +141,8 @@ export function recordLabels(doc: LabDocument): Map<string, string> {
       case 'purchaseEquipment': m.set(t.id, `Equipment bought in ${n} (${fmtMoney(t.cost)})`); break;
       case 'prepayExpense': m.set(t.id, `Prepayment in ${n} (${fmtMoney(t.amount)}, ${t.coverageMonths} months)`); break;
       case 'dividend': m.set(t.id, `Dividend declared in ${n} (${fmtMoney(t.amount)})`); break;
+      case 'receiveAdvance': m.set(t.id, `Advance payment in ${n} (${fmtMoney(t.amount)}, ${t.coverageMonths} months)`); break;
+      case 'receiveDeposit': m.set(t.id, `Deposit in ${n} (${fmtMoney(t.amount)})`); break;
     }
   });
   return m;
@@ -161,7 +163,8 @@ export function recordChoices(type: RecordType, r: Report, doc: LabDocument): Re
   const s = r.subledgers;
   switch (type) {
     case 'asset':
-      return s.assets.map((a) => ({ id: a.id, label: labels.get(a.id) ?? a.id,
+      // A disposed asset is gone: it cannot be depreciated or disposed of again.
+      return s.assets.filter((a) => !a.disposal).map((a) => ({ id: a.id, label: labels.get(a.id) ?? a.id,
         detail: `cost ${fmtMoney(a.cost)}, accumulated depreciation ${fmtMoney(a.accumulatedDepreciation)}, ${a.scheduleMonths - a.monthsTaken} months of life left, ${12 - a.periodMonths} months left this year` }));
     case 'loan':
       return s.loans.map((l) => ({ id: l.id, label: loanLabel(l.id, doc, labels),
@@ -171,6 +174,11 @@ export function recordChoices(type: RecordType, r: Report, doc: LabDocument): Re
         detail: `${fmtMoney(p.remaining)} left, ${p.scheduleMonths - p.monthsRecognized} of ${p.scheduleMonths} months left` }));
     case 'dividend':
       return s.dividends.filter((d) => d.unpaid > 0).map((d) => ({ id: d.id, label: labels.get(d.id) ?? d.id, detail: `unpaid ${fmtMoney(d.unpaid)}` }));
+    case 'contract':
+      return s.contracts.map((c) => ({ id: c.id, label: labels.get(c.id) ?? c.id,
+        detail: `${fmtMoney(c.remaining)} of deferred revenue left, ${c.scheduleMonths - c.monthsRecognized} of ${c.scheduleMonths} months of service to provide` }));
+    case 'deposit':
+      return s.deposits.filter((d) => d.unapplied > 0).map((d) => ({ id: d.id, label: labels.get(d.id) ?? d.id, detail: `${fmtMoney(d.unapplied)} not yet used or refunded` }));
   }
 }
 
@@ -186,6 +194,8 @@ export function suggestionsFor(kind: Transaction['kind'], values: FormValues, r:
     case 'payDividend': { const d = s.dividends.find((x) => x.id === values.declarationId); return d ? { amount: d.unpaid / 100 } : {}; }
     case 'depreciate': { const a = s.assets.find((x) => x.id === values.assetId); return a ? { months: Math.max(0, Math.min(12 - a.periodMonths, a.scheduleMonths - a.monthsTaken)) } : {}; }
     case 'recognizePrepaid': { const p = s.prepaids.find((x) => x.id === values.prepaidId); return p ? { months: p.scheduleMonths - p.monthsRecognized } : {}; }
+    case 'recognizeDeferred': { const c = s.contracts.find((x) => x.id === values.contractId); return c ? { months: c.scheduleMonths - c.monthsRecognized } : {}; }
+    case 'applyDeposit': case 'refundDeposit': { const d = s.deposits.find((x) => x.id === values.depositId); return d ? { amount: d.unapplied / 100 } : {}; }
     default: return {};
   }
 }
@@ -195,9 +205,14 @@ export function availability(kind: Transaction['kind'], r: Report): string | nul
   const b = r.balances;
   switch (kind) {
     case 'sale': return `Inventory on hand: ${fmtMoney(b.inventory)}`;
-    case 'collectReceivable': return `Customers owe: ${fmtMoney(b.accountsReceivable)} (accounts receivable)`;
+    case 'collectReceivable': return `Customers owe: ${fmtMoney(b.accountsReceivable)} (accounts receivable)${b.allowanceForCreditLosses ? `; allowance for credit losses ${fmtMoney(b.allowanceForCreditLosses)}` : ''}`;
     case 'paySupplier': return `Owed to suppliers: ${fmtMoney(b.accountsPayable)} (accounts payable)`;
     case 'payIncomeTax': return `Income tax owed: ${fmtMoney(b.incomeTaxPayable)} (income tax payable)`;
+    case 'payAccrued': return `Owed: wages ${fmtMoney(r.subledgers.accrued.wages)}, other expenses ${fmtMoney(r.subledgers.accrued.other)} (accrued liabilities)`;
+    case 'estimateCreditLosses': return `Gross receivables: ${fmtMoney(b.accountsReceivable)}; allowance now ${fmtMoney(b.allowanceForCreditLosses)}`;
+    case 'writeOffReceivable': return `Allowance for credit losses: ${fmtMoney(b.allowanceForCreditLosses)}; gross receivables ${fmtMoney(b.accountsReceivable)}`;
+    case 'recoverReceivable': return `Written off this year and not yet recovered: ${fmtMoney(r.subledgers.creditLosses.writtenOff - r.subledgers.creditLosses.recovered)}`;
+    case 'reissueTreasuryShares': return `Treasury stock held, at cost: ${fmtMoney(b.treasuryStock)}; paid-in capital from earlier treasury sales ${fmtMoney(b.paidInCapitalTreasury)}`;
     default: return null;
   }
 }
@@ -221,7 +236,7 @@ export function describe(tx: Transaction, doc: LabDocument): string {
     case 'purchaseInventory': return `${label}: ${fmtMoney(tx.cost)}, ${tx.payment === 'cash' ? 'cash' : 'on account'}`;
     case 'paySupplier': return `${label}: ${fmtMoney(tx.amount)}`;
     case 'sale': return `${label}: price ${fmtMoney(tx.price)}, cost ${fmtMoney(tx.costOfGoods)}, ${tx.payment === 'cash' ? 'cash' : 'on credit'}`;
-    case 'collectReceivable': return `${label}: ${fmtMoney(tx.amount)}`;
+    case 'collectReceivable': return `${label}: ${fmtMoney(tx.amount)}${tx.allowanceRelease ? `, releasing ${fmtMoney(tx.allowanceRelease)} of allowance` : ''}`;
     case 'payOperatingExpense': return `${label}: ${fmtMoney(tx.amount)}`;
     case 'prepayExpense': return `${label}: ${fmtMoney(tx.amount)} for ${tx.coverageMonths} months`;
     case 'recognizePrepaid': return `${label}: ${tx.months} months of ${name(tx.prepaidId)}`;
@@ -229,6 +244,20 @@ export function describe(tx: Transaction, doc: LabDocument): string {
     case 'payDividend': return `${label}: ${fmtMoney(tx.amount)} of ${name(tx.declarationId)}`;
     case 'payIncomeTax': return `${label}: ${fmtMoney(tx.amount)}`;
     case 'journal': return `${label}: ${tx.memo}`;
+    case 'payWages': return `${label}: ${fmtMoney(tx.amount)}`;
+    case 'accrueExpense': return `${label}: ${fmtMoney(tx.amount)} of ${tx.nature === 'wages' ? 'wages' : 'other expenses'}`;
+    case 'payAccrued': return `${label}: ${fmtMoney(tx.amount)} of ${tx.nature === 'wages' ? 'wages' : 'other expenses'} owed`;
+    case 'receiveAdvance': return `${label}: ${fmtMoney(tx.amount)} for ${tx.coverageMonths} months of service`;
+    case 'recognizeDeferred': return `${label}: ${tx.months} months of ${name(tx.contractId)}`;
+    case 'receiveDeposit': return `${label}: ${fmtMoney(tx.amount)}`;
+    case 'applyDeposit': return `${label}: ${fmtMoney(tx.amount)} of ${name(tx.depositId)}, goods costing ${fmtMoney(tx.costOfGoods)}`;
+    case 'refundDeposit': return `${label}: ${fmtMoney(tx.amount)} of ${name(tx.depositId)}`;
+    case 'estimateCreditLosses': return `${label}: ${fmtRate(tx.expectedLossRate)} of gross receivables`;
+    case 'writeOffReceivable': return `${label}: ${fmtMoney(tx.amount)}`;
+    case 'recoverReceivable': return `${label}: ${fmtMoney(tx.amount)}${tx.allowanceRelease ? `, releasing ${fmtMoney(tx.allowanceRelease)} of allowance` : ''}`;
+    case 'disposeAsset': return `${label}: ${name(tx.assetId)} for ${fmtMoney(tx.proceeds)}`;
+    case 'repurchaseShares': return `${label}: ${fmtMoney(tx.amount)}`;
+    case 'reissueTreasuryShares': return `${label}: shares that cost ${fmtMoney(tx.cost)}, for ${fmtMoney(tx.proceeds)}`;
   }
 }
 
@@ -265,6 +294,17 @@ export function friendlyErrors(issues: readonly Issue[], tx: Transaction | null,
       case 'UNKNOWN_RECORD': return `That ${tx && kindSpec(tx.kind).needs ? RECORD_NOUN[kindSpec(tx.kind).needs as RecordType] : 'record'} no longer exists here.`;
       case 'RAW_ACCOUNT_NOT_ALLOWED': return `${i.message}. Manual entries are limited to accounts without detailed records, so records and the ledger cannot disagree.`;
       case 'CASH_FLOW_COUNTERPART': return `${i.message}. A cash line must be matched by the account that explains it, so no cash flow appears from nowhere.`;
+      case 'ACCRUAL_OVERPAID': { const n = t.nature === 'other' ? 'other' : 'wages'; return `Only ${fmtMoney(s.accrued[n])} of ${n === 'wages' ? 'wages' : 'other expenses'} is recorded as owed. Record what is owed first, or use “Pay wages” for wages paid as they are earned. ${RULE_NOTE}`; }
+      case 'DEFERRAL_EXCEEDS_REMAINING': { const c = s.contracts.find((x) => x.id === t.contractId); return c ? `This advance payment has ${c.scheduleMonths - c.monthsRecognized} months (${fmtMoney(c.remaining)}) of service left to provide.` : i.message; }
+      case 'DEPOSIT_EXCEEDS_UNAPPLIED': { const d = s.deposits.find((x) => x.id === t.depositId); return d ? `Only ${fmtMoney(d.unapplied)} of this deposit is unused. ${RULE_NOTE}` : i.message; }
+      case 'WRITE_OFF_EXCEEDS_RECEIVABLE': return `Customers owe only ${fmtMoney(b.accountsReceivable)}, so no more than that can be written off.`;
+      case 'WRITE_OFF_EXCEEDS_ALLOWANCE': return `The allowance for credit losses is ${fmtMoney(b.allowanceForCreditLosses)}. A write-off uses the allowance, so estimate credit losses first (a Lab rule: in practice the allowance can briefly go below zero until it is re-estimated).`;
+      case 'RECOVERY_EXCEEDS_WRITTEN_OFF': return `Only ${fmtMoney(s.creditLosses.writtenOff - s.creditLosses.recovered)} written off this year has not been recovered. The Lab covers one year, so earlier write-offs are not tracked.`;
+      case 'ALLOWANCE_EXCEEDS_RECEIVABLES': return `${i.message} ${'The Lab keeps the allowance between zero and gross receivables and never adjusts it for you.'}`;
+      case 'ALLOWANCE_RELEASE_EXCEEDS_ALLOWANCE': return `The allowance is ${fmtMoney(b.allowanceForCreditLosses)}; you cannot release more than that.`;
+      case 'ASSET_DISPOSED': return 'This equipment has already been sold or scrapped.';
+      case 'TREASURY_REISSUE_EXCEEDS_HELD': return `Treasury stock held is ${fmtMoney(b.treasuryStock)} at cost; you cannot reissue shares that cost more than that.`;
+      case 'TREASURY_COST_REQUIRED': return 'Enter what the company paid for the shares being reissued.';
       default: return i.message;
     }
   });
@@ -296,7 +336,10 @@ export const SANDBOX_POLICIES: readonly { title: string; text: string }[] = [
   { title: 'Income tax', text: 'Off by default; 25% when turned on, and editable. Tax is the year-to-date accrual: max(0, pre-tax income) × rate, recalculated after every transaction. No benefit on a loss. If a later loss brings the year’s tax below tax already paid, the excess is shown as an income tax receivable, assumed recoverable. No refund has been received and no cash moves.' },
   { title: 'Available balances', text: 'A transaction cannot collect, sell, pay, repay, depreciate or use more than is there. Real companies can hold customer credits or pay suppliers in advance; the Lab does not model those, so it refuses instead.' },
   { title: 'Negative cash', text: 'Allowed, with a warning. A real overdraft is a liability; here it stays as negative cash, bears no interest, and nothing stops further spending.' },
-  { title: 'What is not modelled', text: 'Deferred tax, loss carry-forwards, tax refunds, equipment sales and impairments, accelerated depreciation, inventory costing methods (you enter the cost of each sale), and IFRS classification. Cash flows follow US GAAP: interest paid is operating, dividends paid are financing.' },
+  { title: 'Revenue paid in advance', text: 'A payment for future service is deferred revenue, a contract liability, and becomes revenue as the service is provided. The one arrangement modelled transfers service evenly over 1 to 12 months, so revenue is recognised month by month; other contracts may recognise revenue differently. A deposit received before any contract exists is a customer deposit, a liability, until it is applied to a sale or refunded.' },
+  { title: 'Credit losses', text: 'The allowance method, simplified: one expected loss rate, chosen by you, applied to gross receivables. A write-off uses the allowance and cannot exceed it; a recovery is recorded when the cash arrives and only for amounts written off this year. The allowance stays between zero and gross receivables: when a collection or recovery would break that, the form asks for an explicit release, recorded as its own entry. The direct write-off method is shown only for comparison in the experiment; it is not US GAAP.' },
+  { title: 'Disposals and treasury stock', text: 'Selling or scrapping equipment removes its cost and accumulated depreciation; the gain or loss is shown in operating income, apart from revenue, and the proceeds are investing cash. Treasury stock uses the cost method with one class of shares and no share counts: a reissue above cost adds paid-in capital from treasury stock; below cost, the shortfall uses that paid-in capital first, then retained earnings.' },
+  { title: 'What is not modelled', text: 'Deferred tax, loss carry-forwards, tax refunds, impairments, accelerated depreciation, inventory costing methods (you enter the cost of each sale), aging pools for credit losses, billing in advance on credit, retiring shares, and IFRS classification. Cash flows follow US GAAP: interest paid is operating, dividends paid are financing.' },
 ];
 
 export const INTEREST_BASIS_NOTE = SANDBOX_POLICIES[1].text;
