@@ -74,6 +74,14 @@ export const STORAGE_KEYS = {
   budget: `${PREFIX}:ledger.budget`,
   accountingLab: `${PREFIX}:accounting.lab`,
   accountingScenarios: `${PREFIX}:accounting.scenarios`,
+  // Accounting Lab schema 2 and its safeguards (accountingLab/storage.ts, Phase 5E.2). Listed here so
+  // "Clear all data" removes them; the Lab reads and writes them only through its own storage module.
+  accountingLabV2: `${PREFIX}:accounting.lab.v2`,
+  accountingScenariosV2: `${PREFIX}:accounting.scenarios.v2`,
+  accountingLabV1Backup: `${PREFIX}:accounting.lab.v1-backup`,
+  accountingScenariosV1Backup: `${PREFIX}:accounting.scenarios.v1-backup`,
+  accountingLabUnreadable: `${PREFIX}:accounting.lab.v2-unreadable`,
+  accountingScenariosUnreadable: `${PREFIX}:accounting.scenarios.v2-unreadable`,
 } as const;
 
 type Envelope = { version: number; data: unknown };
@@ -90,6 +98,11 @@ function storage(): Storage | null {
 }
 
 migrateLegacyKeys();
+
+/** The browser's localStorage, or null where it is unavailable (for modules with their own storage rules). */
+export function browserStorage(): Storage | null {
+  return storage();
+}
 
 /**
  * Read a persisted value, or return `fallback`.

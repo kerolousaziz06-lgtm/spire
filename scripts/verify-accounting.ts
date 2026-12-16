@@ -51,7 +51,8 @@ import {
 } from '../src/lib/accounting';
 
 // 5A: 249. 5B: 388 (sections A–N updated, section O added; no check removed).
-const MIN_ASSERTIONS = 388;
+// 5E.2: + the legacy fingerprint (1).
+const MIN_ASSERTIONS = 389;
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
 const say = (name: string, ok: boolean) => console.log(`  ${h.check(name, ok)}  ${name}`);

@@ -26,8 +26,8 @@ import { Ledger } from './modules/Ledger';
 import { Screener } from './modules/Screener';
 import { AccountingLab } from './modules/AccountingLab';
 import {
-  DEFAULT_LAB_DOCUMENT, reviveLabDocument, reviveScenarios,
-  type LabDocument, type LabScenario, type LabSession,
+  DEFAULT_LAB_DOCUMENT, loadLabDocument, loadLabScenarios, saveLabDocument, saveLabScenarios,
+  type LabDocument, type LabScenario, type LabSession, type LoadedDocument, type LoadedScenarios, type SaveResult,
 } from './lib/accountingLab';
 import { SAMPLE_BUDGET, reviveBudget, type BudgetData } from './lib/budget';
 import { DEFAULT_PLAN, linksFor, revivePlan, type PlanLinks, type RetirementPlan } from './lib/retirement';
@@ -35,6 +35,7 @@ import { usePersistedState } from './lib/hooks';
 import { reviveProfile, type CompanyProfile } from './lib/financialSector';
 import {
   STORAGE_KEYS,
+  browserStorage,
   clearAllPersisted,
   reviveHoldings,
   reviveNumericRecord,
@@ -160,22 +161,24 @@ export default function App() {
   // The Accounting Lab: the working document (opening position, settings,
   // accepted transactions) and saved scenarios, persisted; undo and redo
   // history in memory. Each stored value is rebuilt from known fields and
-  // replayed through the engine before use (accountingLab/document.ts); if
-  // that fails, the Lab starts from the simple company and says so.
-  const labRestore = useRef<string[]>([]);
-  const labDropped = useRef(0);
-  const [labDoc, setLabDoc] = usePersistedState<LabDocument>(STORAGE_KEYS.accountingLab, DEFAULT_LAB_DOCUMENT, (raw) => {
-    const doc = reviveLabDocument(raw);
-    if (!doc) labRestore.current = ['Your saved Accounting Lab work could not be restored (it was incomplete, changed, or made by an incompatible version), so the Lab starts from the simple company.'];
-    return doc;
-  });
-  const [labScenarios, setLabScenarios] = usePersistedState<LabScenario[]>(STORAGE_KEYS.accountingScenarios, [], (raw) => {
-    const r = reviveScenarios(raw);
-    labDropped.current = r.dropped;
-    return r.scenarios;
-  });
+  // replayed through the engine before use (accountingLab/document.ts), and
+  // read and written only through accountingLab/storage.ts: schema 2 keys,
+  // the permanent schema 1 reader and migration, backups, and saves that
+  // never overwrite unreadable work. If nothing can be restored, the Lab
+  // starts from the simple company and says so.
+  const labStore = browserStorage();
+  const labLoad = useRef<{ doc: LoadedDocument; scenarios: LoadedScenarios } | null>(null);
+  if (labLoad.current === null) labLoad.current = { doc: loadLabDocument(labStore, DEFAULT_LAB_DOCUMENT), scenarios: loadLabScenarios(labStore) };
+  const labCanSave = useRef({ doc: labLoad.current.doc.canSave, scenarios: labLoad.current.scenarios.canSave });
+  const labDropped = useRef(labLoad.current.scenarios.dropped);
+  const [labDoc, setLabDocState] = useState<LabDocument>(labLoad.current.doc.doc);
+  const [labScenarios, setLabScenariosState] = useState<LabScenario[]>(labLoad.current.scenarios.scenarios);
   const [labHistory, setLabHistory] = useState<{ past: LabDocument[]; future: LabDocument[] }>({ past: [], future: [] });
-  const [labNotices, setLabNotices] = useState<string[]>(() => labRestore.current);
+  const [labNotices, setLabNotices] = useState<string[]>(() => [...labLoad.current!.doc.notices, ...labLoad.current!.scenarios.notices]);
+  // A failed or paused save never changes what is on screen or what was stored before; it is reported once.
+  const noteLabSave = (r: SaveResult) => { if (!r.ok) setLabNotices((n) => (n.includes(r.message) ? n : [...n, r.message])); };
+  const setLabDoc = (d: LabDocument) => { setLabDocState(d); noteLabSave(saveLabDocument(labStore, d, labCanSave.current.doc)); };
+  const setLabScenarios = (l: LabScenario[]) => { setLabScenariosState(l); noteLabSave(saveLabScenarios(labStore, l, labCanSave.current.scenarios)); };
   const labSession: LabSession = { doc: labDoc, past: labHistory.past, future: labHistory.future };
   const setLabSession = (s: LabSession) => { setLabDoc(s.doc); setLabHistory({ past: s.past, future: s.future }); };
 
@@ -236,6 +239,7 @@ export default function App() {
     setLabHistory({ past: [], future: [] });
     // Last, so the two writes above do not survive in storage.
     clearAllPersisted();
+    labCanSave.current = { doc: true, scenarios: true };
   }
 
   function renderModule() {

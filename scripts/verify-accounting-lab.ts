@@ -47,6 +47,7 @@ import {
   type ActionResult, type FormValues, type LabDocument, type LabScenario, type LabSession,
 } from '../src/lib/accountingLab';
 import { EXPERIMENTS, fillStep, replacesBusiness, type Experiment } from '../src/lib/accountingLab';
+import { LAB_STORAGE_KEYS, loadLabDocument, loadLabScenarios, migrateV1toV2, saveLabDocument, saveLabScenarios, type KeyValueStore } from '../src/lib/accountingLab';
 import { LAB_CONCEPTS, conceptFor, explainCashMethods, explainOpening, explainReconciliation, explainTransaction } from '../src/lib/learn/accounting';
 import { CONCEPTS } from '../src/lib/learn/concepts';
 import { ConceptsPanel, ChecksPanel } from '../src/components/accounting/LabPanels';
@@ -57,7 +58,8 @@ import { ChangeSummary, History } from '../src/components/accounting/LabPanels';
 import { TransactionForm } from '../src/components/accounting/TransactionForm';
 import { BalanceSheet, CashFlowStatement, IncomeStatement } from '../src/components/accounting/Statements';
 
-const MIN_ASSERTIONS = 241;
+// 5D: 241. 5E.2: + legacy fingerprint (1) + section Q persistence v2 (28).
+const MIN_ASSERTIONS = 270;
 const LAB_LEGACY_DIGEST = 'dc2e8ee2f67a8d7bb3bfaabbb495ceefd6fbb1c56e6f4966ceb068b6f8088fc9';
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
@@ -887,6 +889,141 @@ h.section('P  experiments');
   const activeHtml = renderToStaticMarkup(createElement(Experiments, { doc: exp('cashPoor').start, report: runOf(exp('cashPoor').start).final.report, opening: runOf(exp('cashPoor').start).initial.report, activeId: 'cashPoor', message: null, onStart: () => {}, onLeave: () => {}, onFill: () => {} }));
   say('an open experiment can be left and shows figures from the statements', activeHtml.includes('Leave experiment') && activeHtml.includes('cash $30,000.00 (opened at $30,000.00)'));
   say('experiment text never tells the student to do anything compulsory', !/\b(must|required|complete)\b/i.test(json(EXPERIMENTS.map((e) => [e.title, e.question, e.steps.map((s) => [s.title, s.notice])]))));
+}
+
+// ------------------------------------------------------------------
+console.log('Q  persistence v2 and migration (Phase 5E.2)');
+h.section('Q  persistence v2 and migration');
+{
+  /** An in-memory store that can refuse writes (quota exceeded) and counts them. */
+  class Mem implements KeyValueStore {
+    m = new Map<string, string>();
+    failWrites = false;
+    writes = 0;
+    getItem(k: string) { return this.m.has(k) ? (this.m.get(k) as string) : null; }
+    setItem(k: string, v: string) { if (this.failWrites) throw new Error('QuotaExceededError'); this.writes++; this.m.set(k, v); }
+    removeItem(k: string) { this.m.delete(k); }
+  }
+  const K = LAB_STORAGE_KEYS;
+  const v1Text = (doc: unknown) => JSON.stringify({ version: 1, data: doc });
+  const rich = JSON.parse(JSON.stringify(RICH)) as LabDocument;
+  const same = (a: LabDocument, b: LabDocument) => json(a) === json(b) && json(legacyProjection(runOf(a).final.report)) === json(legacyProjection(runOf(b).final.report));
+
+  say('schema 2 has its own keys; the schema 1 keys are the ones Phases 5C–5E.1 wrote',
+    K.document === 'spire:accounting.lab.v2' && K.scenarios === 'spire:accounting.scenarios.v2' && K.v1Document === STORAGE_KEYS.accountingLab && K.v1Scenarios === STORAGE_KEYS.accountingScenarios && LAB_SCHEMA_VERSION === 2);
+
+  const empty = new Mem();
+  const e0 = loadLabDocument(empty, DEFAULT_LAB_DOCUMENT);
+  say('an empty store opens the default business, writes nothing and allows saving', e0.source === 'new' && e0.doc === DEFAULT_LAB_DOCUMENT && e0.canSave && empty.writes === 0);
+
+  // Migration of the full v1 fixture, written exactly as persist.ts wrote it.
+  const st = new Mem();
+  const original = v1Text(rich);
+  st.m.set(K.v1Document, original);
+  const m1 = loadLabDocument(st, DEFAULT_LAB_DOCUMENT);
+  say('a schema 1 document is migrated: identical document, identical statements, journal, records and checks', m1.source === 'migrated' && same(m1.doc, RICH) && m1.notices.length === 0);
+  say('migration keeps the original schema 1 text untouched and copies it once to the backup key',
+    st.getItem(K.v1Document) === original && st.getItem(K.v1DocumentBackup) === original);
+  const written = JSON.parse(st.getItem(K.document) ?? 'null');
+  say('the migrated document is written once under the schema 2 key, labelled schema 2', written?.labSchema === 2 && json(written.data) === json(m1.doc));
+  const m2 = loadLabDocument(st, DEFAULT_LAB_DOCUMENT);
+  say('reloading reads schema 2 directly and gives the identical document', m2.source === 'v2' && same(m2.doc, RICH));
+  // Repeated migration: the v2 copy lost, and the v1 key since rewritten by an older version.
+  st.removeItem(K.document);
+  st.m.set(K.v1Document, v1Text(SAMPLE_BUSINESS_DOCUMENT));
+  const m3 = loadLabDocument(st, DEFAULT_LAB_DOCUMENT);
+  say('migrating again is deterministic and never replaces the first backup', m3.source === 'migrated' && same(m3.doc, SAMPLE_BUSINESS_DOCUMENT) && st.getItem(K.v1DocumentBackup) === original);
+  say('migrateV1toV2 is pure: equal content, a new object, input unchanged, the same result twice',
+    json(migrateV1toV2(rich)) === json(rich) && migrateV1toV2(rich) !== rich && json(rich) === json(RICH) && json(migrateV1toV2(migrateV1toV2(rich))) === json(rich));
+
+  // An older deployment opened after the upgrade reads and writes only the schema 1 key.
+  const shared = new Mem();
+  shared.m.set(K.v1Document, v1Text(SIMPLE_DOCUMENT));
+  loadLabDocument(shared, DEFAULT_LAB_DOCUMENT);
+  saveLabDocument(shared, rich);
+  shared.m.set(K.v1Document, v1Text({ ...SIMPLE_DOCUMENT, name: 'Written by the old version' }));
+  say('an older version writing its own key cannot change schema 2 work', same(loadLabDocument(shared, DEFAULT_LAB_DOCUMENT).doc, RICH));
+
+  // Malformed and unreadable data is never silently replaced.
+  const bad = new Mem();
+  bad.m.set(K.document, '{"labSchema":2,"data":{"name":"x"');
+  const u1 = loadLabDocument(bad, DEFAULT_LAB_DOCUMENT);
+  say('unreadable schema 2 data: the default opens with a notice, and the stored text is set aside first',
+    u1.source === 'unreadable' && u1.doc === DEFAULT_LAB_DOCUMENT && u1.canSave && u1.notices.length === 1 && bad.getItem(K.unreadableDocument) === '{"labSchema":2,"data":{"name":"x"');
+  saveLabDocument(bad, rich, u1.canSave);
+  say('after a later save the set-aside copy is still there', bad.getItem(K.unreadableDocument) === '{"labSchema":2,"data":{"name":"x"' && same(loadLabDocument(bad, DEFAULT_LAB_DOCUMENT).doc, RICH));
+  const full = new Mem();
+  full.m.set(K.document, 'not json');
+  full.failWrites = true;
+  const u2 = loadLabDocument(full, DEFAULT_LAB_DOCUMENT);
+  const paused = saveLabDocument(full, rich, u2.canSave);
+  say('if it cannot be set aside (storage full), saving is paused and the stored data is left exactly as it was',
+    !u2.canSave && !paused.ok && paused.reason === 'paused' && full.getItem(K.document) === 'not json' && full.getItem(K.unreadableDocument) === null);
+  const twice = new Mem();
+  twice.m.set(K.unreadableDocument, 'an earlier unreadable copy');
+  twice.m.set(K.document, '{"labSchema":2,"data":42}');
+  const u3 = loadLabDocument(twice, DEFAULT_LAB_DOCUMENT);
+  say('an earlier set-aside copy is never replaced: saving pauses instead', !u3.canSave && twice.getItem(K.unreadableDocument) === 'an earlier unreadable copy' && twice.getItem(K.document) === '{"labSchema":2,"data":42}');
+  const wrongSchema = new Mem();
+  wrongSchema.m.set(K.document, JSON.stringify({ labSchema: 3, data: rich }));
+  say('a payload labelled with a schema this version does not know is set aside, not guessed at', loadLabDocument(wrongSchema, DEFAULT_LAB_DOCUMENT).source === 'unreadable');
+  const oldBad = new Mem();
+  const tamperedV1 = v1Text({ ...rich, transactions: [{ id: 'a', kind: 'collectReceivable', amount: 99999999 }] });
+  oldBad.m.set(K.v1Document, tamperedV1);
+  const u4 = loadLabDocument(oldBad, DEFAULT_LAB_DOCUMENT);
+  saveLabDocument(oldBad, SIMPLE_DOCUMENT, u4.canSave);
+  say('schema 1 data that no longer replays: default with a notice, and the original stays in its key and in the backup',
+    u4.source === 'unreadable' && u4.notices.length === 1 && oldBad.getItem(K.v1Document) === tamperedV1 && oldBad.getItem(K.v1DocumentBackup) === tamperedV1);
+  const oldEnvelope = new Mem();
+  oldEnvelope.m.set(K.v1Document, JSON.stringify({ version: 7, data: rich }));
+  say('a schema 1 key holding another global envelope version is not read as schema 1', loadLabDocument(oldEnvelope, DEFAULT_LAB_DOCUMENT).source === 'unreadable');
+
+  // Storage quota and unavailable storage.
+  const q = new Mem();
+  saveLabDocument(q, rich);
+  const before = q.getItem(K.document);
+  q.failWrites = true;
+  const qr = saveLabDocument(q, SIMPLE_DOCUMENT);
+  say('a failed write (quota) is reported, never thrown, and the previously saved work is unchanged',
+    !qr.ok && qr.reason === 'write-failed' && qr.message.includes('still on screen') && q.getItem(K.document) === before);
+  const qm = new Mem();
+  qm.m.set(K.v1Document, original);
+  qm.failWrites = true;
+  const qmr = loadLabDocument(qm, DEFAULT_LAB_DOCUMENT);
+  qm.failWrites = false;
+  say('a migration whose write fails still opens the migrated work, and migrates again identically next time',
+    qmr.source === 'migrated' && same(qmr.doc, RICH) && qm.getItem(K.document) === null && same(loadLabDocument(qm, DEFAULT_LAB_DOCUMENT).doc, RICH));
+  const none = loadLabDocument(null, DEFAULT_LAB_DOCUMENT);
+  say('no storage at all (private mode): the default opens and a save reports that nothing was stored', none.source === 'new' && !saveLabDocument(null, rich).ok);
+
+  // Saved scenarios.
+  const sc = new Mem();
+  const v1Scenario = (id: string, name: string, state: unknown) => ({ id, name, module: 'accountingLab', schemaVersion: 1, savedAt: 10, state });
+  const tamperedState = { ...rich, transactions: [{ id: 'a', kind: 'collectReceivable', amount: 99999999 }] };
+  const scText = v1Text([v1Scenario('a', 'Year one', rich), v1Scenario('b', 'Broken', tamperedState), v1Scenario('c', 'Simple', SIMPLE_DOCUMENT)]);
+  sc.m.set(K.v1Scenarios, scText);
+  const s1 = loadLabScenarios(sc);
+  say('schema 1 scenarios are migrated: valid ones kept as schema 2 with identical states, the broken one counted',
+    s1.source === 'migrated' && s1.scenarios.map((x) => x.id).join() === 'a,c' && s1.dropped === 1 && s1.scenarios.every((x) => x.schemaVersion === 2) && same(s1.scenarios[0].state, RICH));
+  say('the scenario list is backed up once and written under its schema 2 key; the schema 1 key is untouched',
+    sc.getItem(K.v1ScenariosBackup) === scText && sc.getItem(K.v1Scenarios) === scText && JSON.parse(sc.getItem(K.scenarios) ?? '{}').labSchema === 2);
+  const s2 = loadLabScenarios(sc);
+  say('reloading the scenarios reads schema 2 and gives the same list', s2.source === 'v2' && json(s2.scenarios) === json(s1.scenarios));
+  const mixed = reviveScenarios([{ ...v1Scenario('x', 'Old', rich) }, { id: 'y', name: 'New', module: 'accountingLab', schemaVersion: 2, savedAt: 1, state: rich }]);
+  say('a schema 2 list may hold scenarios saved as schema 1; both load', mixed.scenarios.length === 2 && mixed.dropped === 0);
+  say('a schema 1 list cannot hold a schema 2 scenario', reviveScenarios([{ id: 'y', name: 'New', module: 'accountingLab', schemaVersion: 2, savedAt: 1, state: rich }], 1).dropped === 1);
+  const l1 = loadScenario({ id: 'o', name: 'Old', module: 'accountingLab', schemaVersion: 1, savedAt: 1, state: JSON.parse(JSON.stringify(rich)) });
+  say('loading a single schema 1 scenario migrates it', l1.ok && same(l1.doc, RICH));
+  const scBad = new Mem();
+  scBad.m.set(K.scenarios, '[[[');
+  const s3 = loadLabScenarios(scBad);
+  say('an unreadable schema 2 scenario list is set aside before anything is saved', s3.source === 'unreadable' && s3.canSave && scBad.getItem(K.unreadableScenarios) === '[[[');
+  const scFull = new Mem();
+  scFull.failWrites = true;
+  say('a failed scenario save is reported, never thrown', !saveLabScenarios(scFull, s1.scenarios).ok);
+  say('every Lab key is listed for "Clear all data", and clearing removes the schema 2 keys, backups and set-aside copies too',
+    Object.values(K).every((k) => (Object.values(STORAGE_KEYS) as string[]).includes(k))
+    && (() => { for (const k of Object.values(K)) fakeStorage.setItem(k, 'x'); clearAllPersisted(); return Object.values(K).every((k) => fakeStorage.getItem(k) === null); })());
 }
 
 const summary = h.finish(MIN_ASSERTIONS);

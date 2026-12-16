@@ -32,7 +32,14 @@ import {
   type OpeningPosition, type Transaction, type TransactionKind,
 } from '../accounting';
 
-export const LAB_SCHEMA_VERSION = 1;
+/**
+ * The Lab's own schema version (decision D12; ACCOUNTING_LAB_PERIODS_SPEC §8).
+ * 1: Phases 5C–5E.1. 2: Phase 5E.2 (Tier 1 transactions, new opening
+ * records, `allowanceRelease` on collections). Stored under separate keys
+ * (storage.ts); the global persist.ts version is never bumped for the Lab.
+ */
+export const LAB_SCHEMA_VERSION = 2;
+export type LabSchema = 1 | 2;
 /** Bounded so storage and replay time can never become the failure mode. */
 export const MAX_LAB_TRANSACTIONS = 200;
 export const MAX_UNDO = 50;
@@ -318,11 +325,14 @@ function reviveLine(raw: unknown): JournalLine {
   return line;
 }
 
+/** The 19 kinds of schema 1. A schema 1 payload may use only these, with their schema 1 fields. */
+export const V1_TRANSACTION_KINDS: readonly TransactionKind[] = Object.freeze(TRANSACTION_KINDS.slice(0, 19));
+
 /** One transaction rebuilt from its whitelist of fields. Throws Invalid. */
-function reviveTransaction(raw: unknown): Transaction {
+function reviveTransaction(raw: unknown, schema: LabSchema): Transaction {
   if (!isObj(raw)) throw new Invalid();
   const id = need(str(raw.id), raw.id as string);
-  const kind = need(oneOf(raw.kind, TRANSACTION_KINDS), raw.kind as TransactionKind);
+  const kind = need(oneOf(raw.kind, schema === 1 ? V1_TRANSACTION_KINDS : TRANSACTION_KINDS), raw.kind as TransactionKind);
   if (kind === 'journal') {
     const lines = need(Array.isArray(raw.lines) && raw.lines.length <= MAX_JOURNAL_LINES, raw.lines as unknown[]).map(reviveLine);
     const memo = typeof raw.memo === 'string' ? raw.memo.slice(0, MAX_TEXT) : '';
@@ -339,7 +349,7 @@ function reviveTransaction(raw: unknown): Transaction {
   return { id, kind, ...copyFields(raw, FIELDS[kind]) } as unknown as Transaction;
 }
 
-function reviveOpening(raw: unknown): OpeningPosition {
+function reviveOpening(raw: unknown, schema: LabSchema): OpeningPosition {
   if (!isObj(raw) || !isObj(raw.balances)) throw new Invalid();
   const balances: OpeningPosition['balances'] = {};
   for (const [k, v] of Object.entries(raw.balances)) {
@@ -381,21 +391,33 @@ function reviveSettings(raw: unknown): LedgerSettings {
  * Returns null unless every part is well formed and every stored
  * transaction is accepted again, in order. Never throws.
  */
-export function reviveLabDocument(raw: unknown): LabDocument | null {
+export function reviveLabDocument(raw: unknown, schema: LabSchema = LAB_SCHEMA_VERSION): LabDocument | null {
   try {
     if (!isObj(raw)) return null;
     const txs = raw.transactions;
     if (!Array.isArray(txs) || txs.length > MAX_LAB_TRANSACTIONS) return null;
     const doc: LabDocument = {
       name: cleanName(raw.name, 'Untitled business'),
-      opening: reviveOpening(raw.opening),
+      opening: reviveOpening(raw.opening, schema),
       settings: reviveSettings(raw.settings),
-      transactions: txs.map(reviveTransaction),
+      transactions: txs.map((t) => reviveTransaction(t, schema)),
     };
     return evaluate(doc).ok ? doc : null;
   } catch {
     return null;
   }
+}
+
+/**
+ * Schema 1 to schema 2. Every schema 1 document is a valid schema 2 document
+ * with the same meaning: the Tier 1 kinds, opening records and the optional
+ * `allowanceRelease` are additions, and nothing that existed changed. The
+ * migration is therefore a pure copy of the revived content; it exists so
+ * that every stored shape goes through one named, tested step, and later
+ * schema versions extend it. Same input, same output, no clock.
+ */
+export function migrateV1toV2(doc: LabDocument): LabDocument {
+  return JSON.parse(JSON.stringify(doc)) as LabDocument;
 }
 
 // ---- saved scenarios ---------------------------------------------------------------------------
@@ -443,21 +465,29 @@ export function deleteScenario(list: LabScenario[], id: string): LabScenario[] {
  * refused rather than reconstructed.
  */
 export function loadScenario(s: LabScenario): { ok: true; doc: LabDocument } | { ok: false; message: string } {
-  if (s.schemaVersion !== LAB_SCHEMA_VERSION) return { ok: false, message: `“${s.name}” was saved by an incompatible version of the Lab and cannot be loaded.` };
-  const doc = reviveLabDocument(s.state);
+  if (s.schemaVersion !== 1 && s.schemaVersion !== LAB_SCHEMA_VERSION) return { ok: false, message: `“${s.name}” was saved by an incompatible version of the Lab and cannot be loaded.` };
+  const revived = reviveLabDocument(s.state, s.schemaVersion);
+  const doc = revived && s.schemaVersion === 1 ? migrateV1toV2(revived) : revived;
   return doc ? { ok: true, doc } : { ok: false, message: `“${s.name}” no longer replays on this engine and cannot be loaded.` };
 }
 
-/** Stored scenarios: each is kept only if its envelope and its state are valid. */
-export function reviveScenarios(raw: unknown): { scenarios: LabScenario[]; dropped: number } {
+/**
+ * Stored scenarios: each is kept only if its envelope and its state are
+ * valid. `schema` is the version of the list being read: a schema 2 list may
+ * still hold scenarios saved as schema 1 (they are read by the schema 1
+ * whitelist and migrated); a schema 1 list holds only schema 1 scenarios.
+ * Kept scenarios come back as schema 2.
+ */
+export function reviveScenarios(raw: unknown, schema: LabSchema = LAB_SCHEMA_VERSION): { scenarios: LabScenario[]; dropped: number } {
   if (!Array.isArray(raw)) return { scenarios: [], dropped: 0 };
   const scenarios: LabScenario[] = [];
   let dropped = 0;
   for (const item of raw.slice(0, MAX_LAB_SCENARIOS * 2)) {
     if (!isObj(item) || !str(item.id) || !str(item.name, LAB_NAME_MAX) || item.module !== 'accountingLab'
-      || item.schemaVersion !== LAB_SCHEMA_VERSION || !finite(item.savedAt) || scenarios.some((s) => s.id === item.id)) { dropped++; continue; }
-    const state = reviveLabDocument(item.state);
-    if (!state) { dropped++; continue; }
+      || !(item.schemaVersion === 1 || (schema === 2 && item.schemaVersion === 2)) || !finite(item.savedAt) || scenarios.some((s) => s.id === item.id)) { dropped++; continue; }
+    const revived = reviveLabDocument(item.state, item.schemaVersion as LabSchema);
+    if (!revived) { dropped++; continue; }
+    const state = item.schemaVersion === 1 ? migrateV1toV2(revived) : revived;
     scenarios.push({ id: item.id, name: item.name.trim(), module: 'accountingLab', schemaVersion: LAB_SCHEMA_VERSION, savedAt: item.savedAt, state });
     if (scenarios.length >= MAX_LAB_SCENARIOS) break;
   }
