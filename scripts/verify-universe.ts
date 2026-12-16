@@ -20,8 +20,11 @@ import { CASES, dataset, REF, registryOf, UNIVERSE } from './verify/fixture-data
 import { mapCompany, effectiveTax, type FactRow } from '../api/_lib/mapCompany';
 import { fetchTicker, fetchLoadedTickers } from '../src/lib/tickerFetch';
 import { peerStats, percentileIn, MIN_PEERS, SMALL_SAMPLE_BELOW } from '../src/lib/peers';
+import { assessProfitability, assessMultiples, assessEfficiency, assessQuality, type CompanyInput } from '../src/lib/analysis';
+import { valueCompany, DEFAULT_DCF_ASSUMPTIONS } from '../src/lib/dcf';
+import { lboForCompany, DEFAULT_LBO_ASSUMPTIONS } from '../src/lib/lbo';
 
-const MIN_ASSERTIONS = 40;
+const MIN_ASSERTIONS = 56;
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 process.on('unhandledRejection', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
@@ -178,6 +181,52 @@ h.section('A  aliases');
   const x = await fetchTicker('X1');
   say('a rate outside 0-100% is refused rather than offered', x.ok && x.company.filedTax === null);
   say('the index is fetched once for all lookups', requested.filter((u) => u.endsWith('index.json')).length === 1);
+}
+
+// ------------------------------------------------------------------
+// C  decision C9: unavailable is blank with a reason, zero stays zero,
+//    and a blank company gets no unsupported valuation, rating or rank
+// ------------------------------------------------------------------
+console.log('\nC  decision C9: blanks, zeros and what a blank company is not given');
+h.section('C  C9 blanks');
+{
+  const id = { ticker: 'Z', name: 'Z', cik: '0000000009', sic: null };
+  const z = mapCompany(id, [...BAL, f('revenue', 500, REF), f('interest_expense', 0, REF), bal('total_debt', 0)], null, REF);
+  say('a reported zero interest expense stays 0, not blank', z.input.interestExpense === 0
+    && !z.meta.blanked.some((b) => b.field === 'interestExpense'));
+  say('a reported zero debt stays 0, not blank', z.input.totalDebt === 0 && !z.meta.blanked.some((b) => b.field === 'totalDebt'));
+  const none = mapCompany(id, [...BAL, f('revenue', 500, REF)], null, REF);
+  say('an unreported figure is blank (null) with a reason, never 0',
+    none.input.interestExpense === null && none.meta.blanked.some((b) => b.field === 'interestExpense' && !!b.reason));
+  // Resolver rule 7: the same filing contradicts the chosen revenue tag.
+  const ch = mapCompany(id, [...BAL, f('net_income', 50, REF)], null, REF,
+    [{ concept: 'revenue', tag: null, method: 'contradicted', note: 'RevenueFromContractWithCustomerIncludingAssessedTax 889,000,000 and Revenues 54,774,000,000 differ by 98.4% in filing 0001091667-26-000017' }]);
+  say('a contradicted revenue mapping is withheld: blank, never the subset figure', ch.input.revenue === null);
+  say('...with an "unresolved:" reason quoting the filing', ch.meta.blanked.some((b) => b.field === 'revenue'
+    && /^unresolved: .*0001091667-26-000017/.test(b.reason)));
+  say('...and no source note claims a tag for it', ch.meta.sourceNotes?.revenue === undefined);
+
+  // A company with its flows blank (CLX, FERG in the candidate): balance
+  // sheet and price only.
+  const blank: CompanyInput = { revenue: null, grossProfit: null, operatingIncome: null, netIncome: null,
+    interestExpense: null, totalAssets: 7832, currentAssets: 1931, inventory: null, cash: 184,
+    totalLiabilities: 7711, currentLiabilities: 2954, totalDebt: null, shareholdersEquity: -39,
+    operatingCashFlow: null, capex: null, depreciationAmortization: null, sharesOutstanding: 123, sharePrice: 110 } as CompanyInput;
+  const prof = assessProfitability(blank);
+  say('no profitability metric is computed or rated without the flows',
+    prof.every((m) => m.state !== 'available' && m.health === null), prof.map((m) => `${m.key}:${m.state}`).join(' '));
+  const mult = assessMultiples(blank);
+  say('no earnings or sales multiple without the flows (P/E, P/S, EV/EBITDA, EV/revenue)',
+    mult.filter((m) => ['pe', 'ps', 'evEbitda', 'evRevenue'].includes(m.key)).every((m) => m.state !== 'available' && m.health === null),
+    mult.map((m) => `${m.key}:${m.state}`).join(' '));
+  say('no efficiency or quality rating without the flows',
+    [...assessEfficiency(blank), ...assessQuality(blank)].every((m) => m.state === 'available' ? m.inputs.every((k) => blank[k] !== null) : m.health === null));
+  const dcf = valueCompany(blank, DEFAULT_DCF_ASSUMPTIONS);
+  say('no DCF value: it names the missing cash flows', dcf.result === null && dcf.missing.includes('operatingCashFlow'), JSON.stringify(dcf.missing));
+  const lbo = lboForCompany(blank, DEFAULT_LBO_ASSUMPTIONS);
+  say('no LBO result without operating income or EBITDA', lbo.result === null);
+  say('no peer percentile and no place in peer statistics for a blank metric',
+    percentileIn(null, [1, 2, 3, 4]) === null && peerStats([null, 1, 2, 3])?.n === 3);
 }
 
 // ------------------------------------------------------------------

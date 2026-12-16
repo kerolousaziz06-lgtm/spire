@@ -471,10 +471,16 @@ Issues found while doing a phase, outside that phase's scope. Each item names th
   - Examples: CHTR $0.889B against $54.774B (FY2025), HUM $5.8B against $129.7B.
   - It also feeds growth: the Screener's CHTR −5.5% comes from the component series.
   - The gate cannot see it, because each figure is consistent with its own tag. A fix changes the resolver's revenue method, so it needs per-filer evidence (which line is the income statement's top line) and fixtures.
+  - **Interim, implemented (resolver rule 7):** where the same filing reports `Revenues` for the same period and it disagrees with the chosen tag by more than 0.5%, revenue is withheld as `unresolved` with both values and the accession. 64 candidate companies are affected, CHTR included. This removes the wrong figures; it does not restore revenue. Restoring it per filer is still C11.
+  - **Noncritical:** rule 7 also withholds revenue where the difference is legitimate and small (utilities and energy companies whose `Revenues` adds non-contract revenue such as alternative-revenue programmes or derivatives, 0.6–5%). Each needs the per-filer mapping review to publish the right total.
 - **Vantage balance check and noncontrolling interests.** CLX: assets − liabilities = $0.121B against parent equity of −$0.039B, so Vantage says the balance sheet "cannot be right". The $0.16B gap is probably noncontrolling interest; the Phase 3D check should allow for it once NCI is collected.
-- **Successors and spin-offs (C8).** The 3-year history guard held back XOM (holding-company successor CIK), FDXF, HONA, Q, SKYD, SN and VYLR. At Stage B scale it would exceed the 2% ceiling. Proposal: successor linking with filing evidence, and a spin-off rule.
+- **Successors and spin-offs (C8): implemented.** A shorter history is accepted only with a reviewed corporate event its own filings confirm (DATA_COVERAGE_SPEC §9.7); the global guard is unchanged and histories are never combined. Remaining, noncritical:
+  - SN (20-F to 10-K) waits for C2;
+  - each new event file row needs a reviewer, like the mapping registry (C7);
+  - at Stage B scale the event file must be built from SEC filing indexes (Form 10 and 8-K12B searches), not by hand.
 - **Split-tag series (review queue Q2).** Quarters filed under one tag and the year under another (PPG interest), so no fourth quarter and no TTM. Affects 11 concepts, up to 26 companies each.
-- **CHTR revenue (Q1).** The priority revenue tag holds a component; needs the income-statement presentation.
+- **CHTR revenue (Q1).** Now withheld (rule 7) instead of $0.889B; publishing its $54.774B total needs the income-statement presentation (C11).
+- **Coverage report counts.** It now reconciles registry outcomes, securities (companies plus share-class aliases) and both exporters, and exits non-zero when they do not balance.
 - **Filed effective tax rate as the DCF default (C10)**, and as the ROIC rate (§3.3): a method change. Valuation only offers it today.
 - **Per-class market cap (C6).** Vantage uses price × the filer's total common shares for 18 single-listed companies whose vendor cap disagreed. Verifying equal economic rights per class needs the cover-page class data planned for Stage B.
 - **Stage B prerequisites:**

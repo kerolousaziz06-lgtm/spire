@@ -350,7 +350,7 @@ The source CSV records its revision and retrieval date. Every CIK in it was chec
 
 | Stage | Universe | Status |
 |---|---|---|
-| A | S&P 500 + the 9 existing non-members (LNG, LPLA, MKTX, SF, TFX, THC, TW, VIRT, XRAY), AES kept inactive | **Executed** as an isolated candidate. **Passes the publication gate** after decision C9 (§9.7), but is **not ready to publish**: the revenue tag defect (§9.5, Q1) gives wrong revenue for 32 of its companies, which the gate cannot detect. |
+| A | S&P 500 + the 9 existing non-members (LNG, LPLA, MKTX, SF, TFX, THC, TW, VIRT, XRAY), AES kept inactive | **Executed** as an isolated candidate; **passes the publication gate** after C9, C8 and resolver rule 7 (§9.7): 508 processed, SN held back. Not published (not authorised). Revenue is withheld for the 64 companies whose own filing contradicts the chosen tag (Q1); restoring their totals is C11. |
 | B | ~3,000 US-listed operating companies | **Prepared only:** sizing, eligibility rules and tooling exist, nothing was ingested. The disk budget was set to S&P 500 only, and Stage A has not passed its gate. |
 | C | ~6,000 companies, international | **Requirements only** (§9.8) |
 
@@ -387,7 +387,7 @@ The source CSV records its revision and retrieval date. Every CIK in it was chec
 
 ### 9.4 Coverage: baseline against candidate
 
-The tables were measured on the 500 company files before decision C9. After C9 the candidate publishes 502 companies: CLX and FERG are added with their flows blank. That gives DCF 146 of 456, LBO 349 of 456 and market caps 449 of 502, and leaves the field percentages within 0.4 points. "Available" means a current figure exists, not that it is right: the revenue counts include the 32 wrong-tag values of Q1 (§9.5).
+The tables were measured on the 500 company files before decision C9. After C9 the candidate publishes 502 companies: CLX and FERG are added with their flows blank. That gives DCF 146 of 456, LBO 349 of 456 and market caps 449 of 502, and leaves the field percentages within 0.4 points. After C8 and rule 7 the candidate has 508 companies: revenue is available for 429 of 508 (84.4%), with 64 withheld as `unresolved`, and the DCF runs for 146 of 462 (`coverage_v5`, §9.7). "Available" means a current figure exists, not that it is right: the revenue counts include the 32 wrong-tag values of Q1 (§9.5).
 
 | Field | Baseline (188) | Candidate (500) |
 |---|---|---|
@@ -458,7 +458,7 @@ Review queue, by impact on the candidate. None of these is mapped; each needs tw
 
 | # | Item | Affected | Evidence seen | Proposed evidence |
 |---|---|---|---|---|
-| Q1 | **Revenue: a contract-revenue subset chosen over the total.** Highest priority; also affects the committed dataset | 44 companies whose chosen tag and `Revenues` differ by more than 10% in the same 10-K, for the latest fiscal year both report. **32 candidate company files** show a revenue more than 10% off the filed total. In the **committed `public/data`**: BLK, HUM, NTRS, SF, VIRT, WMB and DHR (DHR's comparison year is 2018). | CHTR FY2025: `RevenueFromContractWithCustomerIncludingAssessedTax` $0.889B, `Revenues` $54.774B (accession 0001091667-26-000017). HUM $5.8B vs $129.7B; MET $2.4B vs $77.1B; AMT $0.9B vs $10.6B. The resolver puts the ASC 606 tags first, and the compatibility test only runs when the chosen tag is stale, so a current subset is never questioned. Some differences run the other way (BLK, WMB, GIS: chosen > `Revenues`). | Per filer: which element is the income statement's top line (presentation linkbase), plus the same-filing comparison. A rule preferring the total wherever both are filed for one period is a resolver method change (C11) and needs this evidence and a fixture per pattern. |
+| Q1 | **Revenue: a contract-revenue subset chosen over the total.** Highest priority; also affects the committed dataset | 44 companies whose chosen tag and `Revenues` differ by more than 10% in the same 10-K, for the latest fiscal year both report. **32 candidate company files** show a revenue more than 10% off the filed total. In the **committed `public/data`**: BLK, HUM, NTRS, SF, VIRT, WMB and DHR (DHR's comparison year is 2018). | CHTR FY2025: `RevenueFromContractWithCustomerIncludingAssessedTax` $0.889B, `Revenues` $54.774B (accession 0001091667-26-000017). HUM $5.8B vs $129.7B; MET $2.4B vs $77.1B; AMT $0.9B vs $10.6B. The resolver puts the ASC 606 tags first, and the compatibility test only runs when the chosen tag is stale, so a current subset is never questioned. Some differences run the other way (BLK, WMB, GIS: chosen > `Revenues`). | Per filer: which element is the income statement's top line (presentation linkbase), plus the same-filing comparison. A rule preferring the total wherever both are filed for one period is a resolver method change (C11) and needs this evidence and a fixture per pattern. **Interim (rule 7, implemented):** where both are filed in one filing for one period and differ by more than 0.5%, revenue is withheld as `unresolved`: 64 candidate companies. |
 | Q2 | Split-tag series (annual figure under a sibling tag) | interest 26, net income 18, pre-tax 16, D&A 15, capex 13, revenue 12, cost of revenue 11 | PPG, IFF interest: quarters under `InterestExpense`, years under `InterestExpenseNonoperating` | Agreement of the sibling's annual figure with the sum of four filed quarters, plus the filing's statement line |
 | Q3 | Interest expense: operating and nonoperating variants | `InterestExpenseOperating` 27, `InterestExpenseNonoperating` 18 among companies missing interest | Current filings | Statement line; banks excluded (interest is their cost of goods) |
 | Q4 | Capex | 134 companies without capex; 72 of them file `PaymentsToAcquireProductiveAssets` | Already rejected in the registry: it includes intangibles | Cash-flow statement line and a separate PP&E figure; otherwise stays rejected |
@@ -490,7 +490,7 @@ Review queue, by impact on the candidate. None of these is mapped; each needs tw
 
 ### 9.7 Publication gate on the candidate
 
-`validate-data` on the Stage A candidate, after decision C9: **PASS, 48 of 48 rules** (with the baseline comparison). Before C9: FAIL, not relaxed.
+`validate-data` on the Stage A candidate, after decision C9: **PASS, 48 of 48 rules** (with the baseline comparison). Before C9: FAIL, not relaxed. After the final correction (C8, rule 7, `export_c3i_v5`, rebuilt from the same SEC caches and the same price history, with prices fetched only for the six newly admitted companies): **PASS, 48 of 48** with the baseline, pipeline checks 13 of 13.
 
 **Failures fixed as bugs:**
 - **ROA date for 3 companies (HII, HOOD, HSY).** The check compared ROA's period with the balance date, while ROA uses the assets date. `assets_as_of` is now exported and checked.
@@ -513,31 +513,81 @@ Review queue, by impact on the candidate. None of these is mapped; each needs tw
 - Shells and successor CIKs are still held back upstream by the history guard, with their reason in `universe.json`.
 - A company with no balance sheet is still left out of `export_static`. That is a broken identity, not a blank, and the gate's published = processed rule then refuses the dataset, so it fails closed.
 
-In the candidate: CLX 9 of 18 figures, FERG 10 of 18, CHTR 14 of 18. All three appear in the Screener with dashes. Tests: the Screener SQL returns a company with no revenue and no market cap (pipeline fixtures). The gate passes a blank company and refuses it when either its file or its row is missing (`verify:data`).
+**CLX, FERG and CHTR after the final correction** (each blank has its reason in the company file's `meta.blanked` and the Screener's `input_status`):
+- **CLX: published, flows blank (unavailable).** 9 of 18 figures. Its FY2026 annual figure (to 2026-06-30) is absent from companyfacts, so no fourth quarter and no TTM; its last annual figures end 2025-06-30, 457 days behind. Screener: market cap $13.3B, revenue, margins, P/E and growth blank (`no_ttm`). Equity is negative, so no ROE or D/E. Its dated fiscal-year history stays in `growth.json` (latest 2025-06-30).
+- **FERG: published, flows blank (unavailable).** 10 of 18. Its fiscal-year change (10-KT for 2025-08-01..2025-12-31) leaves no four contiguous quarters; last annual figures end 2025-07-31. Screener: market cap $45.9B, D/E 0.71, flows blank (`no_ttm`).
+- **CHTR: published, revenue withheld (unresolved mapping).** Its FY2025 10-K (0001091667-26-000017) files `RevenueFromContractWithCustomerIncludingAssessedTax` $0.889B beside `Revenues` $54.774B for the same year; rule 7 withholds revenue with that evidence instead of publishing $0.889B. Gross profit is not filed. The market cap is blank because its share count was last reported 2016-06-30 (stale). 13 of 18 figures; ROE 12.7% and D/E 9.75 stand on current net income, equity and debt. It no longer appears in `growth.json` (that series was the wrong tag).
+- None of them gets a margin, P/S, EV/revenue, growth or revenue-based percentile in the company files or the Screener; Vantage shows "Not available" with the missing input, and no DCF. Tests: the Screener SQL returns a company with no revenue and no market cap (pipeline fixtures). The gate passes a blank company and refuses it when either its file or its row is missing (`verify:data`).
 
-**What the gate does not catch.** A figure that is consistent with its own tag, dates and ratios passes, even when the tag is the wrong quantity. CHTR's $0.889B revenue passes every rule. Q1 is the known case, and is why Stage A is not ready to publish although the gate passes.
+**What the gate does not catch.** A figure that is consistent with its own tag, dates and ratios passes, even when the tag is the wrong quantity. Before rule 7, CHTR's $0.889B passed every rule. Rule 7 removes the cases the filing itself contradicts (64 companies, 0.6% to 100% apart). A subset tag with no total beside it in the same filing would still pass.
+
+**Publication states (C9, final).**
+
+| State | Treatment | Where it shows |
+|---|---|---|
+| Unavailable (not filed, no TTM, incomplete components) | Published, blank, with a reason code | `input_status` `not_reported` / `no_ttm` / `incomplete`; `meta.blanked` |
+| Reported zero | Kept as 0, never blanked | the figure; tests in `verify:universe` section C |
+| Stale (over 400 days behind) | Withheld | `stale:<date>`, `not_filing`; "last reported …" |
+| Unresolved mapping (rule 7) | The affected concept withheld, the rest published | `unresolved`; "unresolved: …" with both values and the accession |
+| Company-level integrity failure | Quarantined, not published | `universe.json` outcome and reason; counts against the 2% ceiling |
+| Systemic failure | Publication blocked | exit 1 (ticker map, market data, ceiling, gate) |
+
+Both exporters apply one inclusion rule: every `processed` company, and only those (`SCREENER_SQL` has no filter; `export_static` skips only a company with no balance sheet, which the gate then refuses). A blank input is never rated, ranked or valued: the SQL computes ratios and sector statistics only from non-null inputs, and Vantage, DCF and LBO require each input they use.
+
+**Count reconciliation** (`coverage:report`, which now exits 1 if these do not balance):
+
+| Count | Value | Explanation |
+|---|---|---|
+| Registry companies | 510 | 500 S&P CIKs + 9 kept non-members + AES (inactive) |
+| Active / inactive | 509 / 1 | AES acquired and delisted |
+| Processed / quarantined | 508 / 1 | SN held back (`incomplete_history`); was 502 / 7 before C8 |
+| Registered securities | 513 (512 active) | each company's ticker plus the share-class aliases FOX, GOOG, NWS |
+| Published securities | 511 | 508 companies + 3 aliases, which resolve to their company's one file |
+| S&P source | 503 symbols, 500 companies | the three dual-class companies list two symbols each |
+| Company files = Screener rows = index entries | 508 = 508 = 508 | excluded by either exporter: 0 |
+| Earlier "500" | — | the company files of the pre-C9 build (CLX and FERG skipped), and also the S&P CIK count |
+| Earlier "502" | — | processed companies after C9, before C8 |
+| Earlier "7" | — | held back before C8: XOM, FDXF, HONA, Q, SKYD, VYLR, SN |
+| Earlier "512" | — | active registered securities (509 active companies + 3 aliases) |
+
+Dual-class companies (GOOGL, FOXA, NWSA): one company file each (the alias has none), one set of statements, and no market cap in the Screener or input price in Vantage, so no market cap is formed from one class's price (checked by the report and the gate).
 
 **Vantage balance check and noncontrolling interests (not investigated further).** For CLX, Vantage reports "the balance sheet does not balance". The figures: assets $7.832B − liabilities $7.711B = $0.121B, against parent equity of −$0.039B. The $0.16B gap is probably a noncontrolling interest, which the Phase 3D check does not allow for. This is a backlog item.
 
-**Quarantine at scale (C8).** 7 of 509 were held back (ceiling 10), all `incomplete_history`:
-- XOM: a 2026 holding-company reorganisation. SEC's map points at the successor CIK 2115436; the history is under CIK 34088.
-- FDXF, HONA, Q: spin-offs.
-- SKYD: the Paramount Skydance successor.
-- SN, VYLR.
+**Decision C8 (Phase 3I final correction): documented short histories.** The global history guard is unchanged: 250 facts and 3 years of the company's own statements (`ingest.MIN_FACTS`, `MIN_HISTORY_YEARS`). A company that fails it is held back unless its registry row documents a corporate event that its own filings confirm (`universe.history_verdict`). Histories are never combined: the verdict reads one CIK's facts and filings, and a predecessor's statements are never attached to a successor.
 
-The 3-year history guard treats a new or spun-off company like a shell. At Stage B scale that will exceed the 2% ceiling. Proposed:
-- link a successor to its predecessor's CIK with filing evidence (8-K, Form 15-12B);
-- allow a spin-off with a Form 10 and at least four reported quarters.
+- **Documented event.** `ingest/universe_sources/history_events.csv` (reviewed, committed) gives the event (`spin_off`, `successor_reorganization` or `merger_successor`), the accession numbers that prove it, and `history_since`. `build_universe.py --history-events` copies it onto the company's registry row by CIK; an event for an unknown or inactive company is an error.
+- **Verification at ingest, against the company's own submissions:**
+  - every cited accession is one of its filings, and one of them is the form the event requires (Form 10 `10-12B`/`10-12G` for a spin-off, `8-K12B`/`8-K12G3` for a successor, `S-4` for a merger successor); otherwise `history_unverified`;
+  - `history_since` equals the filing date of the earliest cited filing, so the date is checked rather than asserted; otherwise `history_unverified`;
+  - it has filed at least one 10-K or 10-Q since then; otherwise `incomplete_history` (coverage is missing, not corrupt);
+  - every 10-K, 10-Q and 10-KT it filed since then has facts in its companyfacts; otherwise `truncated_history`, naming the accession (the data is truncated);
+  - its core statements resolve (total assets, and revenue or net income); otherwise `incomplete_history`.
+  - If all hold, it is processed, and `universe.json` records "short history accepted (C8)" with the event, evidence and the guard's finding.
+- **Without an event,** a company failing the guard stays held back. If its recent periodic reports are missing from its facts, the reason is `truncated_history`. If it first filed within 3 years, the reason is `incomplete_history` with "a new registrant ... missing history, not truncated". Otherwise the reason is `incomplete_history`, "probably a shell or successor CIK".
+- **Why the truncation check is not global.** 40 established S&P companies (AEE, AEP, C, CAH, CMS, CNP, D, DTE, DUK, ED, ES, EVRG and others) list recent 10-Qs whose facts appear only under a co-registrant or parent CIK (combined filings). A global check would quarantine them for a normal practice, so truncation is tested only for companies the guard already flags.
 
-The ceiling and the guard are unchanged.
+**Applied to the 7 held back in Stage A** (evidence read from each company's own submissions):
+
+| Ticker | CIK | Event | Evidence (earliest = `history_since`) | Own reports since | Outcome |
+|---|---|---|---|---|---|
+| XOM | 0002115436 | successor reorganisation | 8-K12B 0001193125-26-291990 (2026-07-01) | 2, all with facts | processed (C8) |
+| FDXF | 0002082247 | spin-off | 10-12B 0001104659-26-004329 (2026-01-16), 10-12B/A 0001104659-26-041977 | 2 | processed (C8) |
+| HONA | 0002089271 | spin-off | 10-12B 0001628280-26-013549 (2026-03-03), two 10-12B/A | 2 | processed (C8) |
+| Q | 0002058873 | spin-off | 10-12B 0001193125-25-093594 (2025-04-24) | 5 | processed (C8) |
+| VYLR | 0002128626 | spin-off | 10-12B 0001193125-26-288697 (2026-06-29) | 1 | processed (C8) |
+| SKYD | 0002041610 | merger successor | S-4 0001193125-24-250679 (2024-11-04) | 7 | processed (C8) |
+| SN | 0001957132 | none | Its earlier history is in 20-F filings, a change of reporting regime rather than a corporate event | — | held back, `incomplete_history` (needs C2) |
+
+XOM's predecessor CIK 0000034088 keeps its own history and is not attached. Nothing in Stage A was truncated: every documented company's own reports since its event have facts.
 
 ### 9.8 Requirements before Stage B and Stage C
 
-- **Gate:** Stage A passes `validate-data` (done after C9), and Q1 is resolved, so the revenue figures are the filed totals.
+- **Gate:** Stage A passes `validate-data` (done after C9 and C8). Q1's contradicted figures are withheld (rule 7); publishing the filed totals for those 64 companies is C11.
 - **Share-class classification** from the cover page (`dei:Security12bTitle`, `TradingSymbol` per class). The SEC exchange map alone cannot tell a class of common stock from a preferred, warrant, unit or right: about 1,126 tickers look like those by suffix, which is a heuristic and is not used.
 - **Size ranking** for "~3,000 largest", which needs market data for every candidate: the licence question (C1, C3).
 - **Disk:** ~11 GB raw companyfacts, or a streaming parse of the bulk `companyfacts.zip` (§6.2).
-- **Quarantine policy at scale** (C8), and company-level integrity quarantine (§6.5).
+- **Quarantine policy at scale:** C8 is implemented for documented events; at Stage B the event file must be built from SEC filing searches (Form 10, 8-K12B, S-4), with review. Company-level integrity quarantine (§6.5).
 - **Distribution** off the repository (C3) before the Screener passes a few MB.
 - **Stage C:** IFRS filers (`ifrs-full`, 20-F/40-F) need their own concept lists and a decision (C2); non-US prices need currency handling, which is not planned.
 
@@ -552,7 +602,7 @@ The ceiling and the guard are unchanged.
 | C5 | Cash definition | Open; blocks Q6 |
 | C6 | Market cap across classes | Withheld for multi-class companies (§9.3). Vantage computes price × the filer's total common shares for 18 single-listed companies whose Yahoo cap disagreed (REITs with operating-partnership units, HSY's convertible class B, APP, PLTR, DELL, COIN). That is the usual basis when classes have equal economic rights; the per-class check needs the Stage B cover-page work. |
 | C7 | Mapping review | Registry and process in place (§9.5); reviewer to be named |
-| C8 | History guard for successors and spin-offs | New; proposal in §9.7 |
+| C8 | History guard for successors and spin-offs | **Implemented:** a shorter history only with a reviewed corporate event confirmed by the company's own filings; global guard unchanged; histories never combined (§9.7) |
 | C9 | Exporter inclusion rule | **Decided: publish with blanks** (§9.7); implemented and tested |
-| C11 | Revenue: total (`Revenues`) against an ASC 606 subset when both are filed | New; blocks Stage A publication and affects the committed dataset (Q1) |
+| C11 | Revenue: total (`Revenues`) against an ASC 606 subset when both are filed | Interim: contradicted values withheld (rule 7, 64 candidate companies). Open: which total to publish per filer; the committed dataset keeps its old values until a refresh is authorised (Q1) |
 | C10 | Filed effective tax rate as the DCF default | New; method change, backlog |

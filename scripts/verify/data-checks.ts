@@ -68,7 +68,7 @@ const CONCEPT_FIELD: Record<string, string> = {
  *  under-investigation companies may not exceed 2% of the expected universe. */
 export const QUARANTINE_CEILING = 0.02;
 export const QUARANTINE_REASONS = ['unmapped', 'ticker_change_unverified', 'identity_conflict',
-  'retrieval_failed', 'incomplete_history'];
+  'retrieval_failed', 'incomplete_history', 'truncated_history', 'history_unverified'];
 export const allowedHeldBack = (expected: number) => Math.floor(expected * QUARANTINE_CEILING + 1e-9);
 
 /** A row of ingest/universe.csv. A plain ticker list means every entry is active. */
@@ -299,7 +299,7 @@ export function validate(d: Dataset, opt: Options = {}) {
     if (s === null) return null;
     if (typeof s !== 'object') return `${r.ticker}: input_status is not an object`;
     const bad = Object.entries(s).filter(([, v]) =>
-      typeof v !== 'string' || !/^(stale:\d{4}-\d{2}-\d{2}|no_ttm|not_filing|incomplete|not_reported)$/.test(v));
+      typeof v !== 'string' || !/^(stale:\d{4}-\d{2}-\d{2}|no_ttm|not_filing|incomplete|unresolved|not_reported)$/.test(v));
     return bad.length ? `${r.ticker}: ${bad.map(([k]) => k).join(', ')}` : null;
   }));
   rule('substituted sources carry their method and evidence, the same in both exports', each((r) => {

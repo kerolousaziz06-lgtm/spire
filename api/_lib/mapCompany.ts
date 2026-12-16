@@ -306,7 +306,9 @@ export function mapCompany(
         ? 'reported, but no trailing-twelve-month figure could be formed'
         : res?.method === 'incomplete'
           ? `incomplete: ${res.note}`
-          : 'not reported in a form this filer uses',
+          : res?.method === 'contradicted'
+            ? `unresolved: ${res.note}`
+            : 'not reported in a form this filer uses',
     });
   }
 

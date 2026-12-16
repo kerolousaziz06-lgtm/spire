@@ -37,7 +37,26 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import universe as U  # noqa: E402
 
 COLUMNS = ["cik", "ticker", "status", "since", "reason", "evidence", "former_tickers",
-           "other_tickers", "sources"]
+           "other_tickers", "sources", "history_event", "history_since", "history_evidence"]
+EVENT_COLUMNS = {"cik", "ticker", "history_event", "history_since", "history_evidence", "note"}
+
+
+def apply_history_events(out: list[dict], events: list[dict]) -> list[str]:
+    """C8: copy each documented corporate event onto its company's row, by
+    CIK. An event for a company not in the candidate, or not active, is an
+    error rather than ignored: the file is reviewed evidence. The ingest
+    still verifies every event against the company's own filings."""
+    by_cik = {r["cik"]: r for r in out}
+    problems = []
+    for ev in events:
+        cik = ev["cik"].strip().zfill(10)
+        r = by_cik.get(cik)
+        if r is None or r["status"] != "active":
+            problems.append(f"history event for {ev.get('ticker')} ({cik}): no active company with that CIK")
+            continue
+        for k in ("history_event", "history_since", "history_evidence"):
+            r[k] = ev[k].strip()
+    return problems
 
 
 def read_source(path: str) -> list[dict]:
@@ -85,7 +104,8 @@ def build(registry: list[U.Entry], sources: list[tuple[str, list[dict]]], tmap: 
                "reason": e.reason, "evidence": e.evidence,
                "former_tickers": ";".join(e.former_tickers),
                "other_tickers": ";".join(e.other_tickers),
-               "sources": ";".join(e.sources)}
+               "sources": ";".join(e.sources), "history_event": e.history_event,
+               "history_since": e.history_since, "history_evidence": ";".join(e.history_evidence)}
         c = companies.get(e.cik)
         if c:
             row["sources"] = ";".join(dict.fromkeys([*e.sources, *c["sources"]]))
@@ -129,6 +149,8 @@ def main() -> int:
     ap.add_argument("--today", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--exclusions", required=True)
+    ap.add_argument("--history-events", help="reviewed corporate events (C8), e.g. "
+                    "universe_sources/history_events.csv")
     a = ap.parse_args()
 
     registry = U.read_registry(a.registry)
@@ -141,10 +163,18 @@ def main() -> int:
     tmap = {r["ticker"].upper(): f"{int(r['cik_str']):010d}" for r in rows}
 
     out, exclusions = build(registry, sources, tmap, a.submissions, a.today)
+    if a.history_events:
+        with open(a.history_events, newline="") as f:
+            events = list(csv.DictReader(l for l in f if l.strip() and not l.startswith("#")))
+        if events and not EVENT_COLUMNS <= set(events[0]):
+            raise SystemExit(f"{a.history_events}: needs the columns {sorted(EVENT_COLUMNS)}")
+        bad = apply_history_events(out, events)
+        if bad:
+            raise SystemExit("\n".join(bad))
     with open(a.out, "w", newline="") as f:
         f.write("# Candidate registry built by ingest/build_universe.py; see its docstring.\n"
                 f"# Sources: {', '.join(t for t, _ in sources)}. Built {a.today} from {a.registry}.\n")
-        w = csv.DictWriter(f, COLUMNS, lineterminator="\n")
+        w = csv.DictWriter(f, COLUMNS, lineterminator="\n", restval="")
         w.writeheader()
         w.writerows(out)
     with open(a.exclusions, "w", newline="") as f:

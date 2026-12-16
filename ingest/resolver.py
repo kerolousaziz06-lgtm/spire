@@ -61,7 +61,7 @@ to the facts (docs/finance/CALCULATION_SPEC.md section 9.1):
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from typing import Iterable
 
 # A candidate more than this far behind the freshest candidate is assumed
@@ -96,6 +96,20 @@ INSTANT_CONCEPTS = frozenset({
 # differ by more than that in the cases measured.
 COMPAT_REL_TOL = 0.005
 COMPAT_MIN_OVERLAP = 2
+
+# Rule 7 (Phase 3I; the approved policy: an unresolved concept mapping is
+# withheld, never substituted). A filing can report the concept's total
+# under a standard tag beside the tag the priority list chose. Where both
+# are filed in ONE filing for ONE period and disagree by more than
+# COMPAT_REL_TOL, the filing itself says the chosen figure is not the total:
+# the mapping is unresolved for this filer and the concept is withheld
+# (method "contradicted"). Measured on the S&P 500 candidate (2026-12-16):
+# CHTR's RevenueFromContractWithCustomerIncludingAssessedTax $0.889B beside
+# Revenues $54.774B in the same 10-K; HUM $4.4B beside $117.8B. Only filings
+# from the year before the chosen series' newest filing count, so a
+# disagreement the filer has since stopped reporting does not.
+# Choosing the total instead is a reviewed, per-filer mapping (C11), not this rule.
+CONTRADICTION_TOTALS = {"revenue": "us-gaap:Revenues"}
 
 # Period lengths in days, matching schema.sql period_kind. Quarter, half and
 # nine-month figures are all usable for TTM (the YTD ones by differencing).
@@ -296,7 +310,8 @@ class Resolution:
     # "derived_parent" (rule 6). Exported with the figures, so anything
     # other than "priority" is visible to the reader. Unresolved concepts:
     # "incomplete" (components reported, never together for one period in
-    # one filing) or "unresolved" (no usable tag).
+    # one filing), "unresolved" (no usable tag) or "contradicted" (rule 7:
+    # the same filing reports the concept's total, and it disagrees).
     method: str = "priority"
 
     @property
@@ -371,7 +386,42 @@ def resolve(facts: dict, concept: str) -> Resolution:
     spec = CONCEPT_SPECS[concept]
     if spec.eps_verified:
         return _eps_fallback(facts, r)
-    return r
+    return _contradiction_check(facts, concept, r)
+
+
+def _contradiction_check(facts: dict, concept: str, r: Resolution) -> Resolution:
+    """Rule 7: withhold a concept whose chosen tag the same filing
+    contradicts with the concept's total (CONTRADICTION_TOTALS)."""
+    total = CONTRADICTION_TOTALS.get(concept)
+    if not total or not r.ok or r.tag == total or r.tag.startswith("SUM("):
+        return r
+    spec = CONCEPT_SPECS[concept]
+    totals = {(e.get("accn"), e.get("start"), e["end"]): e["val"]
+              for e in _entries(facts, total, spec.unit) if e.get("accn")}
+    if not totals:
+        return r
+    newest_filed = max((e.get("filed") or e["end"]) for e in r.entries)
+    cutoff = (_d(newest_filed) - timedelta(days=365)).isoformat()
+    worst = None
+    for e in r.entries:
+        if (e.get("filed") or e["end"]) < cutoff:
+            continue
+        t = totals.get((e.get("accn"), e.get("start"), e["end"]))
+        if t is None:
+            continue
+        big = max(abs(e["val"]), abs(t))
+        gap = abs(e["val"] - t) / big if big else 0.0
+        if worst is None or gap > worst[0]:
+            worst = (gap, e, t)
+    if worst is None or worst[0] <= COMPAT_REL_TOL:
+        return r
+    gap, e, t = worst
+    chosen = r.tag.split(":")[-1]
+    return Resolution(concept, None, [],
+                      f"{chosen} {e['val']:,} and {total.split(':')[-1]} {t:,} differ by {gap:.1%} "
+                      f"in filing {e.get('accn')} for {e.get('start')}..{e['end']}: the filing "
+                      f"contradicts the mapping, so the figure is withheld pending review",
+                      "contradicted")
 
 
 def _resolve_tags(facts: dict, concept: str) -> Resolution:

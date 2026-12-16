@@ -1,0 +1,17 @@
+# Reviewed corporate events that legitimately shorten a company's own
+# reporting history (decision C8, Phase 3I). One row per company; read by
+# build_universe.py --history-events. Each accession was read from the
+# company's own SEC submissions on 2026-12-16; the ingest re-verifies every
+# row against those filings (universe.history_verdict) and accepts nothing
+# it cannot confirm. Histories are never combined across CIKs.
+# history_since = the filing date of the earliest cited filing.
+# SharkNinja (SN) is deliberately absent: its shorter 10-K history follows a
+# change of reporting regime (20-F to 10-K), not a corporate event, and stays
+# held back pending decision C2.
+cik,ticker,history_event,history_since,history_evidence,note
+0002115436,XOM,successor_reorganization,2026-07-01,0001193125-26-291990,"ExxonMobil Holdings Corp: holding-company reorganisation, 8-K12B; predecessor CIK 0000034088 keeps its own history"
+0002082247,FDXF,spin_off,2026-01-16,0001104659-26-004329;0001104659-26-041977,"FedEx Freight Holding Company: Form 10 and amendment"
+0002089271,HONA,spin_off,2026-03-03,0001628280-26-013549;0001628280-26-035212;0001628280-26-041399,"Honeywell Aerospace Inc.: Form 10 and amendments"
+0002058873,Q,spin_off,2025-04-24,0001193125-25-093594,"Qnity Electronics (formerly Novus SpinCo 1): Form 10"
+0002128626,VYLR,spin_off,2026-06-29,0001193125-26-288697,"Vylor Inc. (formerly Seed External Spinco): Form 10"
+0002041610,SKYD,merger_successor,2024-11-04,0001193125-24-250679,"Skydance Corp (formerly Paramount Skydance, New Pluto Global): S-4"

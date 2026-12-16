@@ -28,7 +28,35 @@ Quarantine reasons:
   identity_conflict         the ticker now maps to a different CIK
   retrieval_failed          SEC returned nothing usable for the CIK
   incomplete_history        too few facts or too short a history (the
-                            shell-CIK guard)
+                            shell-CIK guard), with nothing showing the data
+                            was cut off: a new registrant or a thin filer
+  truncated_history         the company's own 10-K/10-Q filings are listed by
+                            SEC but their facts are absent: cut-off data, an
+                            integrity failure, never accepted (C8)
+  history_unverified        a documented corporate event in the registry that
+                            the company's own filings do not show (C8)
+
+History continuity (decision C8, after Phase 3I). The global guard -- at
+least MIN_FACTS facts over MIN_HISTORY_YEARS years (ingest.py) -- applies to
+every company and is not relaxed. A company created by a corporate event
+(a spin-off, a holding-company reorganisation, a merger successor) has a
+legitimately short history under its own CIK. It passes only with the event
+documented in its registry row (`history_event`, `history_since`,
+`history_evidence`), and only if `history_verdict` confirms, from the
+company's own SEC submissions, that:
+  * every cited accession is one of its filings, and one of them is the
+    form the event requires (Form 10 for a spin-off, 8-K12B for a
+    successor, S-4 for a merger successor);
+  * `history_since` is the filing date of the earliest cited filing (the
+    registration that began its own reporting history), so the date is
+    checked, not asserted;
+  * it has filed at least one 10-K or 10-Q since the event;
+  * every 10-K/10-Q it filed since the event has facts (nothing truncated);
+  * its own facts include a balance sheet and an income figure (the shell
+    signature the guard exists for).
+Histories are never combined across CIKs: a successor shows only what it
+filed itself, comparatives included; the predecessor's facts stay with the
+predecessor.
 
 Share classes (Phase 3I). One row per company. Other listed common-share
 classes of the same CIK go in `other_tickers` (GOOG beside GOOGL): they are
@@ -64,7 +92,16 @@ from dataclasses import dataclass, field
 
 REGISTRY_STATUSES = ("active", "inactive", "investigate")
 QUARANTINE_REASONS = ("unmapped", "ticker_change_unverified", "identity_conflict",
-                      "retrieval_failed", "incomplete_history")
+                      "retrieval_failed", "incomplete_history", "truncated_history",
+                      "history_unverified")
+# C8: the form an event's evidence must include, per event type.
+HISTORY_EVENT_FORMS = {
+    "spin_off": ("10-12B", "10-12B/A", "10-12G", "10-12G/A"),
+    "successor_reorganization": ("8-K12B", "8-K12G3"),
+    "merger_successor": ("S-4", "S-4/A"),
+}
+PERIODIC_ORIGINALS = ("10-K", "10-Q", "10-KT")
+_ACCESSION = re.compile(r"^\d{10}-\d{2}-\d{6}$")
 # DATA_COVERAGE_SPEC §6.5. Quarantined plus under-investigation companies
 # may not exceed 2% of the expected universe (active + investigate). At
 # 189 companies that is 3; above it, the run is treated as systemic.
@@ -90,6 +127,9 @@ class Entry:
     former_tickers: tuple[str, ...] = ()
     other_tickers: tuple[str, ...] = ()   # other listed common-share classes
     sources: tuple[str, ...] = ()         # constituent lists it came from
+    history_event: str = ""               # C8: spin_off | successor_reorganization | merger_successor
+    history_since: str = ""               # filing date of the earliest cited event filing
+    history_evidence: tuple[str, ...] = ()  # accession numbers of the event's filings
 
 
 @dataclass
@@ -137,9 +177,22 @@ def parse_registry(lines: list[str]) -> list[Entry]:
         former = split(r["former_tickers"])
         # Optional columns (Phase 3I); a pre-3I registry has neither.
         others, sources = split(r.get("other_tickers")), split(r.get("sources"), up=False)
+        h_event, h_since = (r.get("history_event") or "").strip(), (r.get("history_since") or "").strip()
+        h_evidence = split(r.get("history_evidence"), up=False)
         e = Entry(cik, ticker, status, (r["since"] or "").strip(), (r["reason"] or "").strip(),
-                  (r["evidence"] or "").strip(), former, others, sources)
+                  (r["evidence"] or "").strip(), former, others, sources, h_event, h_since, h_evidence)
         where = f"row {i} ({ticker or cik})"
+        # C8: a shorter history is a claim about a corporate event; it needs
+        # its type, its date and the filings that show it.
+        if h_event or h_since or h_evidence:
+            if h_event not in HISTORY_EVENT_FORMS:
+                problems.append(f"{where}: history_event must be one of {tuple(HISTORY_EVENT_FORMS)}")
+            if not _DATE.match(h_since):
+                problems.append(f"{where}: a history event needs a history_since date")
+            if not h_evidence or not all(_ACCESSION.match(a) for a in h_evidence):
+                problems.append(f"{where}: a history event needs accession numbers as history_evidence")
+            if status != "active":
+                problems.append(f"{where}: a history event applies to an active company only")
         if not _CIK.match(cik):
             problems.append(f"{where}: CIK must be 10 digits")
         if not _TICKER.match(ticker):
@@ -342,3 +395,92 @@ def eligibility(submissions: dict | None, today: str) -> Eligibility:
     if any(f in FOREIGN_FORMS for f in recent):
         return Eligibility(False, "foreign_private_issuer", "files 20-F/40-F, not 10-K/10-Q")
     return Eligibility(False, "not_periodic_filer", f"no 10-K or 10-Q filed since {cutoff}")
+
+
+# ------------------------------------------------------------------
+# C8: history continuity
+# ------------------------------------------------------------------
+@dataclass
+class HistoryVerdict:
+    reason: str = ""      # a QUARANTINE_REASONS value, or "" to pass
+    detail: str = ""
+
+
+def _filings(submissions: dict | None) -> list[tuple[str, str, str]]:
+    rc = ((submissions or {}).get("filings") or {}).get("recent") or {}
+    return list(zip(rc.get("form") or [], rc.get("filingDate") or [], rc.get("accessionNumber") or []))
+
+
+def fact_accessions(facts: dict) -> set[str]:
+    """Every accession number that contributed a fact (companyfacts 'facts')."""
+    out = set()
+    for tax in (facts or {}).values():
+        for body in tax.values():
+            for es in (body.get("units") or {}).values():
+                out.update(e.get("accn") for e in es if e.get("accn"))
+    return out
+
+
+def history_verdict(entry: Entry, submissions: dict | None, fact_accns: set[str],
+                    coverage: list[str], core_ok: bool, today: str) -> HistoryVerdict:
+    """Decide the history guard for one company (DATA_COVERAGE_SPEC §9.7, C8).
+
+    `coverage` is the global guard's findings (empty = it passed, and the
+    company passes unchanged). `core_ok`: its resolved facts include total
+    assets and revenue or net income. Nothing here combines histories."""
+    if not coverage:
+        return HistoryVerdict()
+    filings = _filings(submissions)
+    found = "; ".join(coverage)
+    if entry.history_event:
+        forms = HISTORY_EVENT_FORMS[entry.history_event]
+        by_acc = {a: f for f, _, a in filings}
+        filed = {a: d for _, d, a in filings}
+        unknown = [a for a in entry.history_evidence if a not in by_acc]
+        if unknown:
+            return HistoryVerdict("history_unverified",
+                                  f"{found}; cited evidence not among its filings: {', '.join(unknown)}")
+        if not any(by_acc[a] in forms for a in entry.history_evidence):
+            return HistoryVerdict("history_unverified",
+                                  f"{found}; no cited filing is a {'/'.join(forms)} for a {entry.history_event}")
+        first_cited = min(filed[a] for a in entry.history_evidence)
+        if entry.history_since != first_cited:
+            return HistoryVerdict("history_unverified",
+                                  f"{found}; history_since {entry.history_since} is not the filing date of the "
+                                  f"earliest cited filing ({first_cited})")
+        since = [(f, d, a) for f, d, a in filings if f in PERIODIC_ORIGINALS and d >= entry.history_since]
+        if not since:
+            return HistoryVerdict("incomplete_history",
+                                  f"{found}; no 10-K or 10-Q filed since the {entry.history_event} on {entry.history_since}")
+        missing = [a for _, _, a in since if a not in fact_accns]
+        if missing:
+            return HistoryVerdict("truncated_history",
+                                  f"{found}; {len(missing)} of {len(since)} periodic reports since "
+                                  f"{entry.history_since} have no facts: {', '.join(missing)}")
+        if not core_ok:
+            return HistoryVerdict("incomplete_history",
+                                  f"{found}; its own facts lack a balance sheet or an income figure")
+        return HistoryVerdict("", f"short history accepted (C8): {entry.history_event} on "
+                                  f"{entry.history_since}, evidence {', '.join(entry.history_evidence)}; "
+                                  f"{len(since)} periodic report(s) since, all with facts; global guard: {found}")
+    # No documented event: the guard holds. Say what kind of shortfall it is.
+    cutoff = f"{int(today[:4]) - 3}{today[4:]}"
+    recent = [(f, d, a) for f, d, a in filings if f in PERIODIC_ORIGINALS and d >= cutoff]
+    missing = [a for _, _, a in recent if a not in fact_accns]
+    first = min((d for _, d, _ in filings), default=None)
+    if missing:
+        # Its own recent reports are absent from its facts. (A combined
+        # filing whose facts sit under a co-registrant also looks like this;
+        # 40 S&P 500 utilities and banks do, and all pass the global guard,
+        # so this is only asked of a company that already fails it.)
+        return HistoryVerdict("truncated_history",
+                              f"{found}; {len(missing)} of its 10-K/10-Q filings since {cutoff} have no facts: "
+                              f"{', '.join(missing[:5])}")
+    if first and first >= cutoff:
+        return HistoryVerdict("incomplete_history",
+                              f"{found}; a new registrant (first SEC filing {first}, {len(recent)} periodic "
+                              f"report(s), all with facts): "
+                              f"missing history, not truncated; a shorter history needs a documented "
+                              f"corporate event (C8)")
+    return HistoryVerdict("incomplete_history", f"{found}; probably a shell or successor CIK")
+

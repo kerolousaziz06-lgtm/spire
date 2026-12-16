@@ -113,9 +113,11 @@ def submissions(cik: str) -> dict | None:
         return None
 
 
-def fetch_company(c: Company) -> tuple[Company, dict] | None:
-    """Submissions gives SIC and the canonical name; companyfacts gives facts."""
+def fetch_company(c: Company) -> tuple[Company, dict, dict | None] | None:
+    """Submissions gives SIC, the canonical name and the filing list the
+    history guard checks (C8); companyfacts gives facts."""
     sub = _get(f"https://data.sec.gov/submissions/CIK{c.cik}.json")
+    j = None
     if sub is not None:
         j = sub.json()
         c = Company(c.cik, c.ticker, j.get("name") or c.name, (j.get("sic") or None), c.other_tickers)
@@ -124,7 +126,7 @@ def fetch_company(c: Company) -> tuple[Company, dict] | None:
     if facts is None:
         return None
     try:
-        return c, facts.json()["facts"]
+        return c, facts.json()["facts"], j
     except (ValueError, KeyError):
         print(f"    ! {c.ticker}: companyfacts had no 'facts' key", file=sys.stderr)
         return None
@@ -232,17 +234,23 @@ def main(entries: list[U.Entry]) -> int:
                 print(f"    QUARANTINED -- {o.detail}")
                 outcomes.append(o)
                 continue
-            c, facts = got
+            c, facts, sub = got
             n, unresolved, stale, coverage = load(conn, c, facts)
-            if coverage:
-                # The shell-CIK guard: a confident-looking ingest carrying
-                # almost nothing. Its rows are rolled back, not published.
+            # The history guard (shell-CIK guard, C8): a confident-looking
+            # ingest carrying almost nothing is rolled back, not published,
+            # unless a documented corporate event explains a short history
+            # and the company's own filings confirm it (universe.py).
+            core_ok = "total_assets" not in unresolved and not {"revenue", "net_income"} <= set(unresolved)
+            v = U.history_verdict(e, sub, U.fact_accessions(facts), coverage, core_ok, checked_at)
+            if v.reason:
                 conn.rollback()
-                o.outcome, o.reason = "quarantined", "incomplete_history"
-                o.detail = f"{'; '.join(coverage)}; probably a shell or successor CIK"
+                o.outcome, o.reason, o.detail = "quarantined", v.reason, v.detail
                 print(f"    QUARANTINED -- {o.detail}")
                 outcomes.append(o)
                 continue
+            if v.detail:
+                o.detail = v.detail
+                print(f"    {v.detail}")
             conn.commit()
             outcomes.append(o)
             print(f"    {c.name}  SIC {c.sic or '-'}")

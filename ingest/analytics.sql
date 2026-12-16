@@ -220,6 +220,8 @@ debt_cash AS (
 --   not_filing    the company's latest statements are over 400 days old
 --   incomplete    parts are reported but never together for one period in
 --                 one filing (debt components), so no total can be formed
+--   unresolved    the chosen tag is contradicted by the concept's total in
+--                 the same filing (resolver rule 7): withheld pending review
 --   not_reported  no tag the resolver accepts
 flow_status AS (
   SELECT c.cik, k.concept,
@@ -229,6 +231,7 @@ flow_status AS (
               WHEN EXISTS (SELECT 1 FROM fact_current x
                            WHERE x.cik = c.cik AND x.concept = k.concept) THEN 'no_ttm'
               WHEN cr.method = 'incomplete' THEN 'incomplete'
+              WHEN cr.method = 'contradicted' THEN 'unresolved'
               ELSE 'not_reported' END AS status
   FROM company c
   CROSS JOIN (VALUES ('revenue'), ('gross_profit'), ('operating_income'),
@@ -418,12 +421,15 @@ WITH latest_growth AS (
     AND r.reference_date - g.period_end <= 400 AND r.reference_current
 ),
 -- Every figure that is not simply the filer's first-priority tag, with the
--- evidence for it (ingest/resolver.py rules 4-6).
+-- evidence for it (ingest/resolver.py rules 4-6). A withheld concept
+-- (unresolved, incomplete, contradicted: rule 7) has no source to note;
+-- its reason is in input_status.
 sources AS (
   SELECT cik, jsonb_object_agg(concept, jsonb_build_object(
            'tag', raw_tag, 'method', method, 'note', note)) AS source_notes
   FROM concept_resolution
-  WHERE method NOT IN ('priority', 'unresolved', 'incomplete')
+  WHERE method NOT IN ('priority', 'unresolved', 'incomplete', 'contradicted')
+    AND raw_tag IS NOT NULL
   GROUP BY cik
 ),
 base AS (

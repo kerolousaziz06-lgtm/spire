@@ -76,9 +76,9 @@ const applicable = (c: Company, f: keyof CompanyInput) => {
 };
 
 // ---- fields -------------------------------------------------------------------
-type FieldRow = { field: string; eligible: number; available: number; stale: number; missing: number; incomplete: number; notApplicable: number };
+type FieldRow = { field: string; eligible: number; available: number; stale: number; missing: number; incomplete: number; unresolved: number; notApplicable: number };
 const fieldRows: FieldRow[] = FIELDS.map((f) => {
-  const r: FieldRow = { field: f, eligible: 0, available: 0, stale: 0, missing: 0, incomplete: 0, notApplicable: 0 };
+  const r: FieldRow = { field: f, eligible: 0, available: 0, stale: 0, missing: 0, incomplete: 0, unresolved: 0, notApplicable: 0 };
   for (const c of companies) {
     if (!applicable(c, f)) { r.notApplicable++; continue; }
     r.eligible++;
@@ -88,6 +88,7 @@ const fieldRows: FieldRow[] = FIELDS.map((f) => {
     const why = c.meta.blanked.find((b) => b.field === f)?.reason ?? '';
     if (why.startsWith('last reported')) r.stale++;
     else if (why.startsWith('incomplete')) r.incomplete++;
+    else if (why.startsWith('unresolved')) r.unresolved++;   // resolver rule 7: contradicted mapping
     else r.missing++;
   }
   return r;
@@ -199,11 +200,58 @@ const size = {
   screenerParseMs: Number(parseMs.toFixed(1)),
 };
 
-const securities = companies.reduce((s, c) => s + Math.max(1, c.securities?.length ?? 1), 0);
+// ---- reconciliation: universe, securities, aliases, exporters ------------------
+// Every count in the coverage report traced to the registry outcome of each
+// company, and every company to both exporters (decision C9: published =
+// processed in the Screener, the company files and the index).
+type URow = { cik: string | null; ticker: string; registry_status: string; outcome: string; reason: string | null;
+  other_tickers: string | null; sources: string | null };
+const uRows: URow[] = universe?.companies ?? [];
+const classes = (u: URow) => (u.other_tickers ?? '').split(';').filter(Boolean);
+const indexFile = existsSync(join(dir, 'companies', 'index.json'))
+  ? JSON.parse(readFileSync(join(dir, 'companies', 'index.json'), 'utf8')) as { tickers: { ticker: string; aliases?: string[] }[] } : null;
+const fileTickers = new Set(companies.map((c) => c.ticker));
+const rowTickers = new Set(screener.rows.map((r) => r.ticker as string));
+const indexTickers = new Set((indexFile?.tickers ?? []).map((t) => t.ticker));
+const processedT = uRows.filter((u) => u.outcome === 'processed').map((u) => u.ticker);
+const byOutcome = (o: string) => uRows.filter((u) => u.outcome === o);
+const active = uRows.filter((u) => u.registry_status === 'active');
+const fromSource = (tag: string) => uRows.filter((u) => (u.sources ?? '').split(';').some((s) => s.startsWith(tag)));
+const aliasesIndexed = (indexFile?.tickers ?? []).flatMap((t) => (t.aliases ?? []).map((a) => [a, t.ticker] as const));
+const multi = uRows.filter((u) => u.outcome === 'processed' && classes(u).length);
+const reconciliation = {
+  registry: uRows.length,
+  byStatus: Object.fromEntries(['active', 'inactive', 'investigate'].map((s) => [s, uRows.filter((u) => u.registry_status === s).length])),
+  byOutcome: Object.fromEntries(['processed', 'quarantined', 'inactive', 'investigate'].map((o) => [o, byOutcome(o).length])),
+  quarantined: byOutcome('quarantined').map((u) => `${u.ticker}:${u.reason}`),
+  securities: { all: uRows.reduce((n, u) => n + 1 + classes(u).length, 0),
+    active: active.reduce((n, u) => n + 1 + classes(u).length, 0),
+    processed: byOutcome('processed').reduce((n, u) => n + 1 + classes(u).length, 0) },
+  aliases: { registered: uRows.flatMap((u) => classes(u).map((a) => `${a}->${u.ticker}`)), indexed: aliasesIndexed.map(([a, t]) => `${a}->${t}`) },
+  sp500: { companies: fromSource('sp500').length, securities: fromSource('sp500').reduce((n, u) => n + 1 + classes(u).length, 0) },
+  exported: { companyFiles: fileTickers.size, screenerRows: rowTickers.size, indexEntries: indexTickers.size },
+  excluded: {
+    processedWithoutFile: processedT.filter((t) => !fileTickers.has(t)),
+    processedWithoutRow: processedT.filter((t) => !rowTickers.has(t)),
+    processedNotIndexed: indexFile ? processedT.filter((t) => !indexTickers.has(t)) : [],
+    publishedNotProcessed: [...new Set([...fileTickers, ...rowTickers])].filter((t) => !processedT.includes(t)),
+    aliasWithOwnFile: aliasesIndexed.filter(([a]) => fileTickers.has(a)).map(([a]) => a),
+    multiClassWithMarketCap: multi.filter((u) => screener.rows.find((r) => r.ticker === u.ticker)?.market_cap != null).map((u) => u.ticker),
+    multiClassWithInputPrice: multi.filter((u) => companies.find((c) => c.ticker === u.ticker)?.input.sharePrice != null).map((u) => u.ticker),
+  },
+};
+const reconciled = !!universe
+  && reconciliation.registry === Object.values(reconciliation.byOutcome).reduce((a, b) => a + b, 0)
+  && Object.values(reconciliation.excluded).every((l) => l.length === 0)
+  && reconciliation.exported.companyFiles === processedT.length
+  && reconciliation.exported.screenerRows === processedT.length
+  && (!indexFile || reconciliation.exported.indexEntries === processedT.length)
+  && reconciliation.aliases.indexed.length === multi.reduce((n, u) => n + classes(u).length, 0);
+const securities = reconciliation.securities.processed;
 const report = {
   dataset: dir, date: today,
   universe: universe ? { registered: universe.count, expected: universe.expected, counts: universe.counts } : null,
-  companies: companies.length, securities, screenerRows: screener.rows.length,
+  companies: companies.length, securities, screenerRows: screener.rows.length, reconciliation, reconciled,
   financialGroups: Object.fromEntries((['bank', 'insurer', 'broker'] as const).map((g) => [g, companies.filter((c) => groupOf(c) === g).length])),
   fields: fieldRows,
   effectiveTaxRate: taxKnown.length ? { companies: taxKnown.length, available: taxAvail,
@@ -224,10 +272,21 @@ const report = {
 const L: string[] = [];
 L.push(`dataset ${dir}  (as of ${today})`);
 if (report.universe) L.push(`universe: ${report.universe.registered} registered, ${report.universe.expected} expected; ${JSON.stringify(report.universe.counts)}`);
+if (universe) {
+  const R = reconciliation;
+  L.push(`reconciliation: ${reconciled ? 'BALANCED' : 'DOES NOT BALANCE'}`,
+    `  registry ${R.registry} companies = ${Object.entries(R.byOutcome).map(([k, v]) => `${v} ${k}`).join(' + ')}; status ${JSON.stringify(R.byStatus)}`,
+    `  securities: ${R.securities.all} registered, ${R.securities.active} active, ${R.securities.processed} processed (companies + share-class aliases)`,
+    `  aliases: ${R.aliases.registered.join(', ') || 'none'}; indexed ${R.aliases.indexed.length}`,
+    `  from the S&P source: ${R.sp500.companies} companies, ${R.sp500.securities} securities`,
+    `  quarantined: ${R.quarantined.join(', ') || 'none'}`,
+    `  exported: ${R.exported.companyFiles} company files, ${R.exported.screenerRows} Screener rows, ${R.exported.indexEntries} index entries`,
+    ...Object.entries(R.excluded).map(([k, v]) => `  ${k}: ${v.length ? v.join(', ') : 'none'}`));
+}
 L.push(`companies ${companies.length}, securities ${securities}, screener rows ${screener.rows.length}; banks ${report.financialGroups.bank}, insurers ${report.financialGroups.insurer}, brokers ${report.financialGroups.broker}`);
-L.push('', 'field                      eligible  available        stale  not reported  incomplete   n/a');
+L.push('', 'field                      eligible  available        stale  not reported  incomplete  unresolved   n/a');
 for (const r of fieldRows) {
-  L.push(`  ${r.field.padEnd(24)} ${String(r.eligible).padStart(6)}  ${String(r.available).padStart(5)} ${pct(r.available, r.eligible).padStart(6)}  ${String(r.stale).padStart(5)}  ${String(r.missing).padStart(8)}  ${String(r.incomplete).padStart(10)}  ${String(r.notApplicable).padStart(6)}`);
+  L.push(`  ${r.field.padEnd(24)} ${String(r.eligible).padStart(6)}  ${String(r.available).padStart(5)} ${pct(r.available, r.eligible).padStart(6)}  ${String(r.stale).padStart(5)}  ${String(r.missing).padStart(8)}  ${String(r.incomplete).padStart(10)}  ${String(r.unresolved).padStart(10)}  ${String(r.notApplicable).padStart(6)}`);
 }
 if (report.effectiveTaxRate) {
   const e = report.effectiveTaxRate;
@@ -247,3 +306,5 @@ L.push(`SIC major groups represented: ${sicGroups.size}`);
 L.push(`size: total ${(size.totalBytes / 1024).toFixed(0)} KB; screener ${(size.screenerBytes / 1024).toFixed(0)} KB (gzip ${(size.screenerGzipBytes / 1024).toFixed(0)} KB, parse ${size.screenerParseMs} ms); company file mean ${(size.companyMeanBytes / 1024).toFixed(1)} KB, max ${(size.companyMaxBytes / 1024).toFixed(1)} KB; index ${size.indexBytes ? (size.indexBytes / 1024).toFixed(1) + ' KB' : 'n/a'}`);
 console.log(L.join('\n'));
 if (jsonOut) writeFileSync(jsonOut, JSON.stringify(report, null, 2));
+// A dataset whose counts do not reconcile is reported, and the exit code says so.
+if (universe && !reconciled) process.exitCode = 1;

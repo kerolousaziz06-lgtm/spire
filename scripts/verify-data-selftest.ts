@@ -21,7 +21,7 @@ import { expectedChecks, validate, type Dataset, type Row } from './verify/data-
 import { blankFlows, CASES, dataset, REF, registryOf, UNIVERSE, type Lifecycle } from './verify/fixture-dataset';
 import { mapCompany, type FactRow } from '../api/_lib/mapCompany';
 
-const MIN_ASSERTIONS = 88;
+const MIN_ASSERTIONS = 92;
 // An exception means verification did not run, not that it passed or failed.
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
@@ -170,6 +170,16 @@ for (const [what, ruleName, breakIt] of faults) {
   const noRow = blank(); noRow.screener.rows = noRow.screener.rows.filter((r) => r.ticker !== 'DDD');
   say('C9: the same company with no Screener row is refused (the old Screener filter)',
     run(noRow).failed.has('the Screener, company files and index hold exactly the processed companies'));
+  // Resolver rule 7: a contradicted revenue mapping is withheld as
+  // 'unresolved' -- a stated code, not a gap the gate tolerates silently.
+  const unres = () => dataset((rows) => { const r = rows.find((x) => x.ticker === 'DDD')!; blankFlows(r);
+    r.input_status = { ...(r.input_status as object), revenue: 'unresolved' }; });
+  const okU = run(unres());
+  say('rule 7: revenue withheld as "unresolved" (contradicted mapping) passes as a stated reason', okU.s.exitCode === EXIT_PASS);
+  if (okU.s.failed) for (const f of okU.s.failures) console.log(`          ${f.name}`);
+  const badU = dataset((rows) => { const r = rows.find((x) => x.ticker === 'DDD')!; blankFlows(r);
+    r.input_status = { ...(r.input_status as object), revenue: 'unresolved: mapping' }; });
+  say('rule 7: a free-text variant of the code is still refused', run(badU).s.exitCode === EXIT_FAIL);
 }
 {
   const { s } = run(dataset(), { cases: [] });
@@ -222,6 +232,11 @@ h.section('1b. universe lifecycle and quarantine');
   say('a single missing ticker mapping is quarantined; the rest publish', passes(one)); show(one);
   const three = runL({ F001: q(), F002: q('retrieval_failed', 'SEC returned nothing'), F003: q('incomplete_history', 'shell') }, 150);
   say('three held back of 155 (at the 2% ceiling) publishes', passes(three)); show(three);
+  const c8 = runL({ F001: q('truncated_history', 'periodic report 0000000001-26-000003 has no facts'),
+    F002: q('history_unverified', 'cited accession not filed by this company') }, 150);
+  say('C8: truncated_history and history_unverified are recognised quarantine reasons', passes(c8)); show(c8);
+  say('C8: ...and they count against the 2% ceiling like any other',
+    runL({ F001: q('truncated_history', 'x'), F002: q('history_unverified', 'y'), F003: q(), F004: q() }, 150).failed.has(UNIV.ceiling));
   const four = runL({ F001: q(), F002: q(), F003: q(), F004: q() }, 150);
   say('four held back of 155 exceeds the ceiling and is refused', four.failed.has(UNIV.ceiling));
   const inv = runL({ F001: q(), F002: q(), F003: q(),
