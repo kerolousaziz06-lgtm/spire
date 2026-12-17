@@ -65,8 +65,8 @@ import { TransactionForm } from '../src/components/accounting/TransactionForm';
 import { BalanceSheet, CashFlowStatement, IncomeStatement } from '../src/components/accounting/Statements';
 
 // 5D: 241. 5E.2: + legacy fingerprint (1) + section Q persistence v2 (28, then + 2 for the migration corpus) + Tier 1 fixture (3) + section R templates and Tier 1 experience (32).
-// 5E.3: + Tier 2 fixture, coverage and Lantern cost flows (7) + section S Tier 2 experience and schema 3 (26). Was 307.
-const MIN_ASSERTIONS = 340;
+// 5E.3: + Tier 2 fixture, coverage and Lantern cost flows (7) + section S Tier 2 experience and schema 3 (26, then + 2 for the schema 2 migration corpus). Was 307.
+const MIN_ASSERTIONS = 342;
 const LAB_LEGACY_DIGEST = 'dc2e8ee2f67a8d7bb3bfaabbb495ceefd6fbb1c56e6f4966ceb068b6f8088fc9';
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
@@ -1299,6 +1299,48 @@ h.section('S  Tier 2 experience and schema 3 (5E.3)');
     st.getItem(K.v2Document) === v2Text && st.getItem(K.v2DocumentBackup) === v2Text && JSON.parse(st.getItem(K.document) ?? '{}').labSchema === 3);
   say('…reloading reads schema 3 directly', (() => { const m2 = loadLabDocument(st, DEFAULT_LAB_DOCUMENT); return m2.source === 'v3' && same(m2.doc, TIER1); })());
   say('migrateV2toV3 is pure: equal content, a new object, input unchanged', json(migrateV2toV3(TIER1)) === json(TIER1) && migrateV2toV3(TIER1) !== TIER1);
+  // Migration corpus for schema 2 (ROADMAP §3): seeded single-field corruptions of schema 2 documents (the Tier 1 fixture
+  // and the Ridgeline template), stored exactly as a Phase 5E.2 build wrote them. Through the storage path each gives
+  // the schema 2 reader's document with an identical report, or the same refusal with the original and a backup kept;
+  // and the schema 3 reader accepts and refuses exactly what the schema 2 reader does.
+  {
+    const rnd3 = mulberry32(5303);
+    const ridgeline = BUSINESS_TEMPLATES.find((x) => x.id === 'ridgelineConsulting')!.document;
+    let migrated = 0, refused = 0, pathMismatch = 0, readerMismatch = 0;
+    for (const [base, n] of [[TIER1, 600], [ridgeline, 300]] as const) {
+      const paths: (string | number)[][] = [];
+      const walk = (v: unknown, p: (string | number)[]) => {
+        if (v && typeof v === 'object') for (const [k, c] of Object.entries(v)) walk(c, [...p, Array.isArray(v) ? Number(k) : k]);
+        else paths.push(p);
+      };
+      walk(JSON.parse(JSON.stringify(base)), []);
+      const junk = [null, -1, 0, 1, 1.5, 1e300, '', 'x', true, [], {}, 'cash', 'debit', 'paid', 'lifo', 'units'];
+      for (let i = 0; i < n; i++) {
+        const x = JSON.parse(JSON.stringify(base));
+        const p = paths[Math.floor(rnd3() * paths.length)];
+        let o = x; for (const k of p.slice(0, -1)) o = o[k];
+        o[p[p.length - 1]] = junk[Math.floor(rnd3() * junk.length)];
+        const text = JSON.stringify({ labSchema: 2, data: x });
+        const store = new Mem3();
+        store.m.set(K.v2Document, text);
+        const viaStorage = loadLabDocument(store, DEFAULT_LAB_DOCUMENT);
+        const r2 = reviveLabDocument(JSON.parse(text).data, 2);
+        const r3 = reviveLabDocument(JSON.parse(text).data, 3);
+        if ((r2 === null) !== (r3 === null) || (r2 && r3 && json(r2) !== json(r3))) readerMismatch++;
+        if (r2 === null) {
+          refused++;
+          if (viaStorage.source !== 'unreadable' || viaStorage.doc !== DEFAULT_LAB_DOCUMENT || store.getItem(K.v2Document) !== text || store.getItem(K.v2DocumentBackup) !== text) pathMismatch++;
+        } else {
+          migrated++;
+          if (viaStorage.source !== 'migrated' || !same(viaStorage.doc, r2) || store.getItem(K.v2Document) !== text) pathMismatch++;
+        }
+      }
+    }
+    console.log(`    schema 2 migration corpus: ${migrated} migrated, ${refused} refused by the schema 2 reader`);
+    say('900 seeded corruptions stored as schema 2: the storage path gives the identical document and report, or the same refusal with the original and a backup kept',
+      pathMismatch === 0 && migrated > 50 && refused > 300, `${pathMismatch} mismatches`);
+    say('the schema 3 reader accepts and refuses exactly what the schema 2 reader does on that corpus', readerMismatch === 0, `${readerMismatch} mismatches`);
+  }
   const bad2 = new Mem3();
   const tampered = JSON.stringify({ labSchema: 2, data: { ...TIER1, transactions: [{ id: 'a', kind: 'returnSale', saleId: 'x', units: 1, refund: 0 }] } });
   bad2.m.set(K.v2Document, tampered);
