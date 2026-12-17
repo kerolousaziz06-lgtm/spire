@@ -33,6 +33,7 @@ import { TransactionForm } from '../components/accounting/TransactionForm';
 import { BalanceSheet, CashFlowStatement, IncomeStatement, type CashMethod, type StatementView } from '../components/accounting/Statements';
 import { AssumptionsPanel, ChangeSummary, ConceptsPanel, History, JournalPanel, RecordsPanel, VerificationPanel, type StatementId } from '../components/accounting/LabPanels';
 import { ExperimentWorkspace } from '../components/accounting/ExperimentWorkspace';
+import { AnalysisWorkspace } from '../components/accounting/AnalysisWorkspace';
 import { Explain } from '../components/learn/Explain';
 import { CONCEPTS } from '../lib/learn/concepts';
 import { explainCashMethods } from '../lib/learn/accounting';
@@ -100,6 +101,7 @@ export function AccountingLab({ session, onSession, scenarios, onScenarios, drop
   const [banner, setBanner] = useState<Banner>(null);
   const [scenariosOpen, setScenariosOpen] = useState(false);
   const [experimentsOpen, setExperimentsOpen] = useState(false);
+  const [analysisOpen, setAnalysisOpen] = useState(false);
   const [experimentId, setExperimentId] = useState<string | null>(null);
   const [experimentNote, setExperimentNote] = useState<string | null>(null);
   const [prefill, setPrefill] = useState<{ kind: TransactionKind; values: FormValues; n: number } | null>(null);
@@ -270,6 +272,7 @@ export function AccountingLab({ session, onSession, scenarios, onScenarios, drop
           <div className="al-toolgroup" role="group" aria-label="Explore">
             <button type="button" className="al-btn" aria-expanded={experimentsOpen} aria-controls="al-experiments" onClick={() => setExperimentsOpen((o) => !o)}>Experiments</button>
             <button type="button" className="al-btn" aria-expanded={scenariosOpen} aria-controls="al-scenarios" onClick={() => setScenariosOpen((o) => !o)}>Scenarios{scenarios.length ? ` (${scenarios.length})` : ''}</button>
+            <button type="button" className="al-btn" aria-expanded={analysisOpen} aria-controls="al-analysis" onClick={() => setAnalysisOpen((o) => !o)}>Analysis</button>
           </div>
           <div className="al-toolgroup" role="group" aria-label="Reference">
             <button type="button" className="al-btn" aria-expanded={panel === 'concepts'} aria-controls="al-panel" onClick={() => setPanel(panel === 'concepts' ? null : 'concepts')}>Concepts</button>
@@ -343,6 +346,12 @@ export function AccountingLab({ session, onSession, scenarios, onScenarios, drop
               onStart: startExperiment, onLeave: () => { setExperimentId(null); setExperimentNote(null); setPrefill(null); }, onFill: fill,
             }}
           />
+        </section>
+      )}
+
+      {analysisOpen && (
+        <section id="al-analysis" className="al-card al-xw-card" aria-labelledby="al-fa-title">
+          <AnalysisWorkspace doc={doc} run={run} scenarios={scenarios} experimentPrefs={experimentPrefs} selectedStep={selected === null ? null : Math.min(selected, n)} onClose={() => setAnalysisOpen(false)} />
         </section>
       )}
 

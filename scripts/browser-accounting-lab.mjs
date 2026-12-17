@@ -686,9 +686,9 @@ try {
   await tabTo('Journal');
   check('the supporting card is labelled as supporting information and holds only records and verification', (await page.$eval('.al-details', (e) => e.getAttribute('aria-label'))) === 'Supporting information' && !(await text('.al-details')).includes('Concepts'));
 
-  // Explore controls: the Explore group holds only the working Experiments and Scenarios buttons.
+  // Explore controls: the Explore group holds only working buttons. 5E.4B adds Analysis (was: Experiments, Scenarios).
   const explore = await page.$$eval('[role=group][aria-label="Explore"] button', (xs) => xs.map((x) => x.textContent.replace(/\s*\(\d+\)/, '').trim()));
-  check('the Explore group holds only working controls (Experiments, Scenarios)', JSON.stringify(explore) === JSON.stringify(['Experiments', 'Scenarios']), explore.join(' | '));
+  check('the Explore group holds only working controls (Experiments, Scenarios, Analysis)', JSON.stringify(explore) === JSON.stringify(['Experiments', 'Scenarios', 'Analysis']), explore.join(' | '));
   check('no control in the header is disabled-looking placeholder text', !(await text('.al-header')).toLowerCase().includes('coming soon'));
 
   // Layouts: 1280×800 and 390 wide, with the opening editor open.
@@ -808,7 +808,7 @@ try {
   // 4. The old details are separated by purpose.
   const groups = await page.$$eval('.al-toolbar [role=group]', (gs) => gs.map((g) => `${g.getAttribute('aria-label')}: ${[...g.querySelectorAll('button')].map((b) => b.textContent.replace(/\s*\(\d+\)/, '').trim()).join(' / ')}`));
   check('the header groups are your changes, the business (opening position and templates, assumptions), explore and reference (concepts)',
-    JSON.stringify(groups) === JSON.stringify(['Your changes: Undo / Redo / Reset to opening', 'Business: Opening position and templates / Assumptions', 'Explore: Experiments / Scenarios', 'Reference: Concepts']), groups.join(' | '));
+    JSON.stringify(groups) === JSON.stringify(['Your changes: Undo / Redo / Reset to opening', 'Business: Opening position and templates / Assumptions', 'Explore: Experiments / Scenarios / Analysis', 'Reference: Concepts']), groups.join(' | '));
   await tabTo('Opening position');
   check('opening position and templates open as business setup: the panel holds the template list and the editor', (await text('#al-panel')).includes('Lantern Books') && !!(await page.$('#al-panel .al-opening')));
   await tabTo('Assumptions');
@@ -977,6 +977,104 @@ try {
   check('the guided walk-throughs of 5D stay one choice away', !!(await page.$$eval('.al-xw-nav button', (xs) => xs.some((x) => x.textContent.trim() === 'Guided walk-throughs'))));
   await clickButton('Close experiments');
   check('Close experiments leaves the business as it was', !(await page.$('.al-xw')) && (await historyCount()) === xwHistory && (await status()) === xwStatus);
+
+  // ---- Phase 5E.4B: the financial analysis workspace (ACCOUNTING_LAB_SPEC §20). The figures themselves are checked by
+  // hand in verify:accounting-lab section U; here the page must show them consistently, read only, by keyboard and at 390.
+  log('Phase 5E.4B: financial analysis');
+  const money = (t) => { const m = t.replace(/\s+/g, '').match(/([+−-]?)\$([\d,]+\.\d\d)/); return m ? (m[1] === '' || m[1] === '+' ? 1 : -1) * Math.round(Number(m[2].replace(/,/g, '')) * 100) : NaN; };
+  // A known activity first: an expense of 2,000 paid in cash, so net income and cash both move.
+  await step('an expense for the analysis', async () => { await kind('payOperatingExpense'); await type('Expense paid', 2000); });
+  const faHistory = await historyCount();
+  const faStatus = await status();
+  await toTop();
+  await page.click('button[aria-controls="al-analysis"]');
+  await page.waitForSelector('#al-analysis .al-fa');
+  check('Analysis opens a distinct read-only workspace on observations, comparing the opening with now',
+    (await text('#al-fa-title')) === 'Financial analysis' && (await text('#al-analysis .al-summary')).includes('Read only:')
+    && (await page.$eval('#al-fa-panel', (e) => e.dataset.view)) === 'observations' && /Compared with: the opening position\. Current: now/.test(await text('.al-fa-scope')), await text('.al-fa-scope'));
+  const cards = await page.$$eval('#al-fa-panel > .al-fa-findings > .al-fa-finding', (xs) => xs.map((x) => ({ parts: [...x.querySelectorAll('.al-fa-part')].map((p) => p.dataset.kind), open: !!x.querySelector('details[open]') })));
+  check('…at most three observations first, each starting with what the figures show, their figures behind a closed disclosure',
+    cards.length >= 1 && cards.length <= 3 && cards.every((c) => c.parts[0] === 'observation' && !c.open), JSON.stringify(cards));
+  // Tabs by keyboard: ArrowRight moves to Drivers and focuses it; End goes to Compare; Home back to Observations.
+  await page.focus('#al-fa-tab-observations');
+  await page.keyboard.press('ArrowRight');
+  check('the views are tabs: ArrowRight selects and focuses Drivers',
+    (await page.$eval('#al-fa-panel', (e) => e.dataset.view)) === 'drivers' && (await page.evaluate(() => document.activeElement?.id)) === 'al-fa-tab-drivers'
+    && (await page.$eval('#al-fa-tab-drivers', (e) => e.getAttribute('aria-selected'))) === 'true');
+  const drv = await page.evaluate(() => ({
+    headline: document.querySelector('.al-fa-headline')?.textContent ?? '',
+    bars: [...document.querySelectorAll('.al-fa-bar:not(.is-other) .al-fa-barvalue')].map((x) => x.textContent),
+    other: document.querySelector('.al-fa-bar.is-other .al-fa-barvalue')?.textContent ?? null,
+    closure: document.querySelector('.al-fa-closure')?.className ?? '',
+  }));
+  const change = money(drv.headline.split('change')[1] ?? '');
+  const barSum = [...drv.bars, ...(drv.other ? [drv.other] : [])].reduce((t, x) => t + money(x), 0);
+  check('Drivers: the contribution bars for net income add up to the change in the headline (the 2,000 expense among them), and the closure line says so',
+    drv.bars.length > 0 && change < 0 && barSum === change && drv.closure.includes('is-ok'), `${barSum} vs ${change}: ${JSON.stringify(drv)}`);
+  await page.select('.al-fa-controls select', 'cash');
+  const cashHead = await text('.al-fa-headline');
+  check('…choosing cash re-attributes the change to the transactions that moved cash', cashHead.startsWith('Cash:') && (await page.$eval('.al-fa-closure', (e) => e.className)).includes('is-ok'), cashHead);
+  await page.focus('#al-fa-tab-drivers');
+  await page.keyboard.press('ArrowRight');
+  await page.waitForSelector('#al-fa-panel[data-view="ratios"]');
+  const ratioRows = await page.$$eval('.al-fa-table tbody tr', (xs) => xs.map((x) => x.dataset.metric));
+  const ratioText = await page.$eval('.al-fa-table', (e) => e.textContent);
+  check('Ratios: profitability first, each with its formula and basis, no rating, verdict or guideline', ratioRows.includes('grossMargin') && ratioRows.includes('roeAverage')
+    && !/healthy|verdict|rating:|guideline/i.test(ratioText), `${ratioRows.join(' ')} ${(ratioText.match(/.{30}(healthy|verdict|rating:|guideline).{30}/i) ?? [''])[0]}`);
+  await page.click('.al-fa-groups button[data-group="liquidity"]');
+  await page.waitForSelector('.al-fa-table tr[data-metric="currentRatio"]');
+  const crBtn = await page.$('.al-fa-table tr[data-metric="currentRatio"] .al-linkbtn');
+  await crBtn.click();
+  await page.waitForSelector('.al-fa-decomp');
+  const dec = await page.evaluate(() => {
+    const row = (r) => document.querySelector(`.al-fa-dtable tr[data-row="${r}"] td`)?.textContent ?? null;
+    return { r0: row('r0'), n: row('numerator'), d: row('denominator'), total: row('total'), r1: row('r1'), refused: document.querySelector('.al-fa-decomp .al-note--warn')?.textContent ?? null };
+  });
+  const ratioNum = (x) => Number((x ?? '').replace(/[×+]/g, '').replace('−', '-'));
+  check('…Explain the change on the current ratio: either a split whose two effects add to the total, or a refusal in words (no current liabilities at the opening)',
+    dec.refused ? /not defined|Not split/.test(dec.refused) : Math.abs(ratioNum(dec.n) + ratioNum(dec.d) - ratioNum(dec.total)) <= 0.011 && Math.abs(ratioNum(dec.r1) - ratioNum(dec.r0) - ratioNum(dec.total)) <= 0.011, JSON.stringify(dec));
+  await page.focus('#al-fa-tab-ratios');
+  await page.keyboard.press('ArrowRight');
+  await page.waitForSelector('#al-fa-panel[data-view="bridges"]');
+  const bridgeIds = await page.$$eval('.al-fa-groups button[data-bridge]', (xs) => xs.map((x) => x.dataset.bridge));
+  const bridgeBad = [];
+  for (const id of bridgeIds) {
+    await page.click(`.al-fa-groups button[data-bridge="${id}"]`);
+    await page.waitForSelector(`table.al-fa-bridge[data-bridge="${id}"]`);
+    const b = await page.evaluate(() => ({
+      start: document.querySelector('.al-fa-bridge tr[data-row="start"] td')?.textContent ?? '',
+      lines: [...document.querySelectorAll('.al-fa-bridge tr[data-row="line"] td:nth-of-type(1)')].map((x) => x.textContent),
+      end: document.querySelector('.al-fa-bridge tr[data-row="end"] td')?.textContent ?? '',
+      ok: document.querySelector('.al-fa-closure')?.classList.contains('is-ok'),
+    }));
+    if (id === 'netIncomeByTransaction') { if (!b.ok) bridgeBad.push(id); continue; }
+    if (!b.ok || money(b.start) + b.lines.reduce((t, x) => t + money(x), 0) !== money(b.end)) bridgeBad.push(`${id}: ${JSON.stringify(b)}`);
+  }
+  check(`Bridges: all ${bridgeIds.length} reconcile on the page, start plus each line equals the end`, bridgeIds.length === 6 && bridgeBad.length === 0, bridgeBad.join(' | '));
+  await page.focus('#al-fa-tab-bridges');
+  await page.keyboard.press('End');
+  await page.waitForSelector('#al-fa-panel[data-view="compare"]');
+  const cmp = await page.evaluate(() => ({ scope: document.querySelector('#al-fa-panel .al-fa-scope')?.textContent ?? '', kind: document.querySelector('#al-fa-panel .al-xw-kind')?.textContent ?? '', rows: document.querySelectorAll('#al-fa-panel .al-fa-table tbody tr').length, warn: document.querySelector('#al-fa-panel .al-note--warn')?.textContent ?? null }));
+  check('Compare: End reaches the last tab; two experiment columns with a named baseline, the kind of difference stated, the main metrics side by side',
+    (await page.evaluate(() => document.activeElement?.id)) === 'al-fa-tab-compare' && (cmp.warn !== null || (/^Baseline: /.test(cmp.scope) && cmp.kind.length > 0 && cmp.rows > 0)), JSON.stringify(cmp));
+  const radios = await page.$$('#al-fa-panel input[name="al-fa-source"]');
+  await radios[1].click();
+  const scen = await page.evaluate(() => ({ scope: document.querySelector('#al-fa-panel .al-fa-scope')?.textContent ?? '', warn: document.querySelector('#al-fa-panel .al-note--warn')?.textContent ?? null, select: !!document.querySelector('#al-fa-panel select') }));
+  check('…your business against a saved scenario: compared with the scenario as baseline, or a plain note when none is saved', (scen.warn !== null && /scenario/i.test(scen.warn)) || /^Baseline: /.test(scen.scope), JSON.stringify(scen));
+  check('looking through every view recorded nothing and changed nothing', (await historyCount()) === faHistory && (await status()) === faStatus);
+  await page.focus('#al-fa-tab-compare');
+  await page.keyboard.press('Home');
+  await shot('20-analysis-1440');
+  await page.setViewport({ width: 390, height: 844 });
+  await new Promise((r) => setTimeout(r, 200));
+  check('at 390 the analysis does not scroll the page sideways', (await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)) <= 1);
+  await page.focus('#al-fa-tab-observations');
+  await page.keyboard.press('ArrowRight');
+  check('…and at 390 the drivers view does not either', (await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)) <= 1);
+  await shot('21-analysis-390');
+  await page.setViewport({ width: 1440, height: 900 });
+  await clickButton('Close analysis');
+  check('Close analysis leaves the business as it was', !(await page.$('#al-analysis')) && (await historyCount()) === faHistory && (await status()) === faStatus);
 
   // 8. MonteVue: expanding the retirement simulator must not stretch the correlation matrix or the frontier.
   log('D14 corrective pass: MonteVue layout coupling');

@@ -1188,7 +1188,7 @@ See REMEDIATION_PLAN Phase 7 backlog, "Found in the D14 passes". In short: the p
 
 ## 19. Phase 5E.4A: accounting experiments (as built)
 
-Phase 5E.4 was split in two at approval: **5E.4A accounting experiments** (this section) and **5E.4B financial analysis** (ANALYSIS_SPEC §3: metrics, attribution, bridges, evidence prompts), which has not started. 5E.4A builds the experiment framework of ANALYSIS_SPEC §2 and six of its experiments. It adds no transaction kind, invariant or engine rule. Storage schema is unchanged (3). Spire teaches through curiosity here too: there is no course, exercise, score or required order, and every experiment is optional.
+Phase 5E.4 was split in two at approval: **5E.4A accounting experiments** (this section) and **5E.4B financial analysis** (ANALYSIS_SPEC §3: metrics, attribution, bridges, evidence prompts), built afterwards and recorded in §20. 5E.4A builds the experiment framework of ANALYSIS_SPEC §2 and six of its experiments. It adds no transaction kind, invariant or engine rule. Storage schema is unchanged (3). Spire teaches through curiosity here too: there is no course, exercise, score or required order, and every experiment is optional.
 
 ### 19.1 Where it lives
 
@@ -1259,4 +1259,129 @@ Alternative settings asserted include: inventory at −20% (1,400 / 1,350 / 1,30
 - Experiments are single period. Multi-year depreciation, tax depreciation and deferred tax wait for 5E.5 and later.
 - Periodic inventory variants are not shown.
 - Applying an idea experiment replaces the business (undoable, asked first) instead of adding its transactions to the student's business.
-- No metrics, ratios beyond debt to equity, attribution or bridges: those are 5E.4B.
+- No metrics, ratios beyond debt to equity, attribution or bridges: those are 5E.4B (§20).
+
+## 20. Phase 5E.4B: financial analysis (as built)
+
+The second half of Phase 5E.4. It implements ANALYSIS_SPEC §3 for a single period: metrics, transaction attribution, ratio decomposition, bridges, interpretation rules and evidence prompts, plus analysis of experiment columns and saved scenarios. It adds no transaction kind, invariant, engine rule or storage key; `LAB_SCHEMA_VERSION` stays 3. The analysis is read only: it never commits, saves, applies or writes storage. The aim is to help a student see what happened, which recorded transactions contributed, and what further information a responsible reading would need. It offers no health score, rating, recommendation or causal claim.
+
+### 20.1 Where it lives
+
+| Part | File |
+|---|---|
+| Metrics, attribution, decomposition, bridges, rules, comparisons (pure, no React, no storage) | `src/lib/accountingLab/financialAnalysis.ts` |
+| Workspace | `src/components/accounting/AnalysisWorkspace.tsx`, opened by the Explore group's new **Analysis** button (the place §17.6 reserved), in a card like the experiments workspace |
+| Wiring | `src/modules/AccountingLab.tsx` (passes the document, its run, saved scenarios, the experiment choices and the transaction selected in the list; nothing is passed back) |
+
+### 20.2 Metrics
+
+- **Adapter.** `labCompanyInput(report)` maps an engine report onto Vantage's `CompanyInput`: debt = notes payable (current + noncurrent); interest expense = the `interestExpense` line; capex = cash spent on equipment, land and intangibles; depreciation and amortization from the indirect method's noncash lines; market fields (price, shares, market cap) are null. **Deviation:** amounts stay in cents, not dollars as ANALYSIS_SPEC §3.1 wrote. Every ratio is unit-free and no money figure is read from Vantage, so a conversion would add rounding for nothing.
+- **Reused from Vantage:** the formulas and value states (available, not defined, not meaningful, not available) of `assessProfitability`, `assessLiquidity`, `assessLeverage` and `assessEfficiency`, and their reasons (for example the negative-equity reason). **Not reused:** `health`, `verdict`, guideline bands and Vantage's "meaning" texts, which judge. The Lab metric type has no field for them.
+- **Lab overrides.** Interest coverage with debt and no interest recorded is *not defined* with a Lab reason (no interest expense has been recorded, for example a loan at 0% or interest not yet accrued) instead of Vantage's "check the figure".
+- **14 ratios** with an explicit numerator and denominator (`RATIOS`): gross, operating and net margin; return on assets and on equity on the balance at this point; current, quick and cash ratio; debt to equity and to assets; interest coverage; free cash flow margin; cash conversion; asset turnover. At every point of the benchmark business Vantage's value equals numerator ÷ denominator exactly (asserted), so a decomposition explains the very ratio shown.
+- **Average-balance variants:** return on assets, return on equity and asset turnover over the average of the opening and this point (not meaningful when either equity is zero or negative). **Money measures:** working capital, operating cash flow, free cash flow.
+- **Basis on every row:** flow since the opening, flow ÷ balance at this point, flow ÷ average balance, or balance ÷ balance. The single-period note (`PERIOD_NOTE`) says flows run from the opening to the chosen point and are not annualized.
+- **Excluded, with reasons** (`EXCLUDED_METRICS`): market multiples (no market price), return on invested capital (needs a tax-rate assumption on operating income), days measures (the Lab has no dates; ANALYSIS_SPEC leaves them to a dated mode), growth and trends (one period), health scores, credit ratings and the Altman Z-score, and industry benchmarks (the businesses are fictional).
+
+### 20.3 Hand derivations (benchmark business)
+
+The simple company (100,000 of shares, cash) with income tax at 25%: #1 borrow 40,000 noncurrent at 10%; #2 equipment 48,000 cash, 4 years, no salvage; #3 inventory 30,000 on account; #4 credit sale 50,000, cost 20,000; #5 collect 35,000; #6 pay supplier 18,000; #7 12 months of depreciation (12,000); #8 12 months of interest accrued (4,000); #9 operating expense 6,000; #10 dividend 3,000 declared; #11 income tax paid 1,000.
+
+| Figure | Value |
+|---|---|
+| Revenue, gross profit, operating income | 50,000; 30,000; 12,000 |
+| Interest, pre-tax income, tax, net income | 4,000; 8,000; 2,000; 6,000 |
+| Cash, receivables, inventory, equipment net | 102,000; 15,000; 10,000; 36,000 |
+| Assets = liabilities + equity | 163,000 = 60,000 (payables 12,000, interest 4,000, tax 1,000, dividends 3,000, notes 40,000) + 103,000 |
+| Current assets, current liabilities, working capital | 127,000; 20,000; 107,000 |
+| Operating, investing, financing cash flow | +10,000 (receipts 35,000, suppliers −18,000, expenses −6,000, tax −1,000); −48,000; +40,000 |
+| Margins | 60%, 24%, 12% |
+| Current, quick, cash ratio | 6.35, 5.85, 5.10 |
+| Debt to equity, to assets; coverage | 0.3883, 24.54%, 3.00 |
+| ROA, ROE (ending); average variants | 3.681%, 5.825%; 4.563% on 131,500, 5.911% on 101,500 |
+| Free cash flow, its margin; cash conversion; turnover | −38,000, −76%; 1.667; 0.3067 (0.3802 on average assets) |
+
+At the opening margins, coverage, cash conversion and the current ratio (no current liabilities) are not defined.
+
+### 20.4 Attribution
+
+- `attribute(run, from, to, read)` returns, for an explicit baseline point `from` and current point `to`, the start and end values and one contribution per recorded transaction in between: the change in the figure from the state before it to the state after it, as the engine reports them. Contributions sum exactly (integer cents) to end − start. `validRange` refuses a baseline after the current point, a point beyond the last transaction, or a non-integer point, in words.
+- `FIGURES` lists 21 figures: revenue, gross profit, operating and pre-tax income, net income, interest expense, debt, income tax expense and payable; cash and the three cash flow totals; total assets, liabilities and equity, retained earnings, working capital, receivables, inventory and payables.
+- **Engine-generated tax.** Only the engine posts income tax (`system:income-tax`), recalculated after every transaction. For each step the analysis reports the part of the contribution that comes from that recalculation (`taxPart` = ± the change in income tax expense), so "the sale added 22,500 to net income: 30,000 from the transaction, −7,500 from income tax recalculated after it". For figures where tax is mixed with other lines the part is not split, and the screen says the figure can include the tax entry.
+- **Benchmark:** net income by step: the sale +22,500 (tax −7,500), depreciation −9,000 (+3,000), interest −3,000 (+1,000), the expense −4,500 (+1,500), the rest zero. Cash by step: +40,000, −48,000, 0, 0, +35,000, −18,000, 0, 0, −6,000, 0, −1,000; the tax entry never moves cash.
+- **Identity, not cause.** `identityAt` shows each step's change in assets equals the change in liabilities plus equity. The Drivers view's "Accounting effect, not cause" note says a contribution is the transaction's accounting effect on the figure, not an economic cause or a judgement of the decision.
+- On screen (Drivers): the figure and the transaction (starting on the transaction selected in the Lab's list), a headline with start, end and change, the selected transaction's contribution and the cumulative change since the baseline, bars for the eight largest contributions and one bar for the rest, and a closure line ("the contributions add up exactly to the reported change"). Bars show size and direction only; a rise is not coloured as good.
+
+### 20.5 Ratio decomposition
+
+- Numerator first, as ANALYSIS_SPEC §3.4: ΔR = (N₁ − N₀) / D₀ + N₁ (1/D₁ − 1/D₀). The screen shows the original ratio, the numerator effect, the denominator effect, the total and the updated ratio, each with its arithmetic, and which transactions moved the numerator and the denominator. `DECOMPOSITION_NOTE` says the order is numerator first and that the other order gives different terms with the same total.
+- **Refused, in words**, when the ratio is not available at either point (with Vantage's reason: zero revenue, negative equity…), when a denominator is zero at either point, or when it changes sign between them.
+- Spec example: 100,000/50,000 → 120,000/80,000 splits into +0.40 and −0.90, total −0.50. Benchmark: current ratio after #3 (122,000 / 30,000 = 4.07) to now (6.35): numerator +0.1667, denominator +2.1167, total +2.2833.
+- **Order dependence** is also shown as a sequence (`sequentialRatio`): the ratio after each recorded transaction in order; refused if the ratio does not exist at any point of the sequence.
+
+### 20.6 Bridges
+
+All bridges are computed from the engine's statements at the two points and reconcile exactly; `reconciles` is start + Σ rows = end, and each ends on the statement's own figure.
+
+| Bridge | Rows | Benchmark |
+|---|---|---|
+| Opening to closing cash | changes in each direct operating, investing and financing line | 100,000 → 102,000 |
+| Net income to operating cash flow | change in net income, noncash adjustments, working capital lines | 6,000 → 10,000 (+12,000 depreciation, −15,000 receivables, −10,000 inventory, +12,000 payables, +4,000 interest payable, +1,000 tax payable) |
+| Opening to closing equity | shares issued, treasury stock (bought and reissued, net of paid-in capital from treasury sales), net income (after the engine's tax), dividends declared, treasury reissuances charged to retained earnings | 100,000 + 6,000 − 3,000 = 103,000; buy back 10,000 then reissue cost 4,000 for 3,000 and cost 2,000 for 3,000: 100,000 → 96,000 with a 1,000 charge to retained earnings |
+| Retained earnings | net income, dividends, treasury charges, ending on the retained earnings statement | |
+| Working capital | each current account (liabilities with the opposite sign) | 100,000 → 107,000 |
+| Net income by transaction | each step's contribution, largest first, with its tax part | +22,500, −9,000, −4,500, −3,000 |
+
+### 20.7 Interpretation
+
+Rules are deterministic and evaluated between the two points (`findings`). Each finding has a title, a priority and parts of four kinds, shown with these labels:
+
+- **What the figures show** (observation): only figures the finding cites (asserted: every amount in an observation is a cited figure or the sum of two).
+- **Accounting relationship**: how the figures relate in the accounts ("Receivables increased and absorbed operating cash: …").
+- **A possible reading**: hedged, never presented as fact.
+- **What the Lab cannot tell you** (the evidence prompts of ANALYSIS_SPEC §3.6): the information a responsible reading would need, which the Lab does not model (collection, demand, prices, terms, later periods).
+
+| Rule | Fires when |
+|---|---|
+| Cash below zero | closing cash < 0 and every check holds ("not an accounting error") |
+| Equity below zero | total equity < 0 |
+| Profit without operating cash | net income rose and operating cash flow fell below zero; names the two largest working capital absorbers |
+| A net loss | net income < 0; names the largest expenses |
+| Interest not covered | interest rose and operating income did not cover it ("did not cover", a fact; serviceability is not forecast) |
+| Dividends above net income | dividends declared exceed net income; retained earnings fell |
+| Financing above operations | financing cash flow > 0, operating cash flow ≠ 0 and financing > operating |
+| Receivables rose | net receivables rose (mentions the allowance as the student's estimate when there is one); collection is named as not modelled |
+| Inventory rose | inventory rose; whether, when and at what price it will be sold is not modelled |
+| Cash ahead of revenue | contract liabilities or deposits rose |
+| Tax expense and tax paid differ | income tax expense > 0 and ≠ tax paid (the payable named; the tax called simplified) |
+| Noncash expenses | depreciation, amortization or impairment reduced profit without cash |
+| Profit and cash over the period | any activity: net income, the change in cash by activity, and the largest items between net income and operating cash flow |
+
+The Observations view shows the three highest-priority findings, the rest behind "More observations (n)", and "What this analysis does not provide" (the excluded measures). No text uses the banned list (`ANALYSIS_BANNED`: healthy, unhealthy, strong, weak, safe, risky, bankrupt, buy, sell, always, never, better, worse, good, bad, improve, optimal, best, worst, distress, fail, danger, red flag), none treats a higher margin, lower debt or higher return as desirable, and none quotes an industry average or benchmark; asserted over every finding of the seeded businesses and every metric reason. The rules infer nothing about customers, lenders or managers: "receivables increased and absorbed operating cash", never "customers are in financial difficulty".
+
+### 20.8 Experiments and scenarios
+
+- **Experiment columns** (`experimentColumnsComparison`): the baseline and any other column of an experiment that builds alternative columns (the catalogue entries with an apply mode; their comparison-only columns included), using the assumptions and the baseline last chosen in Experiments; the baseline is named. The comparison states its kind of change (`COMPARISON_NOTE`): activity, measurement, counterfactual (labelled "comparison only, not GAAP") or payment timing. Comparison-only columns are previews built by the experiment framework; they are never posted through the ordinary posting methods and the analysis cannot apply them.
+- **Saved scenarios** (`scenarioComparison`): your business against a saved scenario, the scenario as the baseline by default; the note names the shared transactions and a branch's origin, says when the two are identical, and calls a difference *measurement* only when the transactions and opening are the same and the settings differ, otherwise *activity*.
+- On screen (Compare): metrics side by side with the change (the main nine, "Show all metrics" for the rest) and a decomposition of any ratio between the two columns. Benchmark: FIFO against LIFO in the inventory experiment, gross margin 1,400 ÷ 3,000 against 1,300 ÷ 3,000, all of the −3.33 points from the numerator.
+
+### 20.9 Interface
+
+- One card, one view at a time under a tab bar that does not move: Observations (default), Drivers, Ratios, Bridges, Compare. Tabs are a `tablist` with arrow keys, Home and End. The baseline and current point are two selects above the views (not in Compare), stated in a status line ("Compared with: the opening position. Current: now (after #11).").
+- Ratios are grouped (profitability; liquidity and working capital; leverage; cash flow; efficiency), one group at a time; "Explain the change" opens the decomposition under the table. Bridges are one at a time behind chips.
+- Evidence (figures behind a finding, the transactions behind a decomposition, the sequence) is behind closed disclosures. No animation, no new library; existing tokens only. At 390px the page does not scroll sideways.
+
+### 20.10 Verification
+
+- `verify:accounting-lab`: 483 assertions (minimum 483, was 417). Section U (66): every ratio and money measure of §20.3 by hand; display and basis; no rating fields; Vantage's value = numerator ÷ denominator at every point; value states at the opening, with negative equity, a loss, negative cash and a loan without interest; the excluded list; the adapter; attribution by step for net income (with tax parts) and cash; an explicit baseline; invalid ranges; the identity at every step; attribution closure for all 21 figures over 129 seeded ranges of 43 businesses (seed 5406) and the tax part = the change in pre-tax income; the spec example and the benchmark decomposition; every refusal (opening, zero revenue, negative equity, a denominator crossing zero, a denominator at exactly zero); closure over 1,000+ seeded ratio changes; the sequence; each bridge by hand, treasury stock, the reconciles flag, 800+ seeded bridges reconciling and ending on the statements; every rule firing and not firing, priority order, the baseline changing what fires, traceability of every observation amount, the four kinds, banned words and benchmark wording; experiment and scenario comparisons (baseline, kind of change, comparison-only standing, decomposition between columns, shared transactions, origin, identical copies); 300 seeded analyses of every kind over a deep-frozen session (with undo and redo), frozen scenarios and frozen experiment choices, leaving all unchanged; source checks that the analysis never commits, posts, saves, applies or touches storage; the rendered workspace and the Explore button.
+- `browser:accounting-lab`: 234 checks (was 220). New: Analysis opens read only on observations with the baseline named; at most three findings, each starting with an observation, evidence closed; tabs by arrow keys, Home and End with focus; Drivers bars add up to the headline change after a recorded 2,000 expense, and cash re-attributes; ratios with formulas and no ratings; Explain the change on the current ratio (split closes, or refused in words); all six bridges reconcile on the page; Compare for experiment columns and for a saved scenario (or a plain note when none); nothing recorded or changed; no sideways scroll at 390 (observations and drivers); Close analysis. The Explore group checks now expect Experiments, Scenarios, Analysis.
+- Other suites unchanged and passing (all thirteen `verify:*`), `tsc -b` and the production build.
+- **Mutation checks** (each applied to the working copy, run, and restored; all caught): the denominator effect using N₀; the tax part's sign reversed; the sign-crossing refusal removed; the zero-denominator refusal at the current point removed (caught after a direct assertion was added); "profit without cash" bounds loosened; "financing above operations" without its operating-cash guard (caught after an assertion was added); `reconciles` made constant (caught after an independent closure check was added); the treasury reissuance row dropped; the updated ratio on the old denominator.
+
+### 20.11 Limitations
+
+- Single period: no trends, growth, days measures or annualization; the average-balance variants average two points only.
+- Attribution is by recorded order; a transaction's contribution depends on what came before it (for example the tax recalculated after it). Decomposition is numerator first; the other order gives different terms.
+- The rules are a fixed list and say nothing about the businesses' circumstances; the "What the Lab cannot tell you" parts name what is missing rather than supply it.
+- Compare reads the experiment's last chosen assumptions; it does not let the student change them in the analysis (that is Experiments' job).
+- Days measures, a dated mode, multi-period analysis and economics integration are not started (5E.5 and later).

@@ -70,13 +70,21 @@ import {
   type Column, type ExperimentContext, type ExperimentId, type ExperimentPrefs, type Preview, type VariableSpec,
 } from '../src/lib/accountingLab';
 import { ExperimentWorkspace } from '../src/components/accounting/ExperimentWorkspace';
+import { AnalysisWorkspace } from '../src/components/accounting/AnalysisWorkspace';
+import { NEGATIVE_EQUITY_REASON } from '../src/lib/analysis';
+import {
+  ANALYSIS_BANNED, BRIDGES, COMPARISON_NOTE, DECOMPOSITION_NOTE, EXCLUDED_METRICS, FIGURES, IDENTITY_NOTE, PERIOD_NOTE, RATIOS,
+  attributeFigure, bridge, decompose, experimentColumnsComparison, findings, identityAt, labCompanyInput, labMetrics, ratioSpec, reportAt,
+  scenarioComparison, sequentialRatio, splitRatio, validRange, type Comparison, type Finding, type LabMetric,
+} from '../src/lib/accountingLab';
 
 // 5D: 241. 5E.2: + legacy fingerprint (1) + section Q persistence v2 (28, then + 2 for the migration corpus) + Tier 1 fixture (3) + section R templates and Tier 1 experience (32).
 // 5E.3: + Tier 2 fixture, coverage and Lantern cost flows (7) + section S Tier 2 experience and schema 3 (26, then + 2 for the schema 2 migration corpus). Was 307.
 // D14: + 1 (the form check split into areas and their activities; the old check kept in a comment).
 // D14 corrective pass: + 2 (the journal entry is shown by default; three summaries; the two disclosures), 345 in all.
 // 5E.4A: + section T accounting experiments (72), 417 in all. Was 345.
-const MIN_ASSERTIONS = 417;
+// 5E.4B: + section U financial analysis (66), 483 in all. Was 417.
+const MIN_ASSERTIONS = 483;
 const LAB_LEGACY_DIGEST = 'dc2e8ee2f67a8d7bb3bfaabbb495ceefd6fbb1c56e6f4966ceb068b6f8088fc9';
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
@@ -1825,6 +1833,364 @@ h.section('T  accounting experiments (5E.4A)');
   const ws = readFileSync('src/components/accounting/ExperimentWorkspace.tsx', 'utf8');
   say('the framework never commits, saves, or touches storage; the workspace never records a transaction or a scenario itself',
     !/\bcommit\(|saveScenario\(|localStorage|onSession/.test(fw) && !/\bcommit\(|addTransaction|replaceTransaction|saveScenario\(|localStorage/.test(ws));
+}
+
+// ------------------------------------------------------------------
+// U  financial analysis (Phase 5E.4B; ANALYSIS_SPEC §3; ACCOUNTING_LAB_SPEC §20).
+// Hand derivations are in ACCOUNTING_LAB_SPEC §20.3. Amounts below are in dollars unless noted.
+console.log('U  financial analysis (5E.4B)');
+h.section('U  financial analysis (5E.4B)');
+{
+  const usd = (d: number) => Math.round(d * 100);
+  const close = (x: number | null, y: number, tol = 1e-12) => x !== null && Math.abs(x - y) <= tol * Math.max(1, Math.abs(y));
+  const metric = (ms: LabMetric[], k: string) => ms.find((m) => m.key === k)!;
+
+  // The benchmark business: the simple company (100,000 of shares) with income tax at 25%.
+  let B: LabDocument = withTax(SIMPLE_DOCUMENT);
+  B = add(B, 'borrow', { amount: 40000, classification: 'noncurrent', annualRate: 0.1 });                                  // #1
+  B = add(B, 'purchaseEquipment', { cost: 48000, salvage: 0, usefulLifeYears: 4, method: 'straightLine', payment: 'cash' }); // #2
+  B = add(B, 'purchaseInventory', { cost: 30000, payment: 'account' });                                                      // #3
+  B = add(B, 'sale', { price: 50000, costOfGoods: 20000, payment: 'credit' });                                               // #4
+  B = add(B, 'collectReceivable', { amount: 35000 });                                                                        // #5
+  B = add(B, 'paySupplier', { amount: 18000 });                                                                              // #6
+  B = add(B, 'depreciate', { assetId: 't2', months: 12 });                                                                   // #7
+  B = add(B, 'accrueInterest', { loanId: 't1', principal: 40000, months: 12, settlement: 'accrued' });                       // #8
+  B = add(B, 'payOperatingExpense', { amount: 6000 });                                                                       // #9
+  B = add(B, 'dividend', { amount: 3000, settlement: 'declared' });                                                          // #10
+  B = add(B, 'payIncomeTax', { amount: 1000 });                                                                              // #11
+  const BR = runOf(B);
+  const bEnd = reportAt(BR, 11), bOpen = reportAt(BR, 0);
+  say('the benchmark business matches the hand derivation: net income 6,000, cash 102,000, assets 163,000 = liabilities 60,000 + equity 103,000',
+    bEnd.incomeStatement.netIncome === usd(6000) && bEnd.cashFlow.closingCash === usd(102000) && bEnd.balanceSheet.totalAssets === usd(163000)
+    && bEnd.balanceSheet.totalLiabilities === usd(60000) && bEnd.balanceSheet.totalEquity === usd(103000));
+
+  // ---- metrics
+  const M = labMetrics(bEnd, bOpen);
+  const expected: Record<string, number> = {
+    grossMargin: 30000 / 50000, operatingMargin: 12000 / 50000, netMargin: 6000 / 50000, roa: 6000 / 163000, roe: 6000 / 103000,
+    currentRatio: 127000 / 20000, quickRatio: 117000 / 20000, cashRatio: 102000 / 20000, debtToEquity: 40000 / 103000, debtToAssets: 40000 / 163000,
+    interestCoverage: 12000 / 4000, fcfMargin: (10000 - 48000) / 50000, cashConversion: 10000 / 6000, assetTurnover: 50000 / 163000,
+    roaAverage: 6000 / 131500, roeAverage: 6000 / 101500, assetTurnoverAverage: 50000 / 131500,
+  };
+  const bad = Object.entries(expected).filter(([k, v]) => !(metric(M, k).state === 'available' && close(metric(M, k).value, v))).map(([k]) => `${k}=${metric(M, k).value}`);
+  say('every ratio of the benchmark business equals its hand-derived value (margins 60% / 24% / 12%, current 6.35, quick 5.85, cash 5.10, D/E 0.3883, coverage 3.00, averages on 131,500 and 101,500)', bad.length === 0, bad.join(' '));
+  say('…working capital 107,000, operating cash flow 10,000 and free cash flow −38,000, in cents',
+    metric(M, 'workingCapital').value === usd(107000) && metric(M, 'operatingCashFlow').value === usd(10000) && metric(M, 'freeCashFlow').value === usd(-38000));
+  say('…displayed as Vantage writes them (60.0%, 6.35×), and labelled with their basis: flow, balance at this point, or the average of the opening and this point',
+    metric(M, 'grossMargin').display === '60.0%' && metric(M, 'currentRatio').display === '6.35×' && metric(M, 'roeAverage').basis === 'flowOverAverage' && metric(M, 'roe').basis === 'flowOverEnding' && metric(M, 'currentRatio').basis === 'endingOverEnding');
+  say('no metric carries a rating, a verdict or a guideline: the Lab metric has no such field',
+    M.every((m) => !('health' in m) && !('verdict' in m)) && !/\b(health|verdict|bands)\??\s*:/.test(readFileSync('src/lib/accountingLab/financialAnalysis.ts', 'utf8')));
+  // The Vantage formulas are reused: at every point of the benchmark, Vantage's value is exactly numerator ÷ denominator.
+  let mismatch = '';
+  for (let k = 0; k <= 11; k++) {
+    const r = reportAt(BR, k), ms = labMetrics(r, bOpen);
+    for (const spec of RATIOS) {
+      const m = metric(ms, spec.key);
+      if (m.state === 'available' && m.value !== spec.numerator.read(r) / spec.denominator.read(r)) mismatch += `${spec.key}@${k} `;
+    }
+  }
+  say('the reused Vantage formulas agree with the Lab’s numerator and denominator at every point (so decomposition explains the same ratio)', mismatch === '', mismatch);
+  const MO = labMetrics(bOpen, bOpen);
+  say('at the opening (no activity) margins, interest coverage and cash conversion are not defined, and the current ratio has no current liabilities',
+    ['grossMargin', 'operatingMargin', 'netMargin', 'fcfMargin', 'cashConversion', 'currentRatio', 'interestCoverage'].every((k) => metric(MO, k).state === 'nd')
+    && metric(MO, 'grossMargin').reason === 'Revenue is zero, so a margin is not defined.' && metric(MO, 'roe').value === 0);
+  // Value states the Lab produces.
+  let neg: LabDocument = SIMPLE_DOCUMENT;
+  neg = add(neg, 'purchaseInventory', { cost: 30000, payment: 'account' });
+  neg = add(neg, 'payOperatingExpense', { amount: 120000 });
+  const NR = runOf(neg), negM = labMetrics(reportAt(NR, 2), reportAt(NR, 0));
+  say('negative equity (−20,000): return on equity and debt to equity are not meaningful, with Vantage’s reason; the average-equity return too',
+    metric(negM, 'roe').state === 'nm' && metric(negM, 'roe').reason === NEGATIVE_EQUITY_REASON && metric(negM, 'debtToEquity').state === 'nm' && metric(negM, 'roeAverage').state === 'nm');
+  say('…a loss makes cash conversion not meaningful; negative cash still gives a cash ratio (−20,000 ÷ 30,000 = −0.67), stated, not rated',
+    metric(negM, 'cashConversion').state === 'nm' && close(metric(negM, 'cashRatio').value, -2 / 3) && metric(negM, 'netMargin').state === 'nd');
+  const zeroRate = add(SIMPLE_DOCUMENT, 'borrow', { amount: 10000, classification: 'noncurrent', annualRate: 0 });
+  const zm = labMetrics(runOf(zeroRate).final.report, runOf(zeroRate).initial.report);
+  say('a loan with no interest recorded: coverage is not defined, with the Lab’s reason instead of Vantage’s “check the figure”',
+    metric(zm, 'interestCoverage').state === 'nd' && /No interest expense has been recorded/.test(metric(zm, 'interestCoverage').reason ?? '') && !/check the figure/.test(metric(zm, 'interestCoverage').reason ?? ''));
+  say('the excluded measures are listed with reasons: multiples (no market), ROIC (tax assumption), days (no dates), growth, scores, industry benchmarks',
+    EXCLUDED_METRICS.length === 6 && ['multiples', 'invested capital', 'Days', 'Growth', 'scores', 'benchmarks'].every((w) => EXCLUDED_METRICS.some((x) => x.label.includes(w))));
+  const adapter = labCompanyInput(bEnd);
+  say('the adapter maps the report to Vantage’s input in cents, with debt as notes payable, capex as cash spent on equipment, and no market fields',
+    adapter.totalDebt === usd(40000) && adapter.capex === usd(48000) && adapter.inventory === usd(10000) && adapter.interestExpense === usd(4000)
+    && adapter.depreciationAmortization === usd(12000) && adapter.sharePrice === null && adapter.sharesOutstanding === null);
+
+  // ---- attribution
+  const niAtt = attributeFigure(BR, 0, 11, 'netIncome');
+  say('net income by step: the sale +22,500, depreciation −9,000, interest −3,000, the expense −4,500, each after tax; the rest zero',
+    json(niAtt.steps.map((s) => s.change)) === json([0, 0, 0, 22500, 0, 0, -9000, -3000, -4500, 0, 0].map(usd)));
+  say('…the part from the engine’s income tax entry is shown with the transaction that caused it (−7,500, +3,000, +1,000, +1,500)',
+    json(niAtt.steps.map((s) => s.taxPart)) === json([0, 0, 0, -7500, 0, 0, 3000, 1000, 1500, 0, 0].map(usd)));
+  const cashAtt = attributeFigure(BR, 0, 11, 'cash');
+  say('cash by step: +40,000, −48,000, 0, 0, +35,000, −18,000, 0, 0, −6,000, 0, −1,000; the tax entry never moves cash',
+    json(cashAtt.steps.map((s) => s.change)) === json([40000, -48000, 0, 0, 35000, -18000, 0, 0, -6000, 0, -1000].map(usd)) && cashAtt.steps.every((s) => s.taxPart === 0));
+  const part = attributeFigure(BR, 3, 9, 'netIncome');
+  say('from an explicit baseline (after #3) to #9: start 0, end 6,000, only steps #4 to #9 counted',
+    part.start === 0 && part.end === usd(6000) && json(part.steps.map((s) => s.step)) === json([4, 5, 6, 7, 8, 9]));
+  say('…an invalid range is refused in words (baseline after the current point, beyond the last transaction, not whole)',
+    validRange(11, 5, 3) !== null && validRange(11, 0, 12) !== null && validRange(11, 0.5, 3) !== null && validRange(11, 2, 2) === null);
+  let idOk = true;
+  for (let k = 1; k <= 11; k++) { const x = identityAt(BR, k); if (x.assets !== x.liabilities + x.equity) idOk = false; }
+  say('the accounting identity holds at every step: the change in assets equals the change in liabilities plus equity', idOk);
+
+  // Seeded documents for the closure properties.
+  const KINDS: [TransactionKind, () => FormValues][] = [];
+  const r3 = mulberry32(5406);
+  const amt = (lo: number, hi: number) => Math.round(lo + r3() * (hi - lo));
+  KINDS.push(['sale', () => ({ price: amt(1000, 40000), costOfGoods: amt(0, 900), payment: r3() < 0.5 ? 'credit' : 'cash' })]);
+  KINDS.push(['purchaseInventory', () => ({ cost: amt(500, 20000), payment: r3() < 0.5 ? 'account' : 'cash' })]);
+  KINDS.push(['collectReceivable', () => ({ amount: amt(100, 5000) })]);
+  KINDS.push(['paySupplier', () => ({ amount: amt(100, 5000) })]);
+  KINDS.push(['payOperatingExpense', () => ({ amount: amt(100, 30000) })]);
+  KINDS.push(['borrow', () => ({ amount: amt(1000, 50000), classification: r3() < 0.5 ? 'current' : 'noncurrent', annualRate: 0.07 })]);
+  KINDS.push(['issueEquity', () => ({ amount: amt(1000, 30000) })]);
+  KINDS.push(['purchaseEquipment', () => ({ cost: amt(1000, 40000), salvage: 0, usefulLifeYears: 5, method: 'straightLine', payment: 'cash' })]);
+  KINDS.push(['dividend', () => ({ amount: amt(100, 8000), settlement: r3() < 0.5 ? 'declared' : 'paid' })]);
+  KINDS.push(['repurchaseShares', () => ({ amount: amt(100, 5000) })]);
+  KINDS.push(['payIncomeTax', () => ({ amount: amt(10, 2000) })]);
+  KINDS.push(['receiveAdvance', () => ({ amount: amt(1000, 20000), coverageMonths: 12 })]);
+  const seeded: LabDocument[] = [];
+  for (let s = 0; s < 40; s++) {
+    let doc: LabDocument = r3() < 0.6 ? withTax(SIMPLE_DOCUMENT, 0.21) : SAMPLE_BUSINESS_DOCUMENT;
+    for (let i = 0; i < 14; i++) {
+      const [kind, vals] = KINDS[Math.floor(r3() * KINDS.length)];
+      const res = addTransaction(doc, form(doc, kind, vals()));
+      if (res.ok) doc = res.doc;
+    }
+    seeded.push(doc);
+  }
+  seeded.push(B, neg, TIER2);
+  let closureBad = '', taxBad = '', pairs = 0;
+  for (const doc of seeded) {
+    const run = runOf(doc), n = doc.transactions.length;
+    for (let t = 0; t < 3; t++) {
+      const from = Math.floor(r3() * (n + 1)), to = from + Math.floor(r3() * (n - from + 1));
+      pairs++;
+      for (const f of FIGURES) {
+        const a = attributeFigure(run, from, to, f.key);
+        if (a.start + a.steps.reduce((s, x) => s + x.change, 0) !== a.end) closureBad += `${doc.name}:${f.key}:${from}-${to} `;
+      }
+      const ni = attributeFigure(run, from, to, 'netIncome'), pt = attributeFigure(run, from, to, 'pretaxIncome');
+      if (ni.steps.some((s, i) => s.change - (s.taxPart ?? 0) !== pt.steps[i].change)) taxBad += `${doc.name}:${from}-${to} `;
+    }
+  }
+  say(`attribution closes exactly for all ${FIGURES.length} figures over ${pairs} seeded ranges of ${seeded.length} businesses (seed 5406): baseline + Σ steps = current, to the cent`, closureBad === '', closureBad.slice(0, 200));
+  say('…and for net income, each step less its tax part is exactly the step’s change in pre-tax income', taxBad === '', taxBad.slice(0, 200));
+
+  // ---- ratio decomposition
+  const ex = splitRatio(100000, 50000, 120000, 80000);
+  say('the specification’s example: 2.00 → 1.50 splits into a numerator effect of +0.40 and a denominator effect of −0.90 (total −0.50)',
+    close(ex.numeratorEffect, 0.4) && close(ex.denominatorEffect, -0.9) && close(ex.total, -0.5) && close(ex.numeratorEffect + ex.denominatorEffect, ex.total));
+  const cr = ratioSpec('currentRatio')!;
+  const dec = decompose(cr, reportAt(BR, 3), bEnd, bOpen, bOpen);
+  say('the current ratio from #3 (122,000 ÷ 30,000 = 4.07) to now (6.35): numerator +0.1667, denominator +2.1167, total +2.2833',
+    dec.ok && close(dec.r0, 122000 / 30000) && close(dec.r1, 6.35) && close(dec.numeratorEffect, 5000 / 30000) && close(dec.denominatorEffect, 127000 * (1 / 20000 - 1 / 30000)) && close(dec.numeratorEffect + dec.denominatorEffect, dec.total));
+  const decOpen = decompose(cr, bOpen, bEnd, bOpen, bOpen), decMargin = decompose(ratioSpec('netMargin')!, bOpen, bEnd, bOpen, bOpen);
+  say('no decomposition from the opening: no current liabilities there, and no revenue for a margin (each refused in words)',
+    !decOpen.ok && /not defined/.test(decOpen.reason) && !decMargin.ok && /Revenue is zero/.test(decMargin.reason));
+  const decNeg = decompose(ratioSpec('roe')!, reportAt(NR, 0), reportAt(NR, 2), reportAt(NR, 0), reportAt(NR, 0));
+  say('…none across negative equity (return on equity is not meaningful at the current point)', !decNeg.ok && /not meaningful/.test(decNeg.reason));
+  const flip = decompose({ ...cr, denominator: { label: 'Cash', read: (r: Report) => r.cashFlow.closingCash } }, reportAt(NR, 0), reportAt(NR, 2), reportAt(NR, 0), reportAt(NR, 0));
+  const flip2 = decompose({ ...cr, denominator: { label: 'Cash', read: (r: Report) => r.cashFlow.closingCash } }, reportAt(NR, 1), reportAt(NR, 2), reportAt(NR, 0), reportAt(NR, 0));
+  say('…and none when the denominator changes sign between the two points, even if each ratio exists',
+    (!flip.ok && /changes sign/.test(flip.reason)) || (!flip2.ok && /changes sign/.test(flip2.reason)), json([flip, flip2]));
+  const toZero = runOf(add(SIMPLE_DOCUMENT, 'purchaseEquipment', { cost: 100000, salvage: 0, usefulLifeYears: 5, method: 'straightLine', payment: 'cash' }));
+  const zeroD = decompose({ ...ratioSpec('debtToAssets')!, denominator: { label: 'Cash', read: (r: Report) => r.cashFlow.closingCash } }, reportAt(toZero, 0), reportAt(toZero, 1), reportAt(toZero, 0), reportAt(toZero, 0));
+  say('…and none when the denominator is zero at the current point (all cash spent on equipment), whatever the ratio’s own state says',
+    !zeroD.ok && /is zero at one of the two points/.test(zeroD.reason), json(zeroD));
+  let decBad = '', decN = 0;
+  for (const doc of seeded) {
+    const run = runOf(doc), n = doc.transactions.length, op = reportAt(run, 0);
+    for (let t = 0; t < 3; t++) {
+      const from = Math.floor(r3() * (n + 1)), to = Math.floor(r3() * (n + 1));
+      for (const spec of RATIOS) {
+        const d = decompose(spec, reportAt(run, from), reportAt(run, to), op, op);
+        if (!d.ok) continue;
+        decN++;
+        const scale = Math.max(1, Math.abs(d.r0), Math.abs(d.r1));
+        if (Math.abs(d.numeratorEffect + d.denominatorEffect - d.total) > 1e-9 * scale || Math.abs(d.total - (d.r1 - d.r0)) > 1e-12 * scale) decBad += `${spec.key} `;
+      }
+    }
+  }
+  say(`decomposition closes on ${decN} seeded ratio changes: numerator effect + denominator effect = updated − original`, decN > 300 && decBad === '', `${decN} ${decBad.slice(0, 200)}`);
+  const seq = sequentialRatio(BR, 3, 11, cr);
+  say('the order-dependent sequence (recorded order) adds up to the same total, and is refused where the ratio does not exist (from the opening)',
+    seq.ok && close(seq.points.reduce((s, p) => s + p.change, 0), 6.35 - 122000 / 30000, 1e-9) && !sequentialRatio(BR, 0, 11, cr).ok);
+  say('the decomposition states its order and that the other order gives different terms', /Numerator first/.test(DECOMPOSITION_NOTE) && /different terms/.test(DECOMPOSITION_NOTE));
+
+  // ---- bridges
+  const bc = bridge(BR, 0, 11, 'cash');
+  say('cash bridge: 100,000 + receipts 35,000 − suppliers 18,000 − expenses 6,000 − tax 1,000 − equipment 48,000 + borrowing 40,000 = 102,000',
+    bc.reconciles && bc.start === usd(100000) && bc.end === usd(102000) && json(bc.rows.map((r) => r.amount).sort((p, q) => p - q)) === json([-48000, -18000, -6000, -1000, 35000, 40000].map(usd)));
+  const bn = bridge(BR, 0, 11, 'netIncomeToOperatingCash');
+  say('net income to operating cash: 6,000 + depreciation 12,000 − receivables 15,000 − inventory 10,000 + payables 12,000 + interest payable 4,000 + tax payable 1,000 = 10,000',
+    bn.reconciles && bn.start === usd(6000) && bn.end === usd(10000) && json(bn.rows.map((r) => r.amount).sort((p, q) => p - q)) === json([-15000, -10000, 1000, 4000, 12000, 12000].map(usd)));
+  const be = bridge(BR, 0, 11, 'equity');
+  say('equity bridge: 100,000 + net income 6,000 − dividends 3,000 = 103,000 (no shares or treasury stock moved)',
+    be.reconciles && be.start === usd(100000) && be.end === usd(103000) && json(be.rows.map((r) => r.amount)) === json([6000, -3000].map(usd)));
+  const bw = bridge(BR, 0, 11, 'workingCapital');
+  say('working capital bridge: 100,000 → 107,000 by account (cash +2,000, receivables +15,000, inventory +10,000, payables −12,000, interest −4,000, tax −1,000, dividends −3,000)',
+    bw.reconciles && bw.start === usd(100000) && bw.end === usd(107000) && json(bw.rows.map((r) => r.amount).sort((p, q) => p - q)) === json([-12000, -4000, -3000, -1000, 2000, 10000, 15000].map(usd)));
+  const bt = bridge(BR, 0, 11, 'netIncomeByTransaction');
+  say('net income by transaction, largest first: #4 +22,500, #7 −9,000, #9 −4,500, #8 −3,000, each with its tax part',
+    bt.reconciles && json(bt.rows.map((r) => [r.step, r.amount])) === json([[4, usd(22500)], [7, usd(-9000)], [9, usd(-4500)], [8, usd(-3000)]]) && bt.rows[0].taxPart === usd(-7500));
+  let tr: LabDocument = SIMPLE_DOCUMENT;
+  tr = add(tr, 'repurchaseShares', { amount: 10000 });
+  tr = add(tr, 'reissueTreasuryShares', { cost: 4000, proceeds: 3000 });
+  tr = add(tr, 'reissueTreasuryShares', { cost: 2000, proceeds: 3000 });
+  const bTr = bridge(runOf(tr), 0, 3, 'equity');
+  const trRow = (s: string) => bTr.rows.find((r) => r.label.startsWith(s))?.amount;
+  say('treasury stock in the equity bridge: bought 10,000, reissued below cost (1,000 charged to retained earnings) and above cost: 100,000 → 96,000',
+    bTr.reconciles && bTr.end === usd(96000) && trRow('Treasury stock') === usd(-3000) && trRow('Treasury shares reissued below cost') === usd(-1000), json(bTr.rows));
+  let bridgeBad = '', bridgeN = 0;
+  for (const doc of [...seeded, tr, TIER1, RICH]) {
+    const run = runOf(doc), n = doc.transactions.length;
+    for (let t = 0; t < 3; t++) {
+      const from = Math.floor(r3() * (n + 1)), to = from + Math.floor(r3() * (n - from + 1));
+      for (const b of BRIDGES) { bridgeN++; const x = bridge(run, from, to, b.id); if (!x.reconciles || x.start + x.rows.reduce((t, r) => t + r.amount, 0) !== x.end) bridgeBad += `${doc.name}:${b.id}:${from}-${to} `; }
+    }
+  }
+  say('a bridge’s own “reconciles” flag is the sum, not a constant: an equity bridge with its dividend row removed would not close',
+    (() => { const x = bridge(BR, 0, 11, 'equity'); return x.start + x.rows.slice(0, -1).reduce((t, r) => t + r.amount, 0) !== x.end && x.reconciles && /reconciles: start \+ sum === end/.test(readFileSync('src/lib/accountingLab/financialAnalysis.ts', 'utf8')); })());
+  say(`all six bridges reconcile exactly in ${bridgeN} seeded cases, including opening equity adjustments (the sample business) and Tier 1 and 2 activity`, bridgeBad === '', bridgeBad.slice(0, 200));
+  let stmtBad = '';
+  for (const doc of seeded) {
+    const run = runOf(doc), n = doc.transactions.length, end = reportAt(run, n);
+    if (bridge(run, 0, n, 'cash').end !== end.cashFlow.closingCash || bridge(run, 0, n, 'equity').end !== end.balanceSheet.totalEquity
+      || bridge(run, 0, n, 'retainedEarnings').end !== end.retainedEarnings.closing || bridge(run, 0, n, 'netIncomeToOperatingCash').end !== end.cashFlow.operatingIndirect.total) stmtBad += doc.name;
+  }
+  say('…and each bridge ends on the statement’s own figure (closing cash, total equity, closing retained earnings, operating cash flow)', stmtBad === '');
+
+  // ---- interpretation
+  const fx = (doc: LabDocument, from = 0, to = doc.transactions.length) => { const run = runOf(doc); return findings({ a: reportAt(run, from), b: reportAt(run, to), opening: reportAt(run, 0) }); };
+  const ids = (fs: Finding[]) => fs.map((f) => f.id);
+  const fB = fx(B);
+  say('the benchmark business: financing above operations, receivables and inventory rose, tax partly unpaid, depreciation, and profit and cash, in priority order',
+    json(ids(fB)) === json(['financingOverOperations', 'receivablesRose', 'inventoryRose', 'taxTiming', 'noncashExpenses', 'profitAndCash']), json(ids(fB)));
+  const recv = fB.find((f) => f.id === 'receivablesRose')!;
+  say('“Receivables increased and absorbed operating cash”: the relationship is stated; collection is named as something the Lab does not model; no claim about the customers',
+    recv.parts.some((p) => p.kind === 'relationship' && p.text.startsWith('Receivables increased and absorbed operating cash')) && recv.parts.some((p) => p.kind === 'needed' && /does not model/.test(p.text))
+    && !fB.some((f) => f.parts.some((p) => /customers are|financially|insolven|unable to pay/i.test(p.text))));
+  const tx = fB.find((f) => f.id === 'taxTiming')!;
+  say('tax: expense 2,000 and paid 1,000; the 1,000 unpaid is payable, and the tax is called simplified', tx.parts[0].text === 'Income tax expense was $2,000.00; taxes paid were $1,000.00.' && /\$1,000\.00 not yet paid/.test(tx.parts[1].text) && /simplified/.test(tx.parts[2].text));
+  let p1: LabDocument = SIMPLE_DOCUMENT;
+  p1 = add(p1, 'purchaseInventory', { cost: 6000, payment: 'cash' });
+  p1 = add(p1, 'sale', { price: 10000, costOfGoods: 6000, payment: 'credit' });
+  const fP = fx(p1), pw = fP.find((f) => f.id === 'profitWithoutCash');
+  say('profit of 4,000 with 6,000 of operating cash used: the rule fires and names receivables (10,000) as the largest absorber',
+    !!pw && pw.parts[0].text === 'Net income was $4,000.00 while operating activities used $6,000.00.' && pw.parts[1].text === 'Receivables increased by $10,000.00 and absorbed that much operating cash.');
+  say('…but not where operating cash is positive (the benchmark), nor for a loss', !ids(fB).includes('profitWithoutCash') && !ids(fx(neg)).includes('profitWithoutCash'));
+  const fN = fx(neg);
+  say('cash −20,000 with every check holding: negative cash (not an accounting error), negative equity and a net loss, first',
+    json(ids(fN).slice(0, 3)) === json(['negativeCash', 'negativeEquity', 'netLoss']) && /not an accounting error/.test(fN[0].parts[1].text));
+  let ic: LabDocument = SIMPLE_DOCUMENT;
+  ic = add(ic, 'borrow', { amount: 100000, classification: 'noncurrent', annualRate: 0.1 });
+  ic = add(ic, 'accrueInterest', { loanId: 't1', principal: 100000, months: 12, settlement: 'accrued' });
+  const fI = fx(ic).find((f) => f.id === 'interestNotCovered');
+  say('operating income 0 against interest 10,000: “did not cover”, a fact; serviceability is named as unknown, not predicted',
+    !!fI && fI.parts[0].text === 'Operating income of $0.00 did not cover interest expense of $10,000.00.' && /does not forecast/.test(fI.parts[2].text) && !ids(fB).includes('interestNotCovered'));
+  const dv = add(SIMPLE_DOCUMENT, 'dividend', { amount: 5000, settlement: 'declared' });
+  const fD = fx(dv).find((f) => f.id === 'dividendsOverIncome');
+  say('dividends of 5,000 with no net income: retained earnings fell 5,000; the benchmark (3,000 against 6,000) does not fire',
+    !!fD && fD.parts[0].text === 'Dividends of $5,000.00 exceeded net income of $0.00; retained earnings fell $5,000.00.' && !ids(fB).includes('dividendsOverIncome'));
+  say('borrowing with no operating cash flow (0) is not called “financing above operations”: there is nothing to compare with',
+    !ids(fx(add(SIMPLE_DOCUMENT, 'borrow', { amount: 10000, classification: 'noncurrent', annualRate: 0.05 }))).includes('financingOverOperations'));
+  const adv = add(SIMPLE_DOCUMENT, 'receiveAdvance', { amount: 12000, coverageMonths: 12 });
+  say('cash received in advance (12,000): a liability, operating cash up without profit', ids(fx(adv)).includes('cashAhead') && !ids(fB).includes('cashAhead'));
+  say('a baseline equal to the current point gives no observation; the opening position of the sample business gives none either', fx(B, 5, 5).length === 0 && fx(SAMPLE_BUSINESS_DOCUMENT).length === 0);
+  const fRange = fx(B, 5, 11);
+  say('observations follow the chosen baseline: from #5 receivables fell, so “receivables rose” does not fire there', !ids(fRange).includes('receivablesRose') && ids(fB).includes('receivablesRose'));
+  // Traceability and wording over every finding produced above and over the seeded businesses.
+  const every: Finding[] = [...fB, ...fP, ...fN, ...fx(ic), ...fx(dv), ...fx(adv), ...fRange, ...seeded.flatMap((d) => fx(d))];
+  const amounts = (t: string) => [...t.matchAll(/\$([\d,]+\.\d\d)/g)].map((m) => Math.round(Number(m[1].replace(/,/g, '')) * 100));
+  const untraced = every.filter((f) => f.parts.filter((p) => p.kind === 'observation').some((p) => amounts(p.text).some((x) => !f.cites.some((c) => Math.abs(c.value) === x)
+    && !f.cites.some((c, i) => f.cites.some((e, j) => i !== j && Math.abs(c.value) + Math.abs(e.value) === x)))));
+  say(`every amount in an observation (${every.length} findings) is one of the figures the finding cites`, untraced.length === 0, untraced.map((f) => f.id).join(' '));
+  const kinds = new Set(every.flatMap((f) => f.parts.map((p) => p.kind)));
+  say('findings separate the four kinds: what the figures show, the accounting relationship, a possible reading, what the Lab cannot tell you',
+    ['observation', 'relationship', 'interpretation', 'needed'].every((k) => kinds.has(k as never)) && every.every((f) => f.parts[0].kind === 'observation' && f.cites.length > 0));
+  const texts = [...every.flatMap((f) => [f.title, ...f.parts.map((p) => p.text)]), ...seeded.flatMap((d) => labMetrics(runOf(d).final.report, runOf(d).initial.report).map((m) => m.reason ?? '')),
+    PERIOD_NOTE, IDENTITY_NOTE, DECOMPOSITION_NOTE, ...EXCLUDED_METRICS.map((x) => x.reason), ...Object.values(COMPARISON_NOTE)];
+  const banned = texts.filter((t) => ANALYSIS_BANNED.test(t));
+  say('no analysis text uses a rating, advice or prediction word (healthy, strong, weak, safe, risky, bankrupt, buy, sell, always, never, better, worse, good, bad, distress …)', banned.length === 0, banned.slice(0, 2).join(' | '));
+  say('no text treats a higher margin, lower debt or higher return as desirable, and no benchmark or industry average is quoted',
+    !texts.some((t) => /(higher|lower) (margin|debt|return)s? (is|are|means)|industry average|peer median|above average|below average/i.test(t)));
+
+  // ---- experiments and scenarios
+  const ctxU: ExperimentContext = { doc: B, scenarios: [], compareScenarioId: null };
+  const inv = experimentDefinition('inventory');
+  const cInv = experimentColumnsComparison(inv, valuesFor(inv, ctxU, undefined), ctxU, 'fifo', 'lifo');
+  const gm = (c: Comparison, side: 'baseline' | 'other') => metric(labMetrics(c[side].report, c[side].opening), 'grossMargin').value;
+  say('inventory columns: FIFO is the named baseline, LIFO compared; gross margin 1,400 ÷ 3,000 against 1,300 ÷ 3,000; a measurement difference',
+    cInv.ok && cInv.comparison.baseline.label === 'FIFO' && cInv.comparison.change === 'measurement' && close(gm(cInv.comparison, 'baseline'), 1400 / 3000) && close(gm(cInv.comparison, 'other'), 1300 / 3000));
+  const cl = experimentDefinition('creditLosses');
+  const cCl = experimentColumnsComparison(cl, valuesFor(cl, ctxU, undefined), ctxU, 'allowance', 'directWriteOff');
+  say('credit losses against the direct write-off: a counterfactual comparison, labelled comparison only, its document kept apart from the business',
+    cCl.ok && cCl.comparison.change === 'counterfactual' && cCl.comparison.other.standing === 'comparisonOnly' && /comparison only, not GAAP/.test(cCl.comparison.note) && cCl.comparison.other.doc !== B);
+  const tt = experimentDefinition('taxTiming');
+  const cTt = experimentColumnsComparison(tt, valuesFor(tt, ctxU, undefined), ctxU, 'paidInFull', 'partlyPaid');
+  const cFi = experimentColumnsComparison(experimentDefinition('financing'), valuesFor(experimentDefinition('financing'), ctxU, undefined), ctxU, 'cash', 'borrow');
+  say('tax paid in part is payment timing; borrowing instead of paying cash is real activity', cTt.ok && cTt.comparison.change === 'timing' && cFi.ok && cFi.comparison.change === 'activity');
+  const decInv = cInv.ok ? decompose(ratioSpec('grossMargin')!, cInv.comparison.baseline.report, cInv.comparison.other.report, cInv.comparison.baseline.opening, cInv.comparison.other.opening) : null;
+  say('a ratio difference between two columns decomposes the same way: gross margin −3.33 points, all of it from the numerator (revenue is the same)',
+    !!decInv && decInv.ok && close(decInv.numeratorEffect, -100 / 3000) && close(decInv.denominatorEffect, 0));
+  const scenB = saveScenario([], 'From #3', { ...B, transactions: B.transactions.slice(0, 3) }, 1, 'u1', { name: B.name, step: 3 });
+  const sc = scenarioComparison(B, scenB[0]);
+  say('your business against a saved branch: the scenario is the baseline, they share the first 3 transactions and the origin is named',
+    sc.ok && sc.shared === 3 && sc.comparison.baseline.standing === 'scenario' && sc.comparison.change === 'activity' && /share the first 3 transactions/.test(sc.comparison.note) && /after #3/.test(sc.comparison.note));
+  let units: LabDocument = withTax(SIMPLE_DOCUMENT);
+  units = add(units, 'purchaseInventory', { cost: 1000, units: 100, payment: 'cash' });
+  units = add(units, 'purchaseInventory', { cost: 1200, units: 100, payment: 'cash' });
+  units = add(units, 'sale', { price: 3000, units: 150, payment: 'cash' });
+  const lifoB = saveScenario([], 'LIFO copy', { ...units, settings: { ...units.settings, inventoryCostFlow: 'lifo' } }, 1, 'u2');
+  const scL = scenarioComparison(units, lifoB[0]);
+  const same = scenarioComparison(B, saveScenario([], 'Same', B, 1, 'u3')[0]);
+  say('…the same transactions under another cost flow are a measurement difference; an identical copy is said to be identical',
+    scL.ok && scL.comparison.change === 'measurement' && same.ok && /identical/.test(same.comparison.note));
+  // Property: analysis of every kind, over a deep-frozen session, frozen scenarios and frozen workspace choices, changes nothing.
+  const deepFreezeU = <T,>(x: T): T => { if (x && typeof x === 'object' && !Object.isFrozen(x)) { Object.freeze(x); for (const v of Object.values(x as object)) deepFreezeU(v); } return x; };
+  let us = sessionOf(deepFreezeU(structuredClone(B)));
+  us = commit(us, deepFreezeU(add(us.doc, 'payOperatingExpense', { amount: 100 })));
+  us = commit(us, deepFreezeU(add(us.doc, 'payOperatingExpense', { amount: 200 })));
+  us = undo(us);
+  const frozenU = deepFreezeU(us);
+  const scenU = deepFreezeU([...scenB, ...lifoB]);
+  const prefsU = deepFreezeU({ ...DEFAULT_EXPERIMENT_PREFS, active: 'inventory', baselines: { inventory: 'lifo' } } as ExperimentPrefs);
+  const snapU = json({ frozenU, scenU, prefsU });
+  const r4 = mulberry32(5407);
+  let threwU = '', actsU = 0;
+  try {
+    const run = runOf(frozenU.doc), n = frozenU.doc.transactions.length, ctx: ExperimentContext = { doc: frozenU.doc, scenarios: scenU, compareScenarioId: null };
+    const comparable = EXPERIMENT_CATALOGUE.filter((d) => d.apply !== null);
+    for (let i = 0; i < 300; i++) {
+      const from = Math.floor(r4() * (n + 1)), to = from + Math.floor(r4() * (n - from + 1));
+      const a = reportAt(run, from), b = reportAt(run, to), op = reportAt(run, 0);
+      labMetrics(b, op); findings({ a, b, opening: op });
+      attributeFigure(run, from, to, FIGURES[Math.floor(r4() * FIGURES.length)].key);
+      bridge(run, from, to, BRIDGES[Math.floor(r4() * BRIDGES.length)].id);
+      decompose(RATIOS[Math.floor(r4() * RATIOS.length)], a, b, op, op);
+      const D = comparable[Math.floor(r4() * comparable.length)], vs = D.variants(ctx);
+      if (vs.length > 1) experimentColumnsComparison(D, valuesFor(D, ctx, prefsU.values[D.id]), ctx, vs[0].id, vs[1 + Math.floor(r4() * (vs.length - 1))].id);
+      scenarioComparison(frozenU.doc, scenU[Math.floor(r4() * scenU.length)], r4() < 0.5);
+      actsU++;
+    }
+  } catch (e) { threwU = String(e); }
+  say(`${actsU} seeded analyses (metrics, observations, attribution, bridges, decompositions, experiment and scenario comparisons) leave the session, its undo and redo, the scenarios and the workspace choices exactly as they were`,
+    threwU === '' && json({ frozenU, scenU, prefsU }) === snapU && frozenU.past.length === 1 && frozenU.future.length === 1, threwU);
+  const fa = readFileSync('src/lib/accountingLab/financialAnalysis.ts', 'utf8'), aw = readFileSync('src/components/accounting/AnalysisWorkspace.tsx', 'utf8');
+  say('the analysis never commits, posts, saves, applies or touches storage; comparison-only columns cannot reach the business through it',
+    !/\bcommit\(|addTransaction|replaceTransaction|saveScenario\(|changeSettings\(|decideApply|localStorage|onApply|onSession/.test(fa) && !/\bcommit\(|addTransaction|replaceTransaction|saveScenario\(|changeSettings\(|decideApply|localStorage|onApply|onSession|savePersisted/.test(aw));
+
+  // ---- rendered workspace
+  const awHtml = renderToStaticMarkup(createElement(AnalysisWorkspace, { doc: B, run: BR, scenarios: [], experimentPrefs: DEFAULT_EXPERIMENT_PREFS, selectedStep: null, onClose: () => {} }));
+  const outside = awHtml.split('class="al-fa-more"')[0];
+  say('the workspace opens on observations, labelled read only, with five views under one tab bar and the baseline named',
+    awHtml.includes('id="al-fa-title"') && awHtml.includes('Read only:') && (awHtml.match(/role="tab"/g) ?? []).length === 5 && /id="al-fa-tab-observations"[^>]*aria-selected="true"/.test(awHtml)
+    && awHtml.includes('Compared with: the opening position.'));
+  say('…three observations first, the other three behind “More observations (3)”, each with its figures behind a closed disclosure',
+    (outside.match(/class="al-fa-finding"/g) ?? []).length === 3 && awHtml.includes('More observations (3)') && !awHtml.includes('<details open'));
+  say('…each part of a finding is labelled by kind', awHtml.includes('What the figures show') && awHtml.includes('Accounting relationship') && awHtml.includes('A possible reading') && awHtml.includes('What the Lab cannot tell you'));
+  const labHtml = renderToStaticMarkup(createElement(AccountingLab, { session: sessionOf(B), onSession: () => {}, scenarios: [], onScenarios: () => {}, droppedScenarios: 0, notices: [], onDismissNotices: () => {}, experimentPrefs: DEFAULT_EXPERIMENT_PREFS, onExperimentPrefs: () => {} }));
+  say('the Lab’s Explore group offers Analysis beside Experiments and Scenarios, closed at first', /aria-controls="al-analysis"[^>]*>Analysis</.test(labHtml) && !labHtml.includes('id="al-analysis"'));
 }
 
 const summary = h.finish(MIN_ASSERTIONS);

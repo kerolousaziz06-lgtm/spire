@@ -393,6 +393,16 @@ The experiments workspace (ACCOUNTING_LAB_SPEC §19) follows the rules above: op
 - Treatments that are not GAAP are labelled "Comparison only, not GAAP" (direct write-off) or "incorrect" (revenue at receipt), and are never applicable. LIFO is labelled US GAAP only, with IFRS and the tax conformity rule disclosed.
 - No judging or advice words (healthy, strong, weak, safe, risky, bankrupt, buy, sell, always, never, better, worse, good, bad, improve, optimal, best, worst); asserted in `verify:accounting-lab`.
 
+### 11.7b Accounting Lab financial analysis (Phase 5E.4B)
+
+The analysis workspace (ACCOUNTING_LAB_SPEC §20) helps a student see what happened, which recorded transactions contributed, and what a responsible reading would still need. It is optional and read only, with no task, score or order.
+
+- Observations come first, at most three at a time, each split into what the figures show, the accounting relationship, a possible reading, and what the Lab cannot tell you. Figures and calculations sit behind disclosures.
+- Relationships are stated as accounting ("Receivables increased and absorbed operating cash"), never as claims about people ("customers are in financial difficulty"). A possible reading is hedged. A contribution is called an accounting effect, not a cause.
+- No metric is rated. Higher margins, lower debt and higher returns are not called desirable, no industry benchmark is invented for a fictional business, and there is no health score or recommendation. Each metric states its formula and basis (flow, balance at this point, or average).
+- Comparisons name their baseline and the kind of difference (activity, measurement, counterfactual, payment timing); comparison-only treatments are labelled as such.
+- The banned-word list of §11.7a is extended with distress, fail, danger and "red flag", and is asserted over every analysis text.
+
 ### 11.8 Limitations
 
 - Settings has no explanations.

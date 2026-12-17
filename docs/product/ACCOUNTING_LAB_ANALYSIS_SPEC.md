@@ -1,6 +1,6 @@
 # Accounting Lab Expansion: Accounting Experiments and Financial Analysis
 
-**Status:** Phase 5E.1 proposal. §2 (the experiment framework and the experiments of §2.5 that need no periods) is implemented in Phase 5E.4A, as built in [ACCOUNTING_LAB_SPEC.md](ACCOUNTING_LAB_SPEC.md) §19, with the deviations listed there. §3 (financial analysis) is Phase 5E.4B and is not implemented. The Phase 5D experiments (five fixed experiments that prefill the form) are recorded in [ACCOUNTING_LAB_SPEC.md](ACCOUNTING_LAB_SPEC.md) §13.2. Product context and decisions: [ACCOUNTING_LAB_EXPANSION_SPEC.md](ACCOUNTING_LAB_EXPANSION_SPEC.md).
+**Status:** Phase 5E.1 proposal. §2 (the experiment framework and the experiments of §2.5 that need no periods) is implemented in Phase 5E.4A, as built in [ACCOUNTING_LAB_SPEC.md](ACCOUNTING_LAB_SPEC.md) §19, with the deviations listed there. §3 (financial analysis) is implemented in Phase 5E.4B for a single period, as built in [ACCOUNTING_LAB_SPEC.md](ACCOUNTING_LAB_SPEC.md) §20, with the deviations listed there (the adapter keeps cents; days measures and ROIC excluded). The Phase 5D experiments (five fixed experiments that prefill the form) are recorded in [ACCOUNTING_LAB_SPEC.md](ACCOUNTING_LAB_SPEC.md) §13.2. Product context and decisions: [ACCOUNTING_LAB_EXPANSION_SPEC.md](ACCOUNTING_LAB_EXPANSION_SPEC.md).
 
 ## 1. Principles
 

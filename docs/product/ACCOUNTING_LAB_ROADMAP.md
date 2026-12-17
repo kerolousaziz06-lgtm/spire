@@ -1,6 +1,6 @@
 # Accounting Lab Expansion: Implementation Roadmap and Verification
 
-**Status:** Phases 5E.2 and 5E.3 are built (ACCOUNTING_LAB_SPEC §§15–16), the D14 hierarchy pass and its corrective pass are done (§§17, 18), and Phase 5E.4A (accounting experiments) is built (§19). 5E.4 was split into 5E.4A and 5E.4B; 5E.4B (financial analysis) has not started, nor has any later phase. Each phase needs its own approval; approving this roadmap approves the order and the acceptance criteria, not the implementation of every phase. Decisions referred to as D1–D19 are listed in [ACCOUNTING_LAB_EXPANSION_SPEC.md](ACCOUNTING_LAB_EXPANSION_SPEC.md) §8.
+**Status:** Phases 5E.2 and 5E.3 are built (ACCOUNTING_LAB_SPEC §§15–16), the D14 hierarchy pass and its corrective pass are done (§§17, 18), and Phase 5E.4 is built: 5E.4A accounting experiments (§19) and 5E.4B financial analysis (§20). No later phase has started. Each phase needs its own approval; approving this roadmap approves the order and the acceptance criteria, not the implementation of every phase. Decisions referred to as D1–D19 are listed in [ACCOUNTING_LAB_EXPANSION_SPEC.md](ACCOUNTING_LAB_EXPANSION_SPEC.md) §8.
 
 ## 1. Initial scope and long-term ambitions
 
@@ -55,7 +55,7 @@ Why this order (D2): Tier 1 and the measurement policies work in one period, so 
 Split at approval into two phases:
 
 - **5E.4A Accounting experiments: built** (ACCOUNTING_LAB_SPEC §19). The framework of ANALYSIS_SPEC §2 (variables, variants, previews, explicit baselines, side-by-side comparison with differences, branches from recorded activity, reset, cancel, Apply as one undo step) and six experiments: inventory cost flow, depreciation methods, credit losses, revenue timing, financing choices and tax timing; plus your own inventory under another cost flow, "what if from here" and comparison with a saved scenario. Not built: periodic inventory variants; tax depreciation (Tier 3).
-- **5E.4B Financial analysis: not started.** Metrics through the Vantage adapter without ratings, attribution, ratio decomposition, bridges, interpretation rules and evidence prompts (ANALYSIS_SPEC §3).
+- **5E.4B Financial analysis: built** (ACCOUNTING_LAB_SPEC §20). Metrics through the Vantage adapter without ratings, attribution with engine tax parts, numerator-first ratio decomposition, six reconciling bridges, deterministic interpretation rules with evidence prompts (ANALYSIS_SPEC §3), and analysis of experiment columns and saved scenarios. Not built: days measures (need dates), return on invested capital, trends.
 
 Original scope, for reference:
 
