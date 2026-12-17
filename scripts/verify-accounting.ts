@@ -42,12 +42,15 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { legacyProjection } from './verify/legacy-report';
+import { tier1Fingerprint } from './verify/tier1-fingerprint';
+/** Computed by scripts/verify/tier1-fingerprint.ts on the Phase 5E.2 engine (commit 14d8039). */
+const TIER1_DIGEST = '843504c23607ad2f0aec8abc450c434ecf52406b853a8f3e6f39837e33d36479';
 import { createHarness, EXIT_ABORTED } from './verify/harness';
 import { mulberry32 } from '../src/lib/montecarlo';
 import {
   ACCOUNTS, CASH_FLOW_LINES, DEFAULT_OPENING, DEFAULT_SETTINGS, ILLUSTRATIVE_TAX_RATE, INCOME_TAX_ENTRY_ID, MAX_LINE_CENTS,
   TAX_RECLASSIFICATION_ENTRY_ID, applyRatePpm, checkInvariants, createLedger, divRoundHalfAwayFromZero, entryFlows, formatCents,
-  fromCents, isCents, openingImbalance, postTransaction, prorate, rateToPpm, replay, stateAt, toCents, validateEntry,
+  decliningBalanceYears, fromCents, isCents, openingImbalance, postTransaction, prorate, rateToPpm, replay, stateAt, toCents, validateEntry,
   withBalancingEquity,
   type AccountId, type JournalEntry, type JournalLine, type LedgerSettings, type LedgerState, type OpeningBalances,
   type OpeningPosition, type PostResult, type Report, type Transaction,
@@ -55,7 +58,8 @@ import {
 
 // 5A: 249. 5B: 388 (sections A–N updated, section O added; no check removed).
 // 5D: 388. 5E.2: + legacy fingerprint (1), Tier 1 chart (8), line-level classification (8), Tier 1 oracle (9), Tier 1 benchmarks and tamper checks (62).
-const MIN_ASSERTIONS = 476;
+// 5E.3: + Tier 2 oracle (9), Tier 2 benchmarks, Tier 1 regression fingerprint and tamper checks (124). Was 476.
+const MIN_ASSERTIONS = 609;
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
 const say = (name: string, ok: boolean) => console.log(`  ${h.check(name, ok)}  ${name}`);
@@ -1992,6 +1996,724 @@ console.log('R. Tier 1 hand-calculated benchmarks and tamper detection');
       c.retainedEarnings.treasuryReissuanceCharges = 0;
       return checkInvariants(c, run2.final.settings).some((i) => i.id === 'earnings-link' && !i.ok);
     })());
+  }
+}
+
+// ---- S. Tier 2 seeded sequences against an independent oracle (Phase 5E.3) ------------------------
+h.section('S. Tier 2 seeded sequences (independent oracle, Phase 5E.3)');
+console.log('S. Tier 2 seeded random sequences against an independent oracle');
+{
+  // Written from ACCOUNTS_SPEC §4.6–4.10 and ACCOUNTING_LAB_SPEC §16 (the 5E.3 deviations), not from the engine: it
+  // imports none of inventory.ts, depreciation.ts or records.ts, and never builds a journal entry. Its own random
+  // stream (seed 5303) leaves sections G and Q, and their pinned fingerprints, untouched.
+  type Flow = 'fifo' | 'lifo' | 'movingAverage';
+  interface SL { units: number; cost: number }
+  interface SS { units: number; price: number; payment: 'cash' | 'credit'; cost: number; rU: number; rRev: number; rCost: number }
+  interface SA {
+    intangible: boolean; cost: number; ad: number; ai: number; salvage: number; method: 'sl' | 'db' | 'uop'; f: number;
+    startV: number; base: number; n: number; taken: number; U: number; ut: number; period: number; disposed: boolean;
+  }
+  interface S {
+    flow: Flow; mode: null | 'cost' | 'units'; layers: SL[]; sales: Map<string, SS>; wd: number;
+    cash: number; ar: number; inv: number; ap: number; land: number; ppe: number; ad: number; ai: number; intang: number; aam: number;
+    notesC: number; notesN: number; stock: number; re0: number;
+    rev: number; srd: number; cogs: number; dep: number; amort: number; imp: number; gl: number;
+    opCash: number; invCash: number; finCash: number; refunds: number; landPaid: number; intangPaid: number; receipts: number;
+    assets: Map<string, SA>; landIds: Set<string>;
+  }
+  // Half away from zero for non-negative a × b ÷ c, exactly (BigInt), as ACCOUNTS_SPEC §2 rounds every share.
+  const R = (a: number, b: number, c: number) => (c === 0 ? 0 : Number((2n * BigInt(a) * BigInt(b) + BigInt(c)) / (2n * BigInt(c))));
+  // Opening: assets 50,000 + 1,750 + 30,000 + 12,000 − 3,000 + 40,000 − 10,000 = 120,750 = paid-in 100,000 + retained 20,750.
+  const OPEN2: OpeningPosition = {
+    balances: {
+      cash: usd(50000), inventory: usd(1750), land: usd(30000), intangibleAssets: usd(12000), accumulatedAmortization: usd(3000),
+      propertyPlantEquipment: usd(40000), accumulatedDepreciation: usd(10000), commonStockAndApic: usd(100000), retainedEarnings: usd(20750),
+    },
+    inventoryLayers: [{ id: 'L1', units: 100, cost: usd(1000) }, { id: 'L2', units: 50, cost: usd(750) }],
+    land: [{ id: 'P1', cost: usd(30000) }],
+    intangibles: [{ id: 'I1', cost: usd(12000), accumulatedAmortization: usd(3000), remainingLifeMonths: 36 }],
+    assets: [{ id: 'E1', cost: usd(40000), accumulatedDepreciation: usd(10000), salvage: usd(4000), remainingLifeMonths: 48 }],
+  };
+  function fresh(rich: boolean, flow: Flow): S {
+    const z: S = {
+      flow, mode: null, layers: [], sales: new Map(), wd: 0, cash: usd(100000), ar: 0, inv: 0, ap: 0, land: 0, ppe: 0, ad: 0, ai: 0, intang: 0, aam: 0,
+      notesC: 0, notesN: 0, stock: usd(100000), re0: 0, rev: 0, srd: 0, cogs: 0, dep: 0, amort: 0, imp: 0, gl: 0,
+      opCash: 0, invCash: 0, finCash: 0, refunds: 0, landPaid: 0, intangPaid: 0, receipts: 0, assets: new Map(), landIds: new Set(),
+    };
+    if (!rich) return z;
+    Object.assign(z, { mode: 'units', layers: [{ units: 100, cost: usd(1000) }, { units: 50, cost: usd(750) }], cash: usd(50000), inv: usd(1750),
+      land: usd(30000), intang: usd(12000), aam: usd(3000), ppe: usd(40000), ad: usd(10000), re0: usd(20750) });
+    z.landIds.add('P1');
+    z.assets.set('I1', { intangible: true, cost: usd(12000), ad: usd(3000), ai: 0, salvage: 0, method: 'sl', f: 0, startV: 0, base: usd(9000), n: 36, taken: 0, U: 0, ut: 0, period: 0, disposed: false });
+    z.assets.set('E1', { intangible: false, cost: usd(40000), ad: usd(10000), ai: 0, salvage: usd(4000), method: 'sl', f: 0, startV: 0, base: usd(26000), n: 48, taken: 0, U: 0, ut: 0, period: 0, disposed: false });
+    return z;
+  }
+  const onHand = (z: S) => z.layers.reduce((t, l) => ({ units: t.units + l.units, cost: t.cost + l.cost }), { units: 0, cost: 0 });
+  const merge = (z: S) => { if (z.flow === 'movingAverage' && z.layers.length > 1) { const t = onHand(z); z.layers = [t]; } };
+  const addLayer = (z: S, l: SL) => {
+    if (l.units === 0 && l.cost === 0) return;
+    if (z.flow === 'movingAverage') { merge(z); if (z.layers.length) { z.layers[0].units += l.units; z.layers[0].cost += l.cost; return; } }
+    z.layers.push({ ...l });
+  };
+  /** Takes units by the cost flow: oldest first (FIFO), newest first (LIFO), or the pool's average; a part of a layer takes its share of cost. */
+  function take(z: S, units: number): number {
+    merge(z);
+    let left = units, cost = 0;
+    const idx = z.layers.map((_, i) => i);
+    if (z.flow === 'lifo') idx.reverse();
+    for (const i of idx) {
+      if (left === 0) break;
+      const l = z.layers[i];
+      const u = Math.min(left, l.units);
+      const c = R(l.cost, u, l.units);
+      l.units -= u; l.cost -= c; left -= u; cost += c;
+    }
+    z.layers = z.layers.filter((l) => l.units > 0 || l.cost !== 0);
+    return cost;
+  }
+  /** One write-down test of the whole item; the loss is spread over the layers by their excess over market (§16 deviation). */
+  function writeDown(z: S, m: number): number {
+    merge(z);
+    const t = onHand(z);
+    const over = (c: number, u: number) => { const d = BigInt(c) - BigInt(u) * BigInt(m); return d > 0n ? Number(d) : 0; };
+    const loss = over(t.cost, t.units);
+    if (loss === 0) return 0;
+    const ex = z.layers.map((l) => over(l.cost, l.units));
+    const tot = ex.reduce((a, b) => a + b, 0);
+    let cum = 0, given = 0;
+    z.layers.forEach((l, i) => { cum += ex[i]; const upTo = R(loss, cum, tot); l.cost -= upTo - given; given = upTo; });
+    return loss;
+  }
+  const carrying = (a: SA) => a.cost - a.ad - a.ai;
+  /** Double-declining (or factor) balance by schedule years, switching to straight line, stopping at salvage (§4.8). */
+  function dbYears(a: SA): number[] {
+    const ys: number[] = [];
+    let v = a.startV, left = a.n;
+    while (left > 0) {
+      const m = Math.min(12, left);
+      const declining = R(v, a.f * m, a.n * 1_000_000);
+      const straight = R(v - a.salvage, m, left);
+      const y = Math.max(0, Math.min(Math.max(declining, straight), v - a.salvage));
+      ys.push(y); v -= y; left -= m;
+    }
+    return ys;
+  }
+  function cum(a: SA, t: number): number {
+    if (a.method === 'uop') return R(a.base, t, a.U);
+    if (a.n === 0) return 0;
+    if (a.method === 'sl') return R(a.base, t, a.n);
+    const ys = dbYears(a);
+    let total = 0, passed = 0;
+    for (let i = 0; i < ys.length; i++) {
+      const m = Math.min(12, a.n - 12 * i);
+      if (t >= passed + m) { total += ys[i]; passed += m; continue; }
+      return total + R(ys[i], t - passed, m);
+    }
+    return total;
+  }
+  /** A new schedule from the carrying amount now (change of estimate, impairment): nothing recorded is recalculated. */
+  function restart(a: SA, salvage: number, months: number, units: number) {
+    const c = carrying(a);
+    a.salvage = salvage; a.base = c - salvage; a.n = months; a.taken = 0; a.startV = c;
+    if (a.method === 'uop') { a.U = units; a.ut = 0; }
+  }
+  const pti = (z: S) => z.rev - z.srd - z.cogs - z.dep - z.amort - z.imp + z.gl;
+  const taxOf = (z: S, on: boolean, ppm: number) => (on ? R(Math.max(0, pti(z)), ppm, 1e6) : 0);
+  const unitsMode = (z: S): boolean => {
+    if (z.mode === 'units') return true;
+    if (z.mode === 'cost' || z.inv !== 0) return false;
+    z.mode = 'units';
+    return true;
+  };
+  /** Long-lived lookup as ACCOUNTS_SPEC §4.8–4.10 scope it: land is never depreciated, tested or re-estimated. */
+  const longLived = (z: S, id: string) => (z.landIds.has(id) ? null : z.assets.get(id) ?? null);
+
+  function oracle(z: S, t: Transaction): boolean {
+    switch (t.kind) {
+      case 'issueEquity': z.cash += t.amount; z.stock += t.amount; z.finCash += t.amount; return true;
+      case 'purchaseInventory':
+        if (t.units !== undefined) { if (!unitsMode(z)) return false; addLayer(z, { units: t.units, cost: t.cost }); }
+        else if (t.cost > 0) { if (z.mode === 'units') return false; z.mode = 'cost'; }
+        z.inv += t.cost;
+        if (t.payment === 'cash') { z.cash -= t.cost; z.opCash -= t.cost; } else z.ap += t.cost;
+        return true;
+      case 'sale': {
+        let cost = t.costOfGoods;
+        if (t.units !== undefined) {
+          if (!unitsMode(z) || t.units > onHand(z).units) return false;
+          cost = take(z, t.units);
+          z.sales.set(t.id, { units: t.units, price: t.price, payment: t.payment, cost, rU: 0, rRev: 0, rCost: 0 });
+        } else if (cost > 0) { if (z.mode === 'units' || cost > z.inv) return false; z.mode = 'cost'; }
+        z.rev += t.price; z.cogs += cost; z.inv -= cost;
+        if (t.payment === 'cash') { z.cash += t.price; z.opCash += t.price; z.receipts += t.price; } else z.ar += t.price;
+        return true;
+      }
+      case 'returnSale': {
+        const s = z.sales.get(t.saleId);
+        if (!s || t.units > s.units - s.rU) return false;
+        const after = s.rU + t.units;
+        const value = R(s.price, after, s.units) - s.rRev;
+        const cost = R(s.cost, after, s.units) - s.rCost;
+        let reduce = 0;
+        if (s.payment === 'cash') { if (t.refund !== value) return false; }
+        else { if (t.refund > value) return false; reduce = value - t.refund; if (reduce > z.ar) return false; }
+        s.rU = after; s.rRev += value; s.rCost += cost;
+        addLayer(z, { units: t.units, cost });
+        z.srd += value; z.cash -= t.refund; z.opCash -= t.refund; z.refunds += t.refund; z.ar -= reduce;
+        z.inv += cost; z.cogs -= cost;
+        return true;
+      }
+      case 'collectReceivable': {
+        const d = t.discount ?? 0;
+        if (t.amount + d > z.ar) return false;
+        z.cash += t.amount; z.opCash += t.amount; z.receipts += t.amount; z.ar -= t.amount + d; z.srd += d;
+        return true;
+      }
+      case 'writeDownInventory': {
+        if (z.mode !== 'units') return false;
+        let m = t.netRealizableValuePerUnit;
+        if (z.flow === 'lifo') {
+          if (t.replacementCostPerUnit === undefined || t.normalProfitPerUnit === undefined) return false;
+          m = Math.min(m, Math.max(t.replacementCostPerUnit, m - t.normalProfitPerUnit));
+        }
+        const loss = writeDown(z, m);
+        z.wd += loss; z.cogs += loss; z.inv -= loss;
+        return true;
+      }
+      case 'purchaseEquipment': {
+        if (t.cost === 0) return true;
+        const method = t.method === 'decliningBalance' ? 'db' : t.method === 'unitsOfProduction' ? 'uop' : 'sl';
+        z.assets.set(t.id, { intangible: false, cost: t.cost, ad: 0, ai: 0, salvage: t.salvage, method, f: Math.round((t.decliningFactor ?? 2) * 1e6),
+          startV: t.cost, base: t.cost - t.salvage, n: t.usefulLifeYears * 12, taken: 0, U: t.totalUnits ?? 0, ut: 0, period: 0, disposed: false });
+        z.ppe += t.cost; z.cash -= t.cost; z.invCash -= t.cost;
+        return true;
+      }
+      case 'depreciate': {
+        const a = z.assets.get(t.assetId);
+        if (!a || a.intangible || a.disposed) return false;
+        const uop = a.method === 'uop';
+        if (uop ? t.units === undefined : t.units !== undefined) return false;
+        const u = t.units ?? 0;
+        if (uop ? a.ut + u > a.U : a.taken + t.months > a.n) return false;
+        if (a.period + t.months > 12) return false;
+        if (t.months === 0 && u === 0) return true;
+        const d = uop ? cum(a, a.ut + u) - cum(a, a.ut) : cum(a, a.taken + t.months) - cum(a, a.taken);
+        if (uop) a.ut += u; else a.taken += t.months;
+        a.period += t.months; a.ad += d; z.ad += d; z.dep += d;
+        return true;
+      }
+      case 'amortize': {
+        const a = z.assets.get(t.intangibleId);
+        if (!a || !a.intangible || a.taken + t.months > a.n || a.period + t.months > 12) return false;
+        if (t.months === 0) return true;
+        const d = cum(a, a.taken + t.months) - cum(a, a.taken);
+        a.taken += t.months; a.period += t.months; a.ad += d; z.aam += d; z.amort += d;
+        return true;
+      }
+      case 'changeEstimate': {
+        const a = longLived(z, t.assetId);
+        if (!a || a.disposed) return false;
+        if (t.remainingLifeMonths === undefined && t.salvage === undefined && t.remainingUnits === undefined) return false;
+        const uop = a.method === 'uop';
+        if (t.remainingLifeMonths !== undefined && uop) return false;
+        if (t.remainingUnits !== undefined && !uop) return false;
+        if (a.intangible && (t.salvage ?? 0) !== 0) return false;
+        const c = carrying(a);
+        const salvage = t.salvage ?? a.salvage;
+        const months = t.remainingLifeMonths ?? a.n - a.taken;
+        const units = uop ? t.remainingUnits ?? a.U - a.ut : 0;
+        if (salvage > c) return false;
+        if (c - salvage > 0 && (uop ? units === 0 : months === 0)) return false;
+        restart(a, salvage, months, units);
+        return true;
+      }
+      case 'testImpairment': {
+        const a = longLived(z, t.assetId);
+        if (!a || a.disposed) return false;
+        const c = carrying(a);
+        const loss = c <= t.undiscountedCashFlows ? 0 : Math.max(0, c - t.fairValue);
+        if (loss === 0) return true;
+        const salvage = Math.min(a.salvage, c - loss);
+        a.ai += loss; z.ai += loss; z.imp += loss;
+        restart(a, salvage, a.n - a.taken, a.U - a.ut);
+        return true;
+      }
+      case 'disposeAsset': {
+        const a = z.assets.get(t.assetId);
+        if (!a || a.intangible || a.disposed) return false;
+        const g = t.proceeds - carrying(a);
+        z.ppe -= a.cost; z.ad -= a.ad; z.ai -= a.ai; z.gl += g; z.cash += t.proceeds; z.invCash += t.proceeds;
+        Object.assign(a, { cost: 0, ad: 0, ai: 0, disposed: true });
+        return true;
+      }
+      case 'purchaseLand':
+        if (t.cost === 0) return true;
+        z.land += t.cost; z.landIds.add(t.id);
+        if (t.payment === 'cash') { z.cash -= t.cost; z.invCash -= t.cost; z.landPaid += t.cost; }
+        else if (t.loan.classification === 'current') z.notesC += t.cost; else z.notesN += t.cost;
+        return true;
+      case 'purchaseIntangible':
+        if (t.cost === 0) return true;
+        z.assets.set(t.id, { intangible: true, cost: t.cost, ad: 0, ai: 0, salvage: 0, method: 'sl', f: 0, startV: t.cost, base: t.cost, n: t.usefulLifeYears * 12, taken: 0, U: 0, ut: 0, period: 0, disposed: false });
+        z.intang += t.cost; z.cash -= t.cost; z.invCash -= t.cost; z.intangPaid += t.cost;
+        return true;
+      default: throw new Error(`S oracle: unexpected kind ${t.kind}`);
+    }
+  }
+
+  const rand = mulberry32(5303);
+  const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)];
+  const int = (lo: number, hi: number) => lo + Math.floor(rand() * (hi - lo + 1));
+  const amt = () => (rand() < 0.06 ? 0 : int(1, usd(20000)));
+  const upTo = (x: number) => { const r = rand(); return r < 0.25 ? x : r < 0.7 ? int(0, Math.max(0, x)) : r < 0.85 ? x + 1 : int(0, 2 * x + 10); };
+  const idFrom = (ids: string[]) => (ids.length === 0 || rand() < 0.04 ? 'nope' : pick(ids));
+  function randomTx(id: string, z: S): Transaction {
+    const live = [...z.assets.keys()];
+    const anyLong = () => (rand() < 0.08 && z.landIds.size ? pick([...z.landIds]) : idFrom(live));
+    switch (int(0, 17)) {
+      case 0: case 1: return { id, kind: 'purchaseInventory', cost: amt(), units: int(1, 300), payment: pick(['cash', 'account'] as const) };
+      case 2: return rand() < 0.15 ? { id, kind: 'purchaseInventory', cost: amt(), payment: 'cash' } : { id, kind: 'issueEquity', amount: amt() };
+      case 3: case 4: return { id, kind: 'sale', price: amt(), costOfGoods: 0, units: Math.max(1, upTo(onHand(z).units)), payment: pick(['cash', 'credit'] as const) };
+      case 5: return { id, kind: 'sale', price: amt(), costOfGoods: rand() < 0.5 ? 0 : upTo(z.inv), payment: 'credit' };
+      case 6: {
+        const sid = idFrom([...z.sales.keys()]); const s = z.sales.get(sid);
+        const units = Math.max(1, s ? upTo(s.units - s.rU) : 1);
+        const value = s ? R(s.price, Math.min(s.units, s.rU + units), s.units) - s.rRev : 0;
+        const r = rand();
+        const refund = s?.payment === 'cash' ? (r < 0.8 ? value : value + pick([-1, 1])) : r < 0.35 ? 0 : r < 0.6 ? value : r < 0.9 ? int(0, Math.max(0, value)) : value + 1;
+        return { id, kind: 'returnSale', saleId: sid, units, refund: Math.max(0, refund) };
+      }
+      case 7: { const amount = upTo(z.ar); const d = rand() < 0.5 ? undefined : upTo(Math.max(0, z.ar - amount)); return d === undefined ? { id, kind: 'collectReceivable', amount } : { id, kind: 'collectReceivable', amount, discount: d }; }
+      case 8: {
+        const t = onHand(z); const avg = t.units ? Math.round(t.cost / t.units) : 100;
+        const nrv = Math.max(0, Math.round(avg * (0.4 + rand() * 0.9)));
+        const lifoInputs = z.flow === 'lifo' ? rand() < 0.85 : rand() < 0.2;
+        return lifoInputs
+          ? { id, kind: 'writeDownInventory', netRealizableValuePerUnit: nrv, replacementCostPerUnit: Math.max(0, Math.round(avg * (0.3 + rand()))), normalProfitPerUnit: int(0, Math.max(0, Math.round(avg * 0.4))) }
+          : { id, kind: 'writeDownInventory', netRealizableValuePerUnit: nrv };
+      }
+      case 9: {
+        const cost = amt(); const salvage = Math.floor(rand() * (cost + 1) * 0.25); const years = int(1, 8);
+        const m = pick(['sl', 'db', 'db', 'uop'] as const);
+        if (m === 'sl') return { id, kind: 'purchaseEquipment', cost, salvage, usefulLifeYears: years, payment: 'cash' };
+        if (m === 'uop') return { id, kind: 'purchaseEquipment', cost, salvage, usefulLifeYears: years, payment: 'cash', method: 'unitsOfProduction', totalUnits: int(1, 100000) };
+        const f = pick([undefined, 1.5, 2, 2.5]);
+        return f === undefined ? { id, kind: 'purchaseEquipment', cost, salvage, usefulLifeYears: years, payment: 'cash', method: 'decliningBalance' }
+          : { id, kind: 'purchaseEquipment', cost, salvage, usefulLifeYears: years, payment: 'cash', method: 'decliningBalance', decliningFactor: f };
+      }
+      case 10: case 11: {
+        const aid = anyLong(); const a = z.assets.get(aid);
+        const months = a && !a.intangible && a.method !== 'uop' ? upTo(Math.min(12 - a.period, a.n - a.taken)) % 13 : int(0, 12);
+        const wantUnits = a?.method === 'uop' ? rand() < 0.95 : rand() < 0.03;
+        return wantUnits ? { id, kind: 'depreciate', assetId: aid, months, units: a ? upTo(a.U - a.ut) : int(0, 99) } : { id, kind: 'depreciate', assetId: aid, months };
+      }
+      case 12: {
+        const aid = anyLong(); const a = z.assets.get(aid); const c = a ? carrying(a) : 0;
+        const r = rand();
+        const tx: Extract<Transaction, { kind: 'changeEstimate' }> = { id, kind: 'changeEstimate', assetId: aid };
+        if (a?.method === 'uop' ? r < 0.1 : r < 0.75) tx.remainingLifeMonths = int(0, 120);
+        if (a?.method === 'uop' ? r < 0.8 : r > 0.95) tx.remainingUnits = int(0, 50000);
+        if (rand() < (a?.intangible ? 0.15 : 0.5)) tx.salvage = rand() < 0.15 ? c + 1 : upTo(Math.floor(c / 3));
+        return tx;
+      }
+      case 13: {
+        const aid = anyLong(); const a = z.assets.get(aid); const c = a ? carrying(a) : usd(100);
+        const r = rand();
+        return { id, kind: 'testImpairment', assetId: aid, undiscountedCashFlows: r < 0.3 ? c : r < 0.5 ? c + int(0, usd(5000)) : int(0, c), fairValue: rand() < 0.1 ? c + 1 : int(0, c) };
+      }
+      case 14: return rand() < 0.6 ? { id, kind: 'purchaseLand', cost: amt(), payment: 'cash' } : { id, kind: 'purchaseLand', cost: amt(), payment: 'credit', loan: { classification: pick(['current', 'noncurrent'] as const), annualRate: 0.05 } };
+      case 15: return { id, kind: 'purchaseIntangible', cost: amt(), usefulLifeYears: int(1, 10) };
+      case 16: { const iid = rand() < 0.1 ? idFrom(live) : idFrom(live.filter((k) => z.assets.get(k)?.intangible)); const a = z.assets.get(iid); return { id, kind: 'amortize', intangibleId: iid, months: a ? upTo(Math.min(12 - a.period, a.n - a.taken)) % 13 : int(0, 12) }; }
+      default: { const aid = idFrom(live); const a = z.assets.get(aid); return { id, kind: 'disposeAsset', assetId: aid, proceeds: a && rand() < 0.3 ? carrying(a) : upTo(a ? a.cost : 0) }; }
+    }
+  }
+  function invalidTx(id: string): Transaction {
+    return pick<Transaction>([
+      { id, kind: 'purchaseInventory', cost: 100, units: 1.5, payment: 'cash' },
+      { id, kind: 'purchaseInventory', cost: 100, units: 0, payment: 'cash' },
+      { id, kind: 'sale', price: 500, costOfGoods: 100, units: 1, payment: 'cash' },
+      { id, kind: 'sale', price: 500, costOfGoods: 0, units: -2, payment: 'cash' },
+      { id, kind: 'returnSale', saleId: 'no-such-sale', units: 1, refund: 0 },
+      { id, kind: 'writeDownInventory', netRealizableValuePerUnit: -1 },
+      { id, kind: 'purchaseEquipment', cost: 1000, salvage: 0, usefulLifeYears: 3, payment: 'cash', method: 'decliningBalance', decliningFactor: 5 },
+      { id, kind: 'purchaseEquipment', cost: 1000, salvage: 0, usefulLifeYears: 3, payment: 'cash', method: 'sumOfYearsDigits' as 'decliningBalance' },
+      { id, kind: 'purchaseEquipment', cost: 1000, salvage: 0, usefulLifeYears: 3, payment: 'cash', totalUnits: 100 },
+      { id, kind: 'purchaseIntangible', cost: 1000, usefulLifeYears: 0 },
+      { id, kind: 'amortize', intangibleId: 'I1', months: 13 },
+      { id, kind: 'depreciate', assetId: 'P1', months: 1 },
+      { id, kind: 'testImpairment', assetId: 'P1', undiscountedCashFlows: 0, fairValue: 0 },
+      { id, kind: 'testImpairment', assetId: 'E1', undiscountedCashFlows: -1, fairValue: 0 },
+      { id, kind: 'collectReceivable', amount: 0, discount: -1 },
+      // Raw entries cannot reach the Tier 2 records: land, intangibles, amortization or impairment.
+      j(id, [{ account: 'land', side: 'debit', amount: 500 }, { account: 'cash', side: 'credit', amount: 500, cashFlow: 'purchaseOfLand' }]),
+      j(id, [{ account: 'intangibleAssets', side: 'debit', amount: 500 }, { account: 'cash', side: 'credit', amount: 500, cashFlow: 'purchaseOfIntangibles' }]),
+      j(id, [{ account: 'impairmentLoss', side: 'debit', amount: 500 }, { account: 'accumulatedImpairment', side: 'credit', amount: 500 }]),
+      j(id, [{ account: 'amortizationExpense', side: 'debit', amount: 500 }, { account: 'accumulatedAmortization', side: 'credit', amount: 500 }]),
+    ]);
+  }
+
+  const SEQUENCES = 300;
+  const LENGTH = 30;
+  const FLOWS: Flow[] = ['fifo', 'lifo', 'movingAverage'];
+  let states = 0, accepted = 0, rejectedValid = 0, invalidRejected = 0, invalidTried = 0, richSeqs = 0;
+  let invariantFailures = 0, oracleMismatch = 0, rejectionMutated = 0, disagree = 0, replayMismatch = 0, conservation = 0;
+  const ruleCodes = new Set<string>();
+  const kindsAccepted = new Set<string>();
+  const examples: string[] = [];
+  const line = (r: Report, k: string) => [...r.cashFlow.operatingDirect.lines, ...r.cashFlow.investing.lines, ...r.cashFlow.financing.lines].find((l) => l.key === k)?.amount ?? 0;
+  for (let s = 0; s < SEQUENCES; s++) {
+    const taxOn = s % 2 === 1;
+    const rich = s % 3 !== 0;
+    const flow = FLOWS[Math.floor(s / 3) % 3];
+    if (rich) richSeqs++;
+    const ppm = taxOn ? pick([210000, 250000, 333333]) : 0;
+    const settings: LedgerSettings = { incomeTax: { enabled: taxOn, rate: taxOn ? ppm / 1e6 : ILLUSTRATIVE_TAX_RATE }, inventoryCostFlow: flow };
+    const opening = rich ? OPEN2 : DEFAULT_OPENING;
+    let state = ledger(opening, settings);
+    const z = fresh(rich, flow);
+    const posted: Transaction[] = [];
+    for (let k = 0; k < LENGTH; k++) {
+      const bad = rand() < 0.1;
+      const tx = bad ? invalidTx(`s${s}k${k}`) : randomTx(`s${s}k${k}`, z);
+      posted.push(tx);
+      const before = json(state);
+      const r = postTransaction(state, tx);
+      if (bad) {
+        invalidTried++;
+        if (r.status === 'rejected') invalidRejected++;
+        else if (examples.length < 3) examples.push(`invalid accepted: ${json(tx)}`);
+        if (r.state !== state || json(r.state) !== before) rejectionMutated++;
+        continue;
+      }
+      // The oracle works on a copy, so a rejection leaves it exactly as it was.
+      const trial = structuredClone(z);
+      const expectOk = oracle(trial, tx);
+      if ((r.status === 'accepted') !== expectOk) { disagree++; if (examples.length < 3) examples.push(`${tx.id} ${tx.kind} oracle ${expectOk} ${json(codes(r))}`); }
+      if (r.status === 'rejected') { rejectedValid++; codes(r).forEach((c) => ruleCodes.add(c)); if (r.state !== state || json(r.state) !== before) rejectionMutated++; continue; }
+      if (!expectOk) { state = r.state; break; } // counted above; the oracle cannot follow an acceptance it refused
+      Object.assign(z, trial);
+      accepted++;
+      kindsAccepted.add(tx.kind);
+      state = r.state;
+      states++;
+      const rep = state.report;
+      if (!allOk(rep)) invariantFailures++;
+      const tax = taxOf(z, taxOn, ppm);
+      const b = rep.balances;
+      const checks: [string, number, number][] = [
+        ['cash', b.cash, z.cash], ['ar', b.accountsReceivable, z.ar], ['inventory', b.inventory, z.inv], ['ap', b.accountsPayable, z.ap],
+        ['land', b.land, z.land], ['ppe', b.propertyPlantEquipment, z.ppe], ['ad', b.accumulatedDepreciation, z.ad], ['ai', b.accumulatedImpairment, z.ai],
+        ['intangibles', b.intangibleAssets, z.intang], ['aam', b.accumulatedAmortization, z.aam], ['notesC', b.notesPayableCurrent, z.notesC], ['notesN', b.notesPayableNoncurrent, z.notesN],
+        ['stock', b.commonStockAndApic, z.stock], ['rev', b.revenue, z.rev], ['srd', b.salesReturnsAndDiscounts, z.srd], ['cogs', b.costOfGoodsSold, z.cogs],
+        ['dep', b.depreciationExpense, z.dep], ['amort', b.amortizationExpense, z.amort], ['imp', b.impairmentLoss, z.imp], ['gl', b.gainLossOnDisposal, z.gl],
+        ['taxExp', b.incomeTaxExpense, tax], ['taxPay', b.incomeTaxPayable, tax],
+        ['net revenue', rep.incomeStatement.totalRevenue, z.rev - z.srd], ['pti', rep.incomeStatement.pretaxIncome, pti(z)], ['ni', rep.incomeStatement.netIncome, pti(z) - tax],
+        ['re', bs(rep, 'retainedEarnings'), z.re0 + pti(z) - tax],
+        ['opCash', rep.cashFlow.operatingDirect.total, z.opCash], ['opIndirect', rep.cashFlow.operatingIndirect.total, z.opCash],
+        ['invCash', rep.cashFlow.investing.total, z.invCash], ['finCash', rep.cashFlow.financing.total, z.finCash],
+        ['refunds', line(rep, 'refundsToCustomers'), -z.refunds], ['land paid', line(rep, 'purchaseOfLand'), -z.landPaid],
+        ['intangibles paid', line(rep, 'purchaseOfIntangibles'), -z.intangPaid], ['receipts', line(rep, 'receiptsFromCustomers'), z.receipts],
+      ];
+      const sl = rep.subledgers;
+      const inv = sl.inventory;
+      const t = onHand(z);
+      checks.push(['mode', inv.mode === z.mode ? 1 : 0, 1]);
+      checks.push(['on hand', json([inv.layers.reduce((a, l) => a + l.units, 0), inv.layers.reduce((a, l) => a + l.cost, 0)]) === json([t.units, t.cost]) ? 1 : 0, 1]);
+      if (flow !== 'movingAverage') checks.push(['layers', json(inv.layers.map((l) => [l.units, l.cost])) === json(z.layers.map((l) => [l.units, l.cost])) ? 1 : 0, 1]);
+      if (z.mode === 'units' && t.cost !== inv.opening.cost + inv.purchased.cost + inv.sales.reduce((a, x) => a + x.returnedCost - x.cost, 0) - z.wd) conservation++;
+      for (const x of inv.sales) {
+        const o = z.sales.get(x.id);
+        checks.push([`sale ${x.id}`, o && json([x.units, x.price, x.cost, x.returnedUnits, x.returnedRevenue, x.returnedCost]) === json([o.units, o.price, o.cost, o.rU, o.rRev, o.rCost]) ? 1 : 0, 1]);
+      }
+      for (const a of [...sl.assets, ...sl.intangibles]) {
+        const o = z.assets.get(a.id);
+        checks.push([`asset ${a.id}`, o && json([a.cost, a.accumulatedDepreciation, a.accumulatedImpairment ?? 0, a.salvage, a.method === 'unitsOfProduction' ? a.unitsTaken : a.monthsTaken])
+          === json([o.cost, o.ad, o.ai, o.salvage, o.method === 'uop' ? o.ut : o.taken]) ? 1 : 0, 1]);
+      }
+      checks.push(['record counts', sl.assets.length * 1e6 + sl.intangibles.length * 1e3 + sl.land.length + inv.sales.length * 1e9,
+        [...z.assets.values()].filter((a) => !a.intangible).length * 1e6 + [...z.assets.values()].filter((a) => a.intangible).length * 1e3 + z.landIds.size + z.sales.size * 1e9]);
+      for (const [name, got, want] of checks) {
+        if (got !== want) { oracleMismatch++; if (examples.length < 3) examples.push(`${tx.id} ${tx.kind} ${name}: engine ${got}, oracle ${want}`); }
+      }
+    }
+    const rr = replay({ opening, settings, transactions: posted });
+    if (!rr.ok || json(rr.final) !== json(state)) replayMismatch++;
+  }
+  if (examples.length) console.log('    examples:', examples.join(' | '));
+  console.log(`    ${SEQUENCES} sequences × ${LENGTH} (${richSeqs} from a Tier 2 opening position, a third under each cost flow): ${accepted} accepted, ${rejectedValid} rejected by rule, ${invalidRejected}/${invalidTried} invalid rejected`);
+  console.log(`    rule rejections seen: ${[...ruleCodes].sort().join(', ')}`);
+  const TIER2_KINDS = ['returnSale', 'writeDownInventory', 'changeEstimate', 'purchaseLand', 'purchaseIntangible', 'amortize', 'testImpairment'];
+  say(`Tier 2 property: every invariant (18) holds in all ${states} accepted states`, states > 4000 && invariantFailures === 0);
+  say('Tier 2 property: balances, net revenue, income, every cash flow total and Tier 2 line, inventory layers, sales, assets and intangibles equal the oracle', oracleMismatch === 0);
+  say('Tier 2 property: the engine accepts and rejects exactly where the oracle does', disagree === 0 && rejectedValid > 500);
+  say('Tier 2 property: each of the 7 Tier 2 kinds, and sales and purchases by units, were accepted in the sequences', TIER2_KINDS.every((k) => kindsAccepted.has(k)) && kindsAccepted.has('sale') && kindsAccepted.has('purchaseInventory'));
+  const EXPECTED = ['AMORTIZATION_EXCEEDS_COST', 'AMORTIZATION_PERIOD_EXCEEDED', 'ASSET_DISPOSED', 'DEPRECIATION_EXCEEDS_DEPRECIABLE_COST', 'DEPRECIATION_PERIOD_EXCEEDED',
+    'INTANGIBLE_RESIDUAL_ZERO', 'INVENTORY_MODE_MIXED', 'INVENTORY_OVERSOLD', 'INVENTORY_UNITS_EXCEEDED', 'INVENTORY_WRITE_DOWN_NEEDS_UNITS', 'LAND_NOT_DEPRECIATED', 'LAND_NOT_SUPPORTED',
+    'LIFO_MARKET_INPUTS_REQUIRED', 'RECEIVABLE_OVERCOLLECTED', 'REFUND_EXCEEDS_RETURN', 'REFUND_MUST_EQUAL_RETURN', 'RETURN_EXCEEDS_RECEIVABLE', 'RETURN_EXCEEDS_SOLD',
+    'SALVAGE_EXCEEDS_CARRYING', 'UNKNOWN_RECORD'];
+  say('Tier 2 property: the sequences exercised every Tier 2 rejection rule', EXPECTED.every((c) => ruleCodes.has(c)));
+  if (!EXPECTED.every((c) => ruleCodes.has(c))) console.log(`    missing: ${EXPECTED.filter((c) => !ruleCodes.has(c)).join(', ')}`);
+  say(`Tier 2 property: all ${invalidTried} injected invalid Tier 2 transactions (including raw entries on land, intangibles, amortization and impairment) are rejected`, invalidTried > 500 && invalidRejected === invalidTried);
+  say('Tier 2 property: no rejection changed the state', rejectionMutated === 0);
+  say('Tier 2 property: replaying each sequence reconstructs the identical final state', replayMismatch === 0);
+  say('Tier 2 property: inventory cost is conserved in the records (opening + bought + returned − sold − written down = on hand) after every step', conservation === 0);
+}
+
+// ---- T. Tier 2 hand benchmarks and tamper detection (Phase 5E.3) -----------------------------------
+h.section('T. Tier 2 hand benchmarks (Phase 5E.3)');
+console.log('T. Tier 2 hand-calculated benchmarks and tamper detection');
+{
+  type Flow = 'fifo' | 'lifo' | 'movingAverage';
+  const SET = (flow: Flow, tax = false): LedgerSettings => ({ incomeTax: { enabled: tax, rate: 0.25 }, inventoryCostFlow: flow });
+  const post = (opening: OpeningPosition | OpeningBalances, txs: Transaction[], settings: LedgerSettings = DEFAULT_SETTINGS) => postAll(ledger(opening, settings), txs);
+  const lineOr0 = (r: Report, k: string) => [...r.cashFlow.operatingDirect.lines, ...r.cashFlow.investing.lines, ...r.cashFlow.financing.lines].find((l) => l.key === k)?.amount ?? 0;
+  const adj = (r: Report, k: AccountId) => r.cashFlow.operatingIndirect.noncashAdjustments.find((l) => l.key === k)?.amount ?? 0;
+  const buy = (id: string, units: number, cost: number, payment: 'cash' | 'account' = 'cash'): Transaction => ({ id, kind: 'purchaseInventory', cost, units, payment });
+  const sell = (id: string, units: number, price: number, payment: 'cash' | 'credit' = 'cash'): Transaction => ({ id, kind: 'sale', price, costOfGoods: 0, units, payment });
+  const layers = (r: Report) => json(r.subledgers.inventory.layers.map((l) => [l.units, l.cost]));
+
+  // 4.6 Buy 100 at 10 and 100 at 12; sell 150 for 3,000 (ACCOUNTS_SPEC §4.6 table).
+  const BENCH = [buy('b1', 100, usd(1000)), buy('b2', 100, usd(1200)), sell('b3', 150, usd(3000))];
+  const at = (flow: Flow, extra: Transaction[] = [], tax = false) => post(DEFAULT_OPENING, [...BENCH, ...extra], SET(flow, tax)).report;
+  const [fifo, avg, lifo] = [at('fifo'), at('movingAverage'), at('lifo')];
+  say('FIFO: cost of goods 1,000 + 600 = 1,600, gross profit 1,400, ending inventory 50 at 12 = 600',
+    fifo.balances.costOfGoodsSold === usd(1600) && fifo.incomeStatement.grossProfit === usd(1400) && fifo.balances.inventory === usd(600) && layers(fifo) === json([[50, usd(600)]]) && allOk(fifo));
+  say('moving average: 150 × 11 = 1,650, gross profit 1,350, ending inventory 50 at 11 = 550',
+    avg.balances.costOfGoodsSold === usd(1650) && avg.incomeStatement.grossProfit === usd(1350) && avg.balances.inventory === usd(550) && layers(avg) === json([[50, usd(550)]]) && allOk(avg));
+  say('LIFO (perpetual): 1,200 + 500 = 1,700, gross profit 1,300, ending inventory 50 at 10 = 500',
+    lifo.balances.costOfGoodsSold === usd(1700) && lifo.incomeStatement.grossProfit === usd(1300) && lifo.balances.inventory === usd(500) && layers(lifo) === json([[50, usd(500)]]) && allOk(lifo));
+  const cashView = (r: Report) => json([r.cashFlow.operatingDirect, r.cashFlow.investing, r.cashFlow.financing, r.cashFlow.operatingIndirect.total, r.balances.cash]);
+  say('…cost of goods + ending inventory = 2,200 under each, and cash and every direct cash flow line are identical',
+    [fifo, avg, lifo].every((r) => r.balances.costOfGoodsSold + r.balances.inventory === usd(2200)) && cashView(fifo) === cashView(avg) && cashView(fifo) === cashView(lifo));
+  const [fT, lT] = [at('fifo', [], true), at('lifo', [], true)];
+  say('with tax on, tax follows profit (350 FIFO, 325 LIFO) while pre-tax cash flows stay identical (tax is accrued, not paid)',
+    fT.balances.incomeTaxExpense === usd(350) && lT.balances.incomeTaxExpense === usd(325) && cashView(fT) === cashView(lT) && cashView(fT) === cashView(fifo));
+  say('the sale record keeps the layers it took: 100 from b1 and 50 from b2 under FIFO, 100 from b2 and 50 from b1 under LIFO',
+    json(fifo.subledgers.inventory.sales[0].fromLayers.map((x) => [x.layerId, x.units, x.cost])) === json([['b1', 100, usd(1000)], ['b2', 50, usd(600)]])
+    && json(lifo.subledgers.inventory.sales[0].fromLayers.map((x) => [x.layerId, x.units, x.cost])) === json([['b2', 100, usd(1200)], ['b1', 50, usd(500)]]));
+  // Partial sales and cumulative rounding: 3 units costing 10.00, sold one at a time: 3.33, 3.34, 3.33.
+  {
+    const s = post(DEFAULT_OPENING, [buy('r1', 3, 1000), sell('r2', 1, 500), sell('r3', 1, 500), sell('r4', 1, 500)], SET('fifo'));
+    const costs = s.report.subledgers.inventory.sales.map((x) => x.cost);
+    say('3 units costing 10.00 sold one at a time take 3.33, 3.34 and 3.33: exactly 10.00, nothing left in inventory', json(costs) === json([333, 334, 333]) && s.report.balances.inventory === 0 && s.report.subledgers.inventory.layers.length === 0 && allOk(s.report));
+    const m = post(DEFAULT_OPENING, [buy('r1', 7, 1000), buy('r1b', 2, 301), sell('r2', 4, 500), sell('r3', 5, 500)], SET('movingAverage'));
+    say('moving average: 9 units costing 13.01, sold 4 then 5, take round(1,301 × 4 ÷ 9) = 5.78, then the remaining 7.23',
+      json(m.report.subledgers.inventory.sales.map((x) => x.cost)) === json([578, 723]) && m.report.balances.inventory === 0 && allOk(m.report));
+  }
+  // Mixing stated cost and units is refused, never blended.
+  {
+    const stated = post(DEFAULT_OPENING, [{ id: 'x1', kind: 'purchaseInventory', cost: usd(500), payment: 'cash' }]);
+    rejects('a purchase by units after inventory bought at a stated cost', stated, buy('x2', 10, usd(100)), 'INVENTORY_MODE_MIXED');
+    rejects('a sale by units of inventory held at a stated cost', stated, sell('x2', 1, usd(100)), 'INVENTORY_MODE_MIXED');
+    rejects('a write-down of inventory held at a stated cost', stated, { id: 'x2', kind: 'writeDownInventory', netRealizableValuePerUnit: 1 }, 'INVENTORY_WRITE_DOWN_NEEDS_UNITS');
+    const units = post(DEFAULT_OPENING, [buy('y1', 10, usd(100))]);
+    rejects('a purchase without units once inventory is tracked by units', units, { id: 'y2', kind: 'purchaseInventory', cost: usd(50), payment: 'cash' }, 'INVENTORY_MODE_MIXED');
+    rejects('a sale with a stated cost once inventory is tracked by units', units, { id: 'y2', kind: 'sale', price: usd(50), costOfGoods: usd(10), payment: 'cash' }, 'INVENTORY_MODE_MIXED');
+    rejects('a sale by units with a stated cost as well', units, { id: 'y2', kind: 'sale', price: usd(50), costOfGoods: usd(10), units: 1, payment: 'cash' }, 'INVENTORY_COST_FROM_LAYERS');
+    rejects('selling more units than are on hand', units, sell('y2', 11, usd(50)), 'INVENTORY_UNITS_EXCEEDED');
+    rejects('units when opening inventory is held at a stated cost', ledger({ cash: usd(1000), inventory: usd(500), commonStockAndApic: usd(1500) }), buy('z1', 5, usd(50)), 'INVENTORY_MODE_MIXED');
+    const svc = postAll(units, [{ id: 'y3', kind: 'sale', price: usd(40), costOfGoods: 0, payment: 'cash' }]);
+    say('a sale with no goods (stated cost 0) is still allowed beside units, and takes nothing from the layers', svc.report.balances.inventory === usd(100) && svc.report.subledgers.inventory.sales.length === 0 && allOk(svc.report));
+  }
+
+  // 4.7 Returns and discounts.
+  {
+    const credit = post(DEFAULT_OPENING, [buy('b1', 100, usd(1000)), buy('b2', 100, usd(1200)), sell('b3', 150, usd(3000), 'credit')], SET('fifo'));
+    const r1 = postAll(credit, [{ id: 'b4', kind: 'returnSale', saleId: 'b3', units: 10, refund: 0 }]).report;
+    say('credit sale, 10 of 150 returned with no refund: revenue 3,000 less returns 200 = net revenue 2,800; receivables 2,800',
+      r1.balances.revenue === usd(3000) && r1.balances.salesReturnsAndDiscounts === usd(200) && r1.incomeStatement.totalRevenue === usd(2800) && r1.balances.accountsReceivable === usd(2800) && allOk(r1));
+    say('…the 10 units come back at the cost they left at, round(1,600 × 10 ÷ 150) = 106.67: cost of goods 1,493.33, inventory 706.67, no cash moves',
+      r1.balances.costOfGoodsSold === 149333 && r1.balances.inventory === 70667 && r1.cashFlow.netChange === -usd(2200) && lineOr0(r1, 'refundsToCustomers') === 0
+      && layers(r1) === json([[50, usd(600)], [10, 10667]]));
+    const rest = postAll(credit, [{ id: 'b4', kind: 'returnSale', saleId: 'b3', units: 10, refund: 0 }, { id: 'b5', kind: 'returnSale', saleId: 'b3', units: 140, refund: 0 }]).report;
+    say('returning the other 140 reverses the sale exactly: returns 3,000, cost of goods 0, inventory back to 2,200, receivables 0',
+      rest.balances.salesReturnsAndDiscounts === usd(3000) && rest.balances.costOfGoodsSold === 0 && rest.balances.inventory === usd(2200) && rest.balances.accountsReceivable === 0 && allOk(rest));
+    rejects('a return beyond the units sold (duplicate or excessive)', postAll(credit, [{ id: 'b4', kind: 'returnSale', saleId: 'b3', units: 150, refund: 0 }]), { id: 'b5', kind: 'returnSale', saleId: 'b3', units: 1, refund: 0 }, 'RETURN_EXCEEDS_SOLD');
+    rejects('returning 151 of 150 units', credit, { id: 'b4', kind: 'returnSale', saleId: 'b3', units: 151, refund: 0 }, 'RETURN_EXCEEDS_SOLD');
+    rejects('a refund above the revenue the units carried', credit, { id: 'b4', kind: 'returnSale', saleId: 'b3', units: 10, refund: usd(200) + 1 }, 'REFUND_EXCEEDS_RETURN');
+    rejects('a return of goods that were not sold by units', credit, { id: 'b4', kind: 'returnSale', saleId: 'b1', units: 1, refund: 0 }, 'UNKNOWN_RECORD');
+    // Partly collected: 2,900 of 3,000 collected leaves 100 owed; a 200 return must refund at least 100.
+    const part = postAll(credit, [{ id: 'c1', kind: 'collectReceivable', amount: usd(2900) }]);
+    rejects('a return that would take receivables below zero (partly collected sale, nothing refunded)', part, { id: 'c2', kind: 'returnSale', saleId: 'b3', units: 10, refund: 0 }, 'RETURN_EXCEEDS_RECEIVABLE');
+    const pr = postAll(part, [{ id: 'c2', kind: 'returnSale', saleId: 'b3', units: 10, refund: usd(100) }]).report;
+    say('…refunding 100 and taking 100 off receivables: cash −100 as a refund to customers (operating), receivables 0, net revenue 2,800',
+      lineOr0(pr, 'refundsToCustomers') === -usd(100) && pr.balances.accountsReceivable === 0 && pr.incomeStatement.totalRevenue === usd(2800) && allOk(pr));
+    const cash = post(DEFAULT_OPENING, [buy('b1', 100, usd(1000)), sell('b2', 30, usd(900))], SET('fifo'));
+    rejects('a cash sale refunded at anything but the revenue the returned units carried', cash, { id: 'b3', kind: 'returnSale', saleId: 'b2', units: 3, refund: usd(80) }, 'REFUND_MUST_EQUAL_RETURN');
+    const cr = postAll(cash, [{ id: 'b3', kind: 'returnSale', saleId: 'b2', units: 3, refund: usd(90) }]).report;
+    say('cash sale of 30 for 900, 3 returned: refund 90 in cash (operating), returns 90, cost back 30, receivables untouched',
+      lineOr0(cr, 'refundsToCustomers') === -usd(90) && cr.balances.salesReturnsAndDiscounts === usd(90) && cr.balances.costOfGoodsSold === usd(270) && cr.balances.accountsReceivable === 0 && allOk(cr));
+    const disc = postAll(credit, [{ id: 'd1', kind: 'collectReceivable', amount: usd(2000), discount: usd(40) }]).report;
+    say('a prompt-payment discount of 40 with 2,000 collected: receivables −2,040, returns and discounts 40, cash +2,000 received from customers',
+      disc.balances.accountsReceivable === usd(960) && disc.balances.salesReturnsAndDiscounts === usd(40) && lineOr0(disc, 'receiptsFromCustomers') === usd(2000) && disc.incomeStatement.totalRevenue === usd(2960) && allOk(disc));
+    rejects('a collection plus discount above receivables', credit, { id: 'd1', kind: 'collectReceivable', amount: usd(2961), discount: usd(40) }, 'RECEIVABLE_OVERCOLLECTED');
+    const plain = postAll(credit, [{ id: 'd1', kind: 'collectReceivable', amount: usd(2000) }]);
+    say('a collection with no discount posts exactly the Phase 5B entry (one debit to cash, one credit to receivables)',
+      plain.report.journal.at(-1)?.lines.length === 2 && plain.report.journal.at(-1)?.memo === 'Collect from customers');
+  }
+  // Delivery against a deposit, by units.
+  {
+    const s = post(DEFAULT_OPENING, [buy('b1', 10, usd(100)), { id: 'd1', kind: 'receiveDeposit', amount: usd(300) }, { id: 'd2', kind: 'applyDeposit', depositId: 'd1', amount: usd(300), costOfGoods: 0, units: 4 }], SET('fifo'));
+    say('a deposit applied to 4 units: revenue 300, cost of goods 40 from the layer, 6 units left', s.report.balances.revenue === usd(300) && s.report.balances.costOfGoodsSold === usd(40) && layers(s.report) === json([[6, usd(60)]]) && allOk(s.report));
+  }
+
+  // 4.6 Write-downs: LCNRV under FIFO and average cost; lower of cost or market under LIFO (ASC 330-10-35-1B, -1C).
+  {
+    const f = post(DEFAULT_OPENING, BENCH, SET('fifo'));
+    const wf = postAll(f, [{ id: 'w1', kind: 'writeDownInventory', netRealizableValuePerUnit: usd(11) }]).report;
+    say('FIFO, 50 units at 12, net realizable value 11: written down 50 to 550, the loss in cost of goods sold (1,650)',
+      wf.balances.inventory === usd(550) && wf.balances.costOfGoodsSold === usd(1650) && wf.subledgers.inventory.writeDowns[0].basis === 'lowerOfCostAndNrv' && allOk(wf));
+    const none = postAll(f, [{ id: 'w1', kind: 'writeDownInventory', netRealizableValuePerUnit: usd(13) }]);
+    say('net realizable value 13, above cost: accepted with no entry and no change (not an error)', none.report.journal.length === f.report.journal.length && none.report.balances.inventory === usd(600) && none.report.subledgers.inventory.writeDowns[0].loss === 0);
+    const again = postAll(f, [{ id: 'w1', kind: 'writeDownInventory', netRealizableValuePerUnit: usd(11) }, { id: 'w2', kind: 'writeDownInventory', netRealizableValuePerUnit: usd(20) }]).report;
+    say('a later, higher value does not reverse a write-down: inventory stays 550 (ASC 330-10-35-14)', again.balances.inventory === usd(550) && again.balances.costOfGoodsSold === usd(1650));
+    const l = post(DEFAULT_OPENING, BENCH, SET('lifo'));
+    rejects('under LIFO, a write-down without replacement cost and normal profit', l, { id: 'w1', kind: 'writeDownInventory', netRealizableValuePerUnit: usd(9) }, 'LIFO_MARKET_INPUTS_REQUIRED');
+    const lcm = (rc: number) => postAll(l, [{ id: 'w1', kind: 'writeDownInventory', netRealizableValuePerUnit: usd(9), replacementCostPerUnit: usd(rc), normalProfitPerUnit: usd(2) }]).report;
+    const [mid, high, low] = [lcm(8), lcm(11), lcm(5)];
+    say('LIFO, 50 units at 10, NRV 9, normal profit 2: replacement cost 8 is market (between 7 and 9): loss 100 (LCNRV alone would give 50)',
+      mid.balances.inventory === usd(400) && mid.subledgers.inventory.writeDowns[0].marketPerUnit === usd(8) && mid.subledgers.inventory.writeDowns[0].basis === 'lowerOfCostOrMarket' && allOk(mid));
+    say('…replacement cost 11 is capped at NRV 9 (loss 50); replacement cost 5 is raised to the floor NRV − profit = 7 (loss 150)',
+      high.balances.inventory === usd(450) && low.balances.inventory === usd(350) && allOk(high) && allOk(low));
+    // A loss spread over layers by their excess over market: layers 10 at 10 (100) and 10 at 30 (300), NRV 15: loss 150, all from the second.
+    const two = post(DEFAULT_OPENING, [buy('a1', 10, usd(100)), buy('a2', 10, usd(300)), { id: 'a3', kind: 'writeDownInventory', netRealizableValuePerUnit: usd(15) }], SET('fifo')).report;
+    say('one test for the whole item (cost 400 vs 20 × 15 = 300): loss 100, taken from the layer above market, none below it',
+      two.balances.inventory === usd(300) && layers(two) === json([[10, usd(100)], [10, usd(200)]]) && allOk(two));
+  }
+
+  // 4.8 Depreciation methods. Cost 36,000, salvage 6,000, 5 years.
+  {
+    say('double-declining schedule: 14,400; 8,640; 5,184; 1,776 (limited by salvage); 0: total 30,000 (ACCOUNTS_SPEC §4.8)',
+      json(decliningBalanceYears(usd(36000), usd(6000), 60, 2_000_000)) === json([usd(14400), usd(8640), usd(5184), usd(1776), 0]));
+    say('…a 1.5× factor switches to straight line when that gives more, and still ends exactly at salvage',
+      (() => { const y = decliningBalanceYears(usd(36000), usd(6000), 60, 1_500_000); return y.reduce((a, b) => a + b, 0) === usd(30000) && y[0] === usd(10800) && y.every((v) => v >= 0); })());
+    const ddb: Transaction = { id: 'e1', kind: 'purchaseEquipment', cost: usd(36000), salvage: usd(6000), usefulLifeYears: 5, payment: 'cash', method: 'decliningBalance' };
+    const y1 = post(DEFAULT_OPENING, [ddb, { id: 'e2', kind: 'depreciate', assetId: 'e1', months: 12 }]).report;
+    const halves = post(DEFAULT_OPENING, [ddb, { id: 'e2', kind: 'depreciate', assetId: 'e1', months: 5 }, { id: 'e3', kind: 'depreciate', assetId: 'e1', months: 7 }]).report;
+    say('declining balance in the engine: 12 months = 14,400; 5 months then 7 = 6,000 + 8,400, the same 14,400 (partial periods, cumulative)',
+      y1.balances.depreciationExpense === usd(14400) && halves.balances.depreciationExpense === usd(14400) && halves.journal.slice(-2).map((e) => e.lines[0].amount).join() === `${usd(6000)},${usd(8400)}` && allOk(halves));
+    rejects('depreciating past 12 months in the one period', post(DEFAULT_OPENING, [ddb, { id: 'e2', kind: 'depreciate', assetId: 'e1', months: 12 }]), { id: 'e3', kind: 'depreciate', assetId: 'e1', months: 1 }, 'DEPRECIATION_PERIOD_EXCEEDED');
+    rejects('a declining-balance factor above 4', ledger(), { ...ddb, decliningFactor: 4.5 } as Transaction, 'INVALID_INPUT');
+    const sold = postAll(post(DEFAULT_OPENING, [ddb, { id: 'e2', kind: 'depreciate', assetId: 'e1', months: 12 }]), [{ id: 'e3', kind: 'disposeAsset', assetId: 'e1', proceeds: usd(20000) }]).report;
+    say('disposal after declining-balance depreciation: carrying 21,600, proceeds 20,000, loss 1,600', sold.balances.gainLossOnDisposal === -usd(1600) && sold.balances.propertyPlantEquipment === 0 && sold.balances.accumulatedDepreciation === 0 && allOk(sold));
+    const short: Transaction = { id: 'f1', kind: 'purchaseEquipment', cost: usd(10000), salvage: usd(1000), usefulLifeYears: 1, payment: 'cash', method: 'decliningBalance' };
+    const full = post(DEFAULT_OPENING, [short, { id: 'f2', kind: 'depreciate', assetId: 'f1', months: 12 }]);
+    say('a one-year declining-balance asset stops at salvage: 20,000 by the rate, limited to 9,000; carrying amount = salvage 1,000', full.report.balances.depreciationExpense === usd(9000) && full.report.subledgers.assets[0].cost - full.report.subledgers.assets[0].accumulatedDepreciation === usd(1000) && allOk(full.report));
+    rejects('depreciating a fully depreciated asset', ledger({ balances: { cash: usd(100), propertyPlantEquipment: usd(5000), accumulatedDepreciation: usd(5000), commonStockAndApic: usd(100) }, assets: [{ id: 'old', cost: usd(5000), accumulatedDepreciation: usd(5000), salvage: 0, remainingLifeMonths: 0 }] }),
+      { id: 'f3', kind: 'depreciate', assetId: 'old', months: 1 }, 'DEPRECIATION_EXCEEDS_DEPRECIABLE_COST');
+    const uop: Transaction = { id: 'u1', kind: 'purchaseEquipment', cost: usd(36000), salvage: usd(6000), usefulLifeYears: 5, payment: 'cash', method: 'unitsOfProduction', totalUnits: 100000 };
+    const u = post(DEFAULT_OPENING, [uop, { id: 'u2', kind: 'depreciate', assetId: 'u1', months: 12, units: 25000 }]).report;
+    const u2 = post(DEFAULT_OPENING, [uop, { id: 'u2', kind: 'depreciate', assetId: 'u1', months: 4, units: 10000 }, { id: 'u3', kind: 'depreciate', assetId: 'u1', months: 8, units: 15000 }]).report;
+    say('units of production: 30,000 ÷ 100,000 units = 0.30 a unit; 25,000 units = 7,500, the same as 10,000 then 15,000 (3,000 + 4,500)',
+      u.balances.depreciationExpense === usd(7500) && u2.balances.depreciationExpense === usd(7500) && allOk(u2));
+    rejects('units of production without units', post(DEFAULT_OPENING, [uop]), { id: 'u2', kind: 'depreciate', assetId: 'u1', months: 1 }, 'INVALID_INPUT');
+    rejects('units on a straight-line asset', post(DEFAULT_OPENING, [{ id: 's1', kind: 'purchaseEquipment', cost: usd(1000), salvage: 0, usefulLifeYears: 2, payment: 'cash' }]), { id: 's2', kind: 'depreciate', assetId: 's1', months: 1, units: 5 }, 'INVALID_INPUT');
+    rejects('more units than the asset is expected to produce', post(DEFAULT_OPENING, [uop]), { id: 'u2', kind: 'depreciate', assetId: 'u1', months: 1, units: 100001 }, 'DEPRECIATION_EXCEEDS_DEPRECIABLE_COST');
+    // Changes of estimate are prospective (ASC 250-10-45-17).
+    const sl = post(DEFAULT_OPENING, [{ id: 'g1', kind: 'purchaseEquipment', cost: usd(36000), salvage: usd(6000), usefulLifeYears: 5, payment: 'cash' }, { id: 'g2', kind: 'depreciate', assetId: 'g1', months: 6 }]);
+    const changed = postAll(sl, [{ id: 'g3', kind: 'changeEstimate', assetId: 'g1', remainingLifeMonths: 24, salvage: usd(3000) }, { id: 'g4', kind: 'depreciate', assetId: 'g1', months: 6 }]);
+    say('straight line 6 months = 3,000; carrying 33,000 re-estimated to 24 months and salvage 3,000: the next 6 months = 30,000 × 6 ÷ 24 = 7,500',
+      changed.report.journal.at(-1)?.lines[0].amount === usd(7500) && changed.report.balances.depreciationExpense === usd(10500) && allOk(changed.report));
+    say('…the change itself posts nothing, and the depreciation recorded before it is unchanged (history kept)',
+      postAll(sl, [{ id: 'g3', kind: 'changeEstimate', assetId: 'g1', remainingLifeMonths: 24, salvage: usd(3000) }]).report.journal.length === sl.report.journal.length
+      && json(changed.report.journal.slice(0, sl.report.journal.length)) === json(sl.report.journal)
+      && changed.report.subledgers.assets[0].estimateChanges?.[0].carryingAmount === usd(33000));
+    rejects('salvage raised above the carrying amount', sl, { id: 'g3', kind: 'changeEstimate', assetId: 'g1', salvage: usd(33000) + 1 }, 'SALVAGE_EXCEEDS_CARRYING');
+    rejects('a change of estimate with nothing changed', sl, { id: 'g3', kind: 'changeEstimate', assetId: 'g1' }, 'INVALID_INPUT');
+    rejects('remaining months for a units-of-production asset', post(DEFAULT_OPENING, [uop]), { id: 'u2', kind: 'changeEstimate', assetId: 'u1', remainingLifeMonths: 12 }, 'INVALID_INPUT');
+    const ru = post(DEFAULT_OPENING, [uop, { id: 'u2', kind: 'depreciate', assetId: 'u1', months: 6, units: 20000 }, { id: 'u3', kind: 'changeEstimate', assetId: 'u1', remainingUnits: 40000 }, { id: 'u4', kind: 'depreciate', assetId: 'u1', months: 6, units: 10000 }]).report;
+    say('units of production re-estimated: 6,000 taken, 24,000 left over 40,000 more units; 10,000 units = 6,000', ru.journal.at(-1)?.lines[0].amount === usd(6000) && allOk(ru));
+    const dbChange = post(DEFAULT_OPENING, [ddb, { id: 'e2', kind: 'depreciate', assetId: 'e1', months: 6 }, { id: 'e3', kind: 'changeEstimate', assetId: 'e1', remainingLifeMonths: 36 }, { id: 'e4', kind: 'depreciate', assetId: 'e1', months: 6 }]).report;
+    say('declining balance re-estimated restarts from the carrying amount: 7,200 taken, carrying 28,800 over 36 months: 28,800 × 2 × 6 ÷ 36 = 9,600',
+      dbChange.journal.at(-1)?.lines[0].amount === usd(9600) && allOk(dbChange));
+  }
+
+  // 4.9 Land and intangibles.
+  {
+    const land = post(DEFAULT_OPENING, [{ id: 'p1', kind: 'purchaseLand', cost: usd(50000), payment: 'cash' }]).report;
+    say('land bought for 50,000: land 50,000, an investing outflow on its own line, no depreciation', land.balances.land === usd(50000) && lineOr0(land, 'purchaseOfLand') === -usd(50000) && land.cashFlow.investing.total === -usd(50000) && allOk(land));
+    const lc = post(DEFAULT_OPENING, [{ id: 'p1', kind: 'purchaseLand', cost: usd(50000), payment: 'credit', loan: { classification: 'noncurrent', annualRate: 0.06 } }]).report;
+    say('land bought with a note: noncurrent notes 50,000, disclosed as noncash investing and financing, no cash', lc.balances.notesPayableNoncurrent === usd(50000) && lc.cashFlow.noncash.investing === -usd(50000) && lc.cashFlow.noncash.financing === usd(50000) && lc.cashFlow.netChange === 0 && allOk(lc));
+    const ls = post(DEFAULT_OPENING, [{ id: 'p1', kind: 'purchaseLand', cost: usd(50000), payment: 'cash' }]);
+    rejects('depreciating land', ls, { id: 'p2', kind: 'depreciate', assetId: 'p1', months: 12 }, 'LAND_NOT_DEPRECIATED');
+    rejects('an impairment test on land', ls, { id: 'p2', kind: 'testImpairment', assetId: 'p1', undiscountedCashFlows: 0, fairValue: 0 }, 'LAND_NOT_SUPPORTED');
+    rejects('a change of estimate on land', ls, { id: 'p2', kind: 'changeEstimate', assetId: 'p1', remainingLifeMonths: 10 }, 'LAND_NOT_SUPPORTED');
+    rejects('disposing of land (not modelled)', ls, { id: 'p2', kind: 'disposeAsset', assetId: 'p1', proceeds: usd(1) }, 'UNKNOWN_RECORD');
+    const ia = post(DEFAULT_OPENING, [{ id: 'i1', kind: 'purchaseIntangible', cost: usd(12000), usefulLifeYears: 4 }, { id: 'i2', kind: 'amortize', intangibleId: 'i1', months: 12 }]).report;
+    say('a purchased licence of 12,000 over 4 years: amortization 3,000 a year, carrying 9,000; purchase −12,000 investing on its own line',
+      ia.balances.amortizationExpense === usd(3000) && ia.balances.intangibleAssets - ia.balances.accumulatedAmortization === usd(9000) && lineOr0(ia, 'purchaseOfIntangibles') === -usd(12000) && allOk(ia));
+    say('…amortization moves no cash: added back in full in the indirect view, apart from depreciation', adj(ia, 'accumulatedAmortization') === usd(3000) && adj(ia, 'accumulatedDepreciation') === 0 && ia.cashFlow.operatingIndirect.total === 0);
+    const is = post(DEFAULT_OPENING, [{ id: 'i1', kind: 'purchaseIntangible', cost: usd(12000), usefulLifeYears: 4 }]);
+    rejects('a residual value for an intangible', is, { id: 'i2', kind: 'changeEstimate', assetId: 'i1', salvage: usd(1) }, 'INTANGIBLE_RESIDUAL_ZERO');
+    rejects('more than 12 months of amortization in the period', postAll(is, [{ id: 'i2', kind: 'amortize', intangibleId: 'i1', months: 12 }]), { id: 'i3', kind: 'amortize', intangibleId: 'i1', months: 1 }, 'AMORTIZATION_PERIOD_EXCEEDED');
+    rejects('depreciating an intangible (it is amortized)', is, { id: 'i2', kind: 'depreciate', assetId: 'i1', months: 1 }, 'UNKNOWN_RECORD');
+  }
+
+  // 4.10 Impairment (ASC 360-10-35-17, -20). Carrying 30,000 (cost 36,000, depreciation 6,000), salvage 6,000, 48 months left.
+  {
+    const OPEN: OpeningPosition = { balances: { cash: usd(1000), propertyPlantEquipment: usd(36000), accumulatedDepreciation: usd(6000), commonStockAndApic: usd(31000) },
+      assets: [{ id: 'm', cost: usd(36000), accumulatedDepreciation: usd(6000), salvage: usd(6000), remainingLifeMonths: 48 }] };
+    const base = ledger(OPEN);
+    const hit = postAll(base, [{ id: 't1', kind: 'testImpairment', assetId: 'm', undiscountedCashFlows: usd(25000), fairValue: usd(22000) }]);
+    say('undiscounted 25,000 < carrying 30,000: impaired; loss = 30,000 − fair value 22,000 = 8,000, in accumulated impairment',
+      hit.report.balances.impairmentLoss === usd(8000) && hit.report.balances.accumulatedImpairment === usd(8000) && hit.report.subledgers.assets[0].accumulatedImpairment === usd(8000) && allOk(hit.report));
+    say('…no cash moves: the loss is added back in the indirect view, apart from depreciation', adj(hit.report, 'accumulatedImpairment') === usd(8000) && hit.report.cashFlow.operatingIndirect.total === 0 && hit.report.cashFlow.netChange === 0);
+    const after = postAll(hit, [{ id: 't2', kind: 'depreciate', assetId: 'm', months: 1 }, { id: 't3', kind: 'depreciate', assetId: 'm', months: 2 }]).report;
+    say('…the new basis is depreciated over the 48 months left: (22,000 − 6,000) ÷ 48 = 333.33, then 666.67 for 2 months (cumulative)',
+      after.journal.slice(-2).map((e) => e.lines[0].amount).join() === '33333,66667' && allOk(after));
+    const ok = postAll(base, [{ id: 't1', kind: 'testImpairment', assetId: 'm', undiscountedCashFlows: usd(30000), fairValue: usd(20000) }]);
+    say('undiscounted 30,000 = carrying: recoverable, so no loss even though fair value 20,000 is lower; the test is kept, not refused',
+      ok.report.balances.impairmentLoss === 0 && ok.report.journal.length === base.report.journal.length && ok.report.subledgers.assets[0].impairmentTests?.[0].recoverable === true && allOk(ok.report));
+    const up = postAll(base, [{ id: 't1', kind: 'testImpairment', assetId: 'm', undiscountedCashFlows: usd(29000), fairValue: usd(31000) }]);
+    say('fails the first test but fair value 31,000 is above carrying: no write-up and no negative loss', up.report.balances.impairmentLoss === 0 && up.report.subledgers.assets[0].impairmentTests?.[0].loss === 0 && up.report.subledgers.assets[0].cost === usd(36000));
+    const deep = postAll(base, [{ id: 't1', kind: 'testImpairment', assetId: 'm', undiscountedCashFlows: usd(5000), fairValue: usd(4000) }]).report;
+    say('fair value 4,000 below salvage: loss 26,000 and salvage capped at the new carrying amount 4,000', deep.balances.impairmentLoss === usd(26000) && deep.subledgers.assets[0].salvage === usd(4000) && allOk(deep));
+    const twice = postAll(hit, [{ id: 't2', kind: 'testImpairment', assetId: 'm', undiscountedCashFlows: usd(40000), fairValue: usd(35000) }]).report;
+    say('a later recovery is not reversed: accumulated impairment stays 8,000', twice.balances.accumulatedImpairment === usd(8000) && twice.balances.impairmentLoss === usd(8000));
+    const gone = postAll(hit, [{ id: 't2', kind: 'disposeAsset', assetId: 'm', proceeds: usd(20000) }]).report;
+    say('disposal after impairment: carrying 22,000, proceeds 20,000, loss 2,000; cost, depreciation and impairment all removed; the impairment add-back stays 8,000',
+      gone.balances.gainLossOnDisposal === -usd(2000) && gone.balances.accumulatedImpairment === 0 && gone.balances.propertyPlantEquipment === 0 && adj(gone, 'accumulatedImpairment') === usd(8000) && allOk(gone));
+    const it = post(DEFAULT_OPENING, [{ id: 'i1', kind: 'purchaseIntangible', cost: usd(12000), usefulLifeYears: 4 }, { id: 'i2', kind: 'testImpairment', assetId: 'i1', undiscountedCashFlows: usd(10000), fairValue: usd(9000) }, { id: 'i3', kind: 'amortize', intangibleId: 'i1', months: 12 }]).report;
+    say('an intangible impaired to 9,000 is amortized over its 48 months from there: 2,250 a year', it.balances.impairmentLoss === usd(3000) && it.balances.amortizationExpense === usd(2250) && allOk(it));
+  }
+
+  // Regression: the Phase 5E.2 engine's results are unchanged. A seeded corpus of schema 2 sequences, each report
+  // projected onto its 5E.2 shape (scripts/verify/tier1-fingerprint.ts); the digest was computed by that file on the
+  // Phase 5E.2 engine (commit 14d8039) and is reproduced here by the 5E.3 engine.
+  {
+    const fp = tier1Fingerprint();
+    console.log(`    Tier 1 fingerprint: ${fp.digest} (${fp.accepted} accepted, ${fp.rejected} rejected)`);
+    say('regression: 120 schema 2 sequences (2,273 accepted states, 1,327 rejections) report byte-identically to the Phase 5E.2 engine',
+      fp.digest === TIER1_DIGEST && fp.accepted === 2273 && fp.rejected === 1327);
+  }
+
+  // Tamper detection for the three new invariants and the new records.
+  {
+    const run = replay({ opening: DEFAULT_OPENING, settings: SET('fifo'), transactions: [
+      ...BENCH, { id: 'k1', kind: 'returnSale', saleId: 'b3', units: 5, refund: usd(100) },
+      { id: 'k2', kind: 'purchaseEquipment', cost: usd(9000), salvage: usd(1000), usefulLifeYears: 2, payment: 'cash' }, { id: 'k3', kind: 'depreciate', assetId: 'k2', months: 6 },
+      { id: 'k4', kind: 'testImpairment', assetId: 'k2', undiscountedCashFlows: usd(5000), fairValue: usd(4000) },
+      { id: 'k5', kind: 'purchaseIntangible', cost: usd(2400), usefulLifeYears: 2 }, { id: 'k6', kind: 'amortize', intangibleId: 'k5', months: 6 },
+      { id: 'k7', kind: 'purchaseLand', cost: usd(5000), payment: 'cash' },
+    ] });
+    if (!run.ok) throw new Error('T: tamper run failed');
+    const r = run.final.report; const s = run.final.settings;
+    const tamper = (f: (x: Report) => void) => { const c = JSON.parse(json(r)) as Report; f(c); return checkInvariants(c, s).filter((i) => !i.ok).map((i) => i.id); };
+    say('the untampered Tier 2 report passes all 18 invariants', checkInvariants(r, s).length === 18 && checkInvariants(r, s).every((i) => i.ok));
+    say('a cent added to a cost layer breaks inventory conservation', tamper((x) => { x.subledgers.inventory.layers[0].cost += 1; }).includes('inventory-conservation'));
+    say('a unit added to a cost layer breaks inventory conservation', tamper((x) => { x.subledgers.inventory.layers[0].units += 1; }).includes('inventory-conservation'));
+    say('more units returned than sold breaks inventory conservation', tamper((x) => { x.subledgers.inventory.sales[0].returnedUnits = 151; }).includes('inventory-conservation'));
+    say('cost left in a layer with no units breaks inventory conservation', tamper((x) => { x.subledgers.inventory.layers[0].units = 0; }).includes('inventory-conservation'));
+    say('a sale cost changed in the record breaks inventory conservation', tamper((x) => { x.subledgers.inventory.sales[0].cost -= 1; }).includes('inventory-conservation'));
+    say('depreciation below salvage breaks long-lived asset bounds', tamper((x) => { x.subledgers.assets[0].accumulatedDepreciation += usd(5000); }).includes('long-lived-asset-bounds'));
+    say('a negative accumulated impairment breaks long-lived asset bounds', tamper((x) => { x.subledgers.assets[0].accumulatedImpairment = -1; }).includes('long-lived-asset-bounds'));
+    say('an intangible amortized past its schedule breaks long-lived asset bounds', tamper((x) => { x.subledgers.intangibles[0].monthsTaken = 25; }).includes('long-lived-asset-bounds'));
+    say('negative land breaks long-lived asset bounds', tamper((x) => { x.subledgers.land[0].cost = -1; }).includes('long-lived-asset-bounds'));
+    say('an amortization add-back left out breaks add-back neutrality', tamper((x) => { const l = x.cashFlow.operatingIndirect.noncashAdjustments.find((y) => y.key === 'accumulatedAmortization'); if (l) l.amount = 0; }).includes('addback-neutrality'));
+    say('an impairment add-back changed breaks add-back neutrality', tamper((x) => { const l = x.cashFlow.operatingIndirect.noncashAdjustments.find((y) => y.key === 'accumulatedImpairment'); if (l) l.amount += 1; }).includes('addback-neutrality'));
+    say('a land, intangible or impairment record out of step with the ledger breaks subledger reconciliation',
+      tamper((x) => { x.subledgers.land[0].cost += 1; }).includes('subledger-reconciliation') && tamper((x) => { x.subledgers.intangibles[0].cost += 1; }).includes('subledger-reconciliation')
+      && tamper((x) => { x.subledgers.assets[0].accumulatedImpairment = (x.subledgers.assets[0].accumulatedImpairment ?? 0) + 1; }).includes('subledger-reconciliation'));
   }
 }
 

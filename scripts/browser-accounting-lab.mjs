@@ -137,7 +137,8 @@ try {
   check('the Lab opens on the simple company: assets $100,000.00 = liabilities $0.00 + equity $100,000.00',
     /Assets \$100,000\.00 = Liabilities \$0\.00 \+ Equity \$100,000\.00/.test(await status()));
   // 5E.2: "12 of 12" before the three Tier 1 invariants.
-  check('15 of 15 checks hold at the opening', (await status()).includes('15 of 15 checks hold'));
+  // 5E.3: was 15 of 15 (three Tier 2 checks added).
+  check('18 of 18 checks hold at the opening', (await status()).includes('18 of 18 checks hold'));
 
   // ---- income tax on at 25%
   await page.click('.al-tax input[type=checkbox]');
@@ -179,7 +180,7 @@ try {
   const s = await status();
   check('equation bar: assets $172,800.00 = liabilities $70,800.00 + equity $102,000.00 (spec §11.9)',
     /Assets \$172,800\.00 = Liabilities \$70,800\.00 \+ Equity \$102,000\.00/.test(s), s);
-  check('15 of 15 checks hold after the year', s.includes('15 of 15 checks hold'));
+  check('18 of 18 checks hold after the year (5E.3: was 15 of 15)', s.includes('18 of 18 checks hold'));
   const is = await cardText('Income statement');
   check('income statement: tax 2,000.00 on income before tax 8,000.00, net income 6,000.00 (unchanged by #16)',
     /Income before tax\D*8,000\.00/.test(is) && /Income tax expense\D*2,000\.00/.test(is) && /Net income\D*6,000\.00$/.test(is), is.slice(-200));
@@ -237,12 +238,13 @@ try {
     (await historyCount()) === 17 && /Assets \$172,800\.00 = Liabilities \$70,800\.00 \+ Equity \$102,000\.00/.test(await status()));
   // 5E.2: the working document is stored under the schema 2 key; was the version 1 key 'spire:accounting.lab' and the
   // notice 'could not be restored'. The unreadable copy is now set aside, not overwritten.
-  const corrupt = JSON.stringify({ labSchema: 2, data: { name: 'x', transactions: [{ kind: 'mint' }] } });
-  await page.evaluate((c) => localStorage.setItem('spire:accounting.lab.v2', c), corrupt);
+  // 5E.3: the schema 3 key 'spire:accounting.lab.v3' (was 'spire:accounting.lab.v2', labSchema 2, '….v2-unreadable').
+  const corrupt = JSON.stringify({ labSchema: 3, data: { name: 'x', transactions: [{ kind: 'mint' }] } });
+  await page.evaluate((c) => localStorage.setItem('spire:accounting.lab.v3', c), corrupt);
   await page.reload({ waitUntil: 'networkidle0' });
   await openLab();
   check('a corrupted stored document falls back to the simple company with a notice', /Assets \$100,000\.00/.test(await status()) && (await historyCount()) === 1 && (await page.content()).includes('could not be read'));
-  check('…and the unreadable copy is set aside, not deleted', (await page.evaluate(() => localStorage.getItem('spire:accounting.lab.v2-unreadable'))) === corrupt);
+  check('…and the unreadable copy is set aside, not deleted', (await page.evaluate(() => localStorage.getItem('spire:accounting.lab.v3-unreadable'))) === corrupt);
 
   // Migration (Phase 5E.2): a document saved by a Phase 5D build, under the version 1 key only.
   log('Migration from version 1');
@@ -251,12 +253,24 @@ try {
   await page.reload({ waitUntil: 'networkidle0' });
   await openLab();
   check('a version 1 document opens with its transaction: assets $60,000.00', (await historyCount()) === 2 && /Assets \$60,000\.00 = Liabilities \$0\.00 \+ Equity \$60,000\.00/.test(await status()));
-  const stored = await page.evaluate(() => ({ v1: localStorage.getItem('spire:accounting.lab'), backup: localStorage.getItem('spire:accounting.lab.v1-backup'), v2: localStorage.getItem('spire:accounting.lab.v2') }));
-  check('the version 1 original is untouched, a backup copy is kept, and the migrated document is saved under the schema 2 key',
-    stored.v1 === v1 && stored.backup === v1 && !!stored.v2 && JSON.parse(stored.v2).labSchema === 2 && JSON.parse(stored.v2).data.transactions.length === 1);
+  // 5E.3: migrated to the schema 3 key (was: saved under the schema 2 key 'spire:accounting.lab.v2' with labSchema 2).
+  const stored = await page.evaluate(() => ({ v1: localStorage.getItem('spire:accounting.lab'), backup: localStorage.getItem('spire:accounting.lab.v1-backup'), v2: localStorage.getItem('spire:accounting.lab.v2'), v3: localStorage.getItem('spire:accounting.lab.v3') }));
+  check('the version 1 original is untouched, a backup copy is kept, and the migrated document is saved under the schema 3 key (never the schema 2 key)',
+    stored.v1 === v1 && stored.backup === v1 && stored.v2 === null && !!stored.v3 && JSON.parse(stored.v3).labSchema === 3 && JSON.parse(stored.v3).data.transactions.length === 1);
   await page.reload({ waitUntil: 'networkidle0' });
   await openLab();
-  check('after another reload it is read from the schema 2 key, unchanged', (await historyCount()) === 2 && /Assets \$60,000\.00/.test(await status()));
+  check('after another reload it is read from the schema 3 key, unchanged', (await historyCount()) === 2 && /Assets \$60,000\.00/.test(await status()));
+
+  // Migration (Phase 5E.3): a document saved by a Phase 5E.2 build, under the schema 2 key only.
+  log('Migration from schema 2');
+  const v2doc = JSON.stringify({ labSchema: 2, data: { name: 'Tier 1 shop', opening: { balances: { cash: 5000000, accountsReceivable: 1000000, allowanceForCreditLosses: 50000, commonStockAndApic: 5950000 } }, settings: { incomeTax: { enabled: false, rate: 0.25 } }, transactions: [{ id: 't1', kind: 'estimateCreditLosses', expectedLossRate: 0.1 }] } });
+  await page.evaluate((x) => { localStorage.clear(); localStorage.setItem('spire:accounting.lab.v2', x); }, v2doc);
+  await page.reload({ waitUntil: 'networkidle0' });
+  await openLab();
+  check('a schema 2 document opens with its transaction: assets 59,000.00 after raising the allowance to 1,000', (await historyCount()) === 2 && /Assets \$59,000\.00 = Liabilities \$0\.00 \+ Equity \$59,000\.00/.test(await status()), await status());
+  const stored2 = await page.evaluate(() => ({ v2: localStorage.getItem('spire:accounting.lab.v2'), backup: localStorage.getItem('spire:accounting.lab.v2-backup'), v3: localStorage.getItem('spire:accounting.lab.v3') }));
+  check('the schema 2 original is untouched, backed up once, and the document is saved under the schema 3 key',
+    stored2.v2 === v2doc && stored2.backup === v2doc && !!stored2.v3 && JSON.parse(stored2.v3).labSchema === 3 && JSON.parse(stored2.v3).data.transactions.length === 1);
   await page.evaluate(() => localStorage.clear());
   await page.reload({ waitUntil: 'networkidle0' });
   await openLab();
@@ -322,8 +336,8 @@ try {
   await clickButton('Ridgeline Consulting: a consulting firm (services)');
   await clickButton('Start from Ridgeline Consulting');
   await page.waitForFunction(() => document.querySelector('.al-statusbar')?.textContent.includes('92,000.00'));
-  check('Ridgeline opens at assets $92,000.00 = $12,000.00 + $80,000.00 with all 15 checks',
-    /Assets \$92,000\.00 = Liabilities \$12,000\.00 \+ Equity \$80,000\.00/.test(await status()) && (await status()).includes('15 of 15 checks hold'));
+  check('Ridgeline opens at assets $92,000.00 = $12,000.00 + $80,000.00 with all 18 checks (5E.3: was 15)',
+    /Assets \$92,000\.00 = Liabilities \$12,000\.00 \+ Equity \$80,000\.00/.test(await status()) && (await status()).includes('18 of 18 checks hold'));
   check('the banner says the template is illustrative, not a benchmark', (await text('.al-banner')).includes('not industry benchmarks'));
   const openingText = await text('.al-opening');
   check('the opening editor shows its allowance and wages owed under More accounts', openingText.includes('Wages owed (accrued)') && openingText.includes('Allowance for credit losses'), `name field: ${await page.$eval('.al-opening input[type=text]', (e) => e.value)}; ${openingText.slice(openingText.indexOf('More accounts'), openingText.indexOf('More accounts') + 120)}`);
@@ -341,8 +355,8 @@ try {
   await step('take a deposit', async () => { await kind('receiveDeposit'); await type('Deposit received', 3000); });
   await step('deliver against it', async () => { await kind('applyDeposit'); await type('Part of the deposit used', 3000); await type('Cost of the goods delivered', 0); });
   // By hand: ACCOUNTING_LAB_SPEC §15.8.
-  check('after the nine Tier 1 transactions: assets $81,000.00 = liabilities $4,000.00 + equity $77,000.00, all 15 checks',
-    /Assets \$81,000\.00 = Liabilities \$4,000\.00 \+ Equity \$77,000\.00/.test(await status()) && (await status()).includes('15 of 15 checks hold'), await status());
+  check('after the nine Tier 1 transactions: assets $81,000.00 = liabilities $4,000.00 + equity $77,000.00, all 18 checks (5E.3: was 15)',
+    /Assets \$81,000\.00 = Liabilities \$4,000\.00 \+ Equity \$77,000\.00/.test(await status()) && (await status()).includes('18 of 18 checks hold'), await status());
   const isText = await cardText('Income statement');
   check('the income statement shows the 1,000 disposal loss apart from revenue', isText.includes('Gain (loss) on disposal of assets') && /(−|-|\()1,000\.00/.test(isText), isText.slice(0, 400));
   check('the retained earnings statement names the 1,000 treasury charge', (await cardText('Balance sheet')).includes('Less treasury shares reissued below cost'));
@@ -389,15 +403,15 @@ try {
   const methods = await text('.al-main > .lx .lx-body');
   check('the cash-method explanation quotes the engine: 0.00 by both views', methods.includes('$0.00 by the indirect view and $0.00 by the direct'), methods.slice(0, 200));
   for (const t of await page.$$('[role=tab]')) if ((await t.evaluate((e) => e.textContent)) === 'Concepts') await t.click();
-  check('the Concepts tab offers fifteen ideas, all closed (5E.2: was eleven)', (await page.$$('.al-concepts .lx-trigger')).length === 15 && !(await page.$('.al-concepts .lx-body')));
+  check('the Concepts tab offers nineteen ideas, all closed (5E.2: was eleven; 5E.3: was fifteen)', (await page.$$('.al-concepts .lx-trigger')).length === 19 && !(await page.$('.al-concepts .lx-body')));
   await (await trigger('Capital expenditure and depreciation')).click();
   check('opening one shows its fields', (await text('.al-concepts')).includes('Where the usual reading stops'));
   await step('overspend', async () => { await kind('payOperatingExpense'); await type('Expense paid', 200000); });
   for (const t of await page.$$('[role=tab]')) if ((await t.evaluate((e) => e.textContent)) === 'Checks') await t.click();
   await (await trigger('Distress or an accounting error?')).click();
   const distress = await text('.al-details .lx-body');
-  check('negative cash is called distress, not an accounting error, with all 15 checks holding',
-    distress.includes('Financial distress is not an accounting error') && distress.includes('all 15 checks still hold') && (await status()).includes('15 of 15 checks hold'), distress.slice(0, 300));
+  check('negative cash is called distress, not an accounting error, with all 18 checks holding (5E.3: was 15)',
+    distress.includes('Financial distress is not an accounting error') && distress.includes('all 18 checks still hold') && (await status()).includes('18 of 18 checks hold'), distress.slice(0, 300));
   await shot('07-explanations');
 
   // ---- experiments
@@ -434,7 +448,7 @@ try {
     if (await page.$('.al-exp-confirm')) await clickButton('Replace and start');
     for (const label of steps) { await fillStep(label); const r = await submit(); check(`${title}: “${label}” fills the form and is accepted`, r.ok, r.text); }
     const st = await status();
-    check(`${title}: ${expect.name}`, expect.re.test(st) && st.includes('15 of 15 checks hold'), st);
+    check(`${title}: ${expect.name}`, expect.re.test(st) && st.includes('18 of 18 checks hold'), st); // 5E.3: was 15 of 15
     await clickButton('Leave experiment');
   };
   await play('Profitable but cash-poor', ['Stock up on account', 'Make a credit sale', 'Pay the supplier', 'Pay running costs', 'Collect part of the money'],
@@ -466,6 +480,74 @@ try {
   await fillStep('Pay the dividend');
   check('a changed dividend is what the payment step suggests', (await (await field('Cash paid')).$eval('input', (e) => e.value)) === '5,000');
   await clickButton('Leave experiment');
+
+  // ---- Phase 5E.3: Lantern Books by the unit, a return, the cost flow policy and impairment.
+  // Figures by hand: ACCOUNTING_LAB_SPEC §16 (books 2,500 at 10 and 2,500 at 14; fittings carrying 18,000, 72 months left).
+  log('Tier 2: units, a return, the cost flow policy and impairment');
+  await page.setViewport({ width: 1440, height: 900 });
+  await tabTo('Opening position');
+  await clickButton('Lantern Books: a bookshop (retail)');
+  if (await page.$('.al-opening .al-exp-confirm')) await clickButton('Start from Lantern Books');
+  await page.waitForFunction(() => document.querySelector('.al-statusbar')?.textContent.includes('118,000.00'));
+  check('Lantern Books opens at assets 118,000.00 = liabilities 55,000.00 + equity 63,000.00, all 18 checks',
+    /Assets \$118,000\.00 = Liabilities \$55,000\.00 \+ Equity \$63,000\.00/.test(await status()) && (await status()).includes('18 of 18 checks hold'), await status());
+  await kind('sale');
+  const saleLabels = await page.$$eval('.al-form label.al-field .al-label', (xs) => xs.map((x) => x.textContent.trim()));
+  check('a business tracking units asks for units sold, not a stated cost of goods', saleLabels.some((l) => l.startsWith('Units sold')) && !saleLabels.some((l) => l.startsWith('Cost of the goods sold')), saleLabels.join(' | '));
+  await step('sell 3,000 books for cash', async () => { await type('Selling price', 90000); await type('Units sold', 3000); await choose('Cash now'); });
+  check('FIFO: 2,500 at 10 and 500 at 14 = cost of goods 32,000.00; assets 176,000.00 = 55,000.00 + 121,000.00',
+    /Assets \$176,000\.00 = Liabilities \$55,000\.00 \+ Equity \$121,000\.00/.test(await status()) && (await cardText('Income statement')).includes('32,000.00'), await status());
+  await kind('returnSale');
+  const saleSel = await (await field('Sale')).$('select');
+  const saleIds = await saleSel.$$eval('option', (os) => os.map((o) => o.value).filter(Boolean));
+  check('the sale by units can be chosen for a return', saleIds.length === 1);
+  await saleSel.select(saleIds[0]);
+  await type('Units returned', 100);
+  const refundShown = await (await field('Cash refunded')).$eval('input', (e) => e.value);
+  check('a cash sale’s refund is suggested at the revenue 100 books carried: 3,000', refundShown.replace(/,/g, '') === '3000', refundShown); // focused after Tab, so shown without grouping
+  const ret = await submit();
+  check('the return comes back at the cost it left at, 32,000 × 100 ÷ 3,000 = 1,066.67: assets 174,066.67 = 55,000.00 + 119,066.67',
+    ret.ok && /Assets \$174,066\.67 = Liabilities \$55,000\.00 \+ Equity \$119,066\.67/.test(await status()), ret.text ?? await status());
+  const isRet = await cardText('Income statement');
+  check('the income statement shows sales returns of 3,000.00 against revenue 90,000.00, cost of goods 30,933.33 and gross profit 56,066.67',
+    /Sales returns and discounts\D*3,000\.00/.test(isRet) && isRet.includes('90,000.00') && isRet.includes('30,933.33') && /Gross profit\D*1,933\.33\D*56,066\.67/.test(isRet), isRet.slice(0, 300));
+  await page.click('input[name="al-method"][value="direct"]');
+  const cashFifo = await cardText('Cash flow statement');
+  check('direct cash flows: 90,000.00 received, 3,000.00 refunded, closing cash 127,000.00', cashFifo.includes('90,000.00') && cashFifo.includes('−3,000.00') && cashFifo.includes('127,000.00'), cashFifo.slice(0, 300));
+
+  await tabTo('Assumptions');
+  const flowSel = await page.$('.al-field--inline select');
+  const flowOptions = await flowSel.$$eval('option', (os) => os.map((o) => o.textContent));
+  check('the Assumptions tab offers FIFO, LIFO and moving average, LIFO labelled US GAAP only and prohibited under IFRS',
+    flowOptions.length === 3 && flowOptions.some((o) => o.includes('LIFO') && o.includes('US GAAP only, prohibited under IFRS')), flowOptions.join(' | '));
+  const beforeFlow = await status();
+  await flowSel.select('lifo');
+  check('choosing LIFO with a sale recorded asks first and changes nothing yet', !!(await page.$('[role=alertdialog][aria-label^="Change the cost flow"]')) && (await status()) === beforeFlow);
+  await clickButton('Keep FIFO');
+  check('keeping FIFO leaves the business and the choice as they were', (await status()) === beforeFlow && (await flowSel.evaluate((e) => e.value)) === 'fifo' && !(await page.$('[role=alertdialog]')));
+  await flowSel.select('lifo');
+  await clickButton('Change the policy');
+  await page.waitForFunction((b) => document.querySelector('.al-statusbar')?.textContent.replace(/\s+/g, ' ') !== b, { timeout: 4000 }, beforeFlow);
+  check('LIFO re-measures the sale: 2,500 at 14 and 500 at 10 = 40,000, less 1,333.33 returned: assets 166,333.33 = 55,000.00 + 111,333.33',
+    /Assets \$166,333\.33 = Liabilities \$55,000\.00 \+ Equity \$111,333\.33/.test(await status()), await status());
+  check('…and every cash flow is identical to FIFO', (await cardText('Cash flow statement')) === cashFifo);
+  check('the history is unchanged by the policy (2 transactions)', (await historyCount()) === 3);
+  await clickButton('Undo');
+  check('undo brings FIFO back', (await status()) === beforeFlow && (await (await page.$('.al-field--inline select')).evaluate((e) => e.value)) === 'fifo', await status());
+  await clickButton('Redo');
+  check('redo applies LIFO again', /Assets \$166,333\.33/.test(await status()));
+
+  await step('test the fittings: recoverable', async () => { await kind('testImpairment'); await record('Asset', 'Shop fittings'); await type('Future cash flows', 20000); await type('Fair value now', 15000); });
+  check('a recoverable test (20,000 covers the 18,000 carrying amount) is accepted with no change', /Assets \$166,333\.33/.test(await status()) && (await historyCount()) === 4);
+  await step('test the fittings again: impaired', async () => { await kind('testImpairment'); await record('Asset', 'Shop fittings'); await type('Future cash flows', 15000); await type('Fair value now', 12000); });
+  check('15,000 no longer covers 18,000: written down to fair value 12,000, loss 6,000: assets 160,333.33', /Assets \$160,333\.33 = Liabilities \$55,000\.00 \+ Equity \$105,333\.33/.test(await status()), await status());
+  await step('a year of depreciation after impairment', async () => { await kind('depreciate'); await record('Equipment', 'Shop fittings'); await type('Months of use', 12); });
+  check('depreciation follows the new carrying amount: 12,000 × 12 ÷ 72 = 2,000: assets 158,333.33', /Assets \$158,333\.33/.test(await status()) && (await status()).includes('18 of 18 checks hold'), await status());
+  await tabTo('Records');
+  const t2rec = await text('.al-details');
+  check('the records show the LIFO layers, the sale and return, and both impairment tests',
+    ['Inventory by units (cost layers, LIFO)', 'Sales by units', 'Impairment tests', 'Recoverable: no impairment'].every((x) => t2rec.includes(x)), t2rec.slice(0, 400));
+  await shot('10-tier2');
 
   log('Isolation and errors');
   check('nothing was requested from outside the server under test', external.length === 0, external.slice(0, 3).join(' '));

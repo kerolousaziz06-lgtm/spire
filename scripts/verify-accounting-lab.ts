@@ -51,7 +51,8 @@ import { BUSINESS_TEMPLATES, TEMPLATE_NOTE, V1_TRANSACTION_KINDS, V2_TRANSACTION
 import { OpeningEditor } from '../src/components/accounting/OpeningEditor';
 import { ReplaceConfirm } from '../src/components/accounting/ReplaceConfirm';
 import { ScenarioPanel } from '../src/components/accounting/ScenarioPanel';
-import { RecordsPanel } from '../src/components/accounting/LabPanels';
+import { AssumptionsPanel, RecordsPanel } from '../src/components/accounting/LabPanels';
+import { SANDBOX_POLICIES, isShown } from '../src/lib/accountingLab';
 import { LAB_STORAGE_KEYS, loadLabDocument, loadLabScenarios, migrateV1toV2, saveLabDocument, saveLabScenarios, type KeyValueStore } from '../src/lib/accountingLab';
 import { LAB_CONCEPTS, conceptFor, explainCashMethods, explainOpening, explainReconciliation, explainTransaction } from '../src/lib/learn/accounting';
 import { CONCEPTS } from '../src/lib/learn/concepts';
@@ -64,7 +65,8 @@ import { TransactionForm } from '../src/components/accounting/TransactionForm';
 import { BalanceSheet, CashFlowStatement, IncomeStatement } from '../src/components/accounting/Statements';
 
 // 5D: 241. 5E.2: + legacy fingerprint (1) + section Q persistence v2 (28, then + 2 for the migration corpus) + Tier 1 fixture (3) + section R templates and Tier 1 experience (32).
-const MIN_ASSERTIONS = 307;
+// 5E.3: + Tier 2 fixture, coverage and Lantern cost flows (7) + section S Tier 2 experience and schema 3 (26). Was 307.
+const MIN_ASSERTIONS = 340;
 const LAB_LEGACY_DIGEST = 'dc2e8ee2f67a8d7bb3bfaabbb495ceefd6fbb1c56e6f4966ceb068b6f8088fc9';
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
@@ -1272,6 +1274,96 @@ h.section('R  templates and Tier 1 experience (5E.2)');
   say('an allowance change is described in terms of receivables, not equipment', plainEffects(est.entries).some((p) => p.account === 'allowanceForCreditLosses' && p.note === 'lowers receivables, net of the allowance'));
   const fSimple = figures(runOf(SIMPLE_DOCUMENT).final.report), fT1 = figures(t1);
   say('the new figures exist only where used: a business without them has the same figure keys as before', !('is=totalOtherOperating' in fSimple) && !('re=treasuryReissuanceCharges' in fSimple) && fT1['is=totalOtherOperating'] === -usd(3000) && fT1['re=treasuryReissuanceCharges'] === usd(500));
+}
+
+// ------------------------------------------------------------------
+console.log('S  Tier 2 experience and schema 3 (5E.3)');
+h.section('S  Tier 2 experience and schema 3 (5E.3)');
+{
+  class Mem3 implements KeyValueStore {
+    m = new Map<string, string>();
+    getItem(k: string) { return this.m.has(k) ? (this.m.get(k) as string) : null; }
+    setItem(k: string, v: string) { this.m.set(k, v); }
+    removeItem(k: string) { this.m.delete(k); }
+  }
+  const K = LAB_STORAGE_KEYS;
+  const same = (a: LabDocument, b: LabDocument) => json(a) === json(b) && json(runOf(a).final.report) === json(runOf(b).final.report);
+
+  // Schema 2 work (Phase 5E.2) opens unchanged under schema 3.
+  const st = new Mem3();
+  const v2Text = JSON.stringify({ labSchema: 2, data: TIER1 });
+  st.m.set(K.v2Document, v2Text);
+  const m1 = loadLabDocument(st, DEFAULT_LAB_DOCUMENT);
+  say('a schema 2 document is migrated: identical document and identical report', m1.source === 'migrated' && same(m1.doc, TIER1) && m1.notices.length === 0);
+  say('…the schema 2 text stays in its key and is copied once to its backup; the result is written under the schema 3 key',
+    st.getItem(K.v2Document) === v2Text && st.getItem(K.v2DocumentBackup) === v2Text && JSON.parse(st.getItem(K.document) ?? '{}').labSchema === 3);
+  say('…reloading reads schema 3 directly', (() => { const m2 = loadLabDocument(st, DEFAULT_LAB_DOCUMENT); return m2.source === 'v3' && same(m2.doc, TIER1); })());
+  say('migrateV2toV3 is pure: equal content, a new object, input unchanged', json(migrateV2toV3(TIER1)) === json(TIER1) && migrateV2toV3(TIER1) !== TIER1);
+  const bad2 = new Mem3();
+  const tampered = JSON.stringify({ labSchema: 2, data: { ...TIER1, transactions: [{ id: 'a', kind: 'returnSale', saleId: 'x', units: 1, refund: 0 }] } });
+  bad2.m.set(K.v2Document, tampered);
+  const u = loadLabDocument(bad2, DEFAULT_LAB_DOCUMENT);
+  say('a schema 2 payload holding a Tier 2 kind is refused, not guessed at, and left in its key', u.source === 'unreadable' && bad2.getItem(K.v2Document) === tampered);
+  const sc = new Mem3();
+  sc.m.set(K.v2Scenarios, JSON.stringify({ labSchema: 2, data: [{ id: 'a', name: 'Tier 1', module: 'accountingLab', schemaVersion: 2, savedAt: 5, state: TIER1 }] }));
+  const ls = loadLabScenarios(sc);
+  say('schema 2 scenarios are migrated to schema 3 with identical states, backed up once', ls.source === 'migrated' && ls.scenarios.length === 1 && ls.scenarios[0].schemaVersion === 3 && same(ls.scenarios[0].state, TIER1) && sc.getItem(K.v2ScenariosBackup) !== null);
+  say('"Clear all data" knows the schema 3 keys', [STORAGE_KEYS.accountingLabV3, STORAGE_KEYS.accountingScenariosV3].includes(K.document) && [STORAGE_KEYS.accountingLabV3, STORAGE_KEYS.accountingScenariosV3].includes(K.scenarios));
+  const flowDoc = { ...TIER2, settings: { ...TIER2.settings, inventoryCostFlow: 'movingAverage' as const } };
+  say('the cost flow setting survives JSON and strict revival; a schema 2 reader refuses it rather than dropping it',
+    json(reviveLabDocument(JSON.parse(JSON.stringify(flowDoc)))) === json(flowDoc) && reviveLabDocument(JSON.parse(JSON.stringify({ ...TIER1, settings: { ...TIER1.settings, inventoryCostFlow: 'lifo' } })), 2) === null);
+
+  // Fields follow the business.
+  const lantern = BUSINESS_TEMPLATES.find((t) => t.id === 'lanternBooks')!.document;
+  const shown = (doc: LabDocument, kind: TransactionKind, values: FormValues = {}) => {
+    const ctx = formContext(runOf(doc).final.report, doc.settings.inventoryCostFlow);
+    return kindSpec(kind).fields.filter((f) => isShown(f, { ...kindSpec(kind).defaults, ...values }, ctx)).map((f) => f.key);
+  };
+  say('a business tracking units asks for units on a sale and no stated cost; a stated-cost business the reverse',
+    shown(lantern, 'sale').includes('units') && !shown(lantern, 'sale').includes('costOfGoods') && shown(SAMPLE_BUSINESS_DOCUMENT, 'sale').includes('costOfGoods') && !shown(SAMPLE_BUSINESS_DOCUMENT, 'sale').includes('units'));
+  say('an undecided business offers both until units are typed', shown(SIMPLE_DOCUMENT, 'sale').includes('units') && shown(SIMPLE_DOCUMENT, 'sale').includes('costOfGoods') && !shown(SIMPLE_DOCUMENT, 'sale', { units: 3 }).includes('costOfGoods'));
+  const lifoDoc = { ...lantern, settings: { ...lantern.settings, inventoryCostFlow: 'lifo' as const } };
+  say('replacement cost and normal profit are asked for only under LIFO', shown(lifoDoc, 'writeDownInventory').includes('replacementCostPerUnit') && !shown(lantern, 'writeDownInventory').includes('replacementCostPerUnit'));
+  say('units produced are asked for only for units-of-production equipment; salvage never for an intangible',
+    shown(TIER2, 'depreciate', { assetId: 't11' }).includes('units') && !shown(TIER2, 'depreciate', { assetId: 't9' }).includes('units') && !shown(TIER2, 'changeEstimate', { assetId: 't17' }).includes('salvage'));
+  const ctxL = formContext(runOf(lantern).final.report, undefined);
+  const noUnits = toTransaction('sale', { price: 100, units: null, costOfGoods: 0, payment: 'cash' }, 'x', ctxL);
+  say('once units are tracked, a sale without units is an error in the form, before the engine sees it', !noUnits.ok && noUnits.errors[0].field === 'units');
+
+  // The cost flow policy: recorded activity is never rewritten; a change that a recorded transaction cannot satisfy is refused.
+  const toAvg = changeSettings(TIER2, { ...TIER2.settings, inventoryCostFlow: 'movingAverage' });
+  const purch = (d: LabDocument) => { const r = runOf(d).final.report; return json([r.subledgers.inventory.purchased, r.subledgers.inventory.sales.map((x) => [x.units, x.price, x.returnedUnits]), r.cashFlow.operatingDirect, r.balances.cash]); };
+  const saleCost = (d: LabDocument) => runOf(d).final.report.subledgers.inventory.sales[0].cost;
+  say('switching TIER2 to moving average re-measures it: purchases, units sold and returned, and cash flows are identical; the first sale costs 1,650 instead of 1,600',
+    ok(toAvg) && toAvg.doc.transactions === TIER2.transactions && purch(toAvg.doc) === purch(TIER2) && saleCost(TIER2) === 160000 && saleCost(toAvg.doc) === 165000);
+  const toLifo = changeSettings(TIER2, { ...TIER2.settings, inventoryCostFlow: 'lifo' });
+  say('switching to LIFO is refused: the recorded write-down lacks the market inputs LIFO needs, and the business is left as it was', !toLifo.ok && codes(toLifo).includes('LIFO_MARKET_INPUTS_REQUIRED'));
+  const taxed = changeSettings(toAvg.ok ? toAvg.doc : TIER2, { ...(toAvg.ok ? toAvg.doc.settings : TIER2.settings), incomeTax: { enabled: false, rate: 0.25 } });
+  say('changing income tax keeps the cost flow', ok(taxed) && taxed.doc.settings.inventoryCostFlow === 'movingAverage');
+  const ap = renderToStaticMarkup(createElement(AssumptionsPanel, { doc: lantern, report: runOf(lantern).final.report, onCostFlow: () => true }));
+  say('the Assumptions tab offers the cost flow, with LIFO labelled US GAAP only and prohibited under IFRS', ap.includes('Inventory cost flow') && ap.includes('LIFO (last in, first out): US GAAP only, prohibited under IFRS') && ap.includes('<select'));
+  say('…without the handler (or a report) it shows only the policies, as before', !renderToStaticMarkup(createElement(AssumptionsPanel, { doc: lantern })).includes('<select'));
+  const policies = SANDBOX_POLICIES.map((p) => p.text).join(' ');
+  say('the disclosures name LIFO conformity, IAS 2, LCM under LIFO, no estimated return liability, the asset-group simplification and the unmodelled intangibles',
+    ['conformity', 'IAS 2', 'lower of cost or market', 'ASC 606', 'tested in groups', 'indefinite life', 'internally developed', 'never reversed'].every((x) => policies.includes(x)));
+
+  // Records, descriptions, explanations.
+  const rec = renderToStaticMarkup(createElement(RecordsPanel, { report: runOf(TIER2).final.report, doc: TIER2 }));
+  const T2_HEADINGS = ['Inventory by units (cost layers, FIFO)', 'Sales by units', 'Write-downs', 'Equipment: methods and impairment', 'Land (not depreciated)', 'Intangible assets', 'Changes of estimate', 'Impairment tests'];
+  say('the records panel shows layers, sales, write-downs, methods, land, intangibles, estimate changes and impairment tests once used', T2_HEADINGS.every((x) => rec.includes(x)) && rec.includes('Recoverable: no impairment'));
+  const recS = renderToStaticMarkup(createElement(RecordsPanel, { report: runOf(SIMPLE_DOCUMENT).final.report, doc: SIMPLE_DOCUMENT }));
+  say('…and none of them for a business that does not use them', T2_HEADINGS.every((x) => !recS.includes(x)));
+  say('every Tier 2 step is described without undefined or NaN', TIER2.transactions.every((t) => { const d = describe(t, TIER2); return d.length > 10 && !/undefined|NaN/.test(d); }));
+  const run2 = runOf(TIER2);
+  const recov = run2.history.findIndex((x) => x.transaction.id === 't14');
+  const ex = explainTransaction(run2.history[recov].transaction as Transaction, changes(stateAt(run2, recov).report, stateAt(run2, recov + 1).report), run2.history[recov].entries, stateAt(run2, recov + 1).report);
+  say('a recoverable impairment test is explained as a result, not an error, with no cash', ex.status === 'explained' && ex.parts.map((p) => p.text).join(' ').includes('not an error') && ex.parts[0].text.includes('No cash moved.'));
+  const landErr = refusalMessages((() => { const r = addTransaction(TIER2, { id: 'zz', kind: 'depreciate', assetId: 't16', months: 1 }); if (r.ok) throw new Error('land depreciation accepted'); return r; })(), TIER2.transactions.length);
+  say('depreciating land is refused in words: land is not depreciated', landErr.some((m) => m.includes('Land is not depreciated')));
+  const sugg = suggestionsFor('returnSale', { saleId: 't6' }, runOf({ ...TIER2, transactions: TIER2.transactions.slice(0, 6) }).final.report);
+  say('a return of a cash sale is suggested at the revenue the units carried: 20 units for 600, all returned = 600 refunded', sugg.units === 20 && sugg.refund === 600);
+  const chosen = recordChoices('sale', runOf(TIER2).final.report, TIER2);
+  say('only sales by units with units left to return can be chosen for a return', chosen.map((c) => c.id).join() === 't3,t6');
 }
 
 const summary = h.finish(MIN_ASSERTIONS);
