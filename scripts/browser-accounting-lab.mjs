@@ -101,7 +101,7 @@ async function choose(optionText) {
 }
 // D14: the kind menu is an area (chips) and then what happens in it; choose the area that holds the kind first.
 async function kind(value) {
-  const chip = await page.evaluateHandle((v) => [...document.querySelectorAll('.al-chip')].find((c) => c.dataset.kinds.split(' ').includes(v)) ?? null, value);
+  const chip = await page.evaluateHandle((v) => [...document.querySelectorAll('.al-chip[data-kinds]')].find((c) => c.dataset.kinds.split(' ').includes(v)) ?? null, value);
   const el = chip.asElement();
   if (el && (await el.evaluate((e) => e.getAttribute('aria-pressed'))) !== 'true') await el.click();
   await page.select('.al-form > label.al-field select', value);
@@ -466,6 +466,8 @@ try {
   });
   const fillStep = async (label) => { await clickButton(`Fill in: ${label}`); await settle(); };
   await clickButton('Experiments');
+  // 5E.4A: Experiments opens the comparison workspace; the step-by-step walk-throughs of 5D are its "Guided walk-throughs" choice.
+  await clickButton('Guided walk-throughs');
   const before = await status();
   await tryIt('The depreciation effect');
   check('starting an experiment over work asks first', !!(await page.$('.al-exp-confirm')) && (await status()) === before);
@@ -591,7 +593,7 @@ try {
   await page.setViewport({ width: 1440, height: 900 });
   await tabTo('Journal');
   // Discoverability: every area is a visible button; together they reach every kind, each through the select of its area.
-  const areas = await page.$$eval('.al-chip', (xs) => xs.map((x) => ({ name: x.textContent.trim(), kinds: x.dataset.kinds.split(' ') })));
+  const areas = await page.$$eval('.al-chip[data-kinds]', (xs) => xs.map((x) => ({ name: x.textContent.trim(), kinds: x.dataset.kinds.split(' ') })));
   const allKinds = areas.flatMap((a) => a.kinds);
   check('the activity picker shows ten areas as buttons, none empty', areas.length === 10 && areas.every((a) => a.kinds.length > 0), areas.map((a) => a.name).join(' | '));
   check('the areas reach all 39 standard kinds exactly once', allKinds.length === 39 && new Set(allKinds).size === 39, String(allKinds.length));
@@ -601,7 +603,7 @@ try {
     const opts = await page.$$eval('.al-form > label.al-field select option', (os) => os.map((o) => o.value));
     if (JSON.stringify(opts) !== JSON.stringify(a.kinds)) { reachable = false; detail += `${a.name}: ${opts.join(',')}; `; }
     if (!(await page.$('.al-form button[type=submit]')) || !(await page.$('.al-summary'))) { reachable = false; detail += `${a.name}: no form; `; }
-    if ((await page.$eval('.al-chip.is-active', (e) => e.textContent.trim())) !== a.name || (await page.$$('.al-chip[aria-pressed="true"]')).length !== 1) { reachable = false; detail += `${a.name}: pressed state; `; }
+    if ((await page.$eval('.al-chip[data-kinds].is-active', (e) => e.textContent.trim())) !== a.name || (await page.$$('.al-chip[data-kinds][aria-pressed="true"]')).length !== 1) { reachable = false; detail += `${a.name}: pressed state; `; }
   }
   check('choosing each area lists exactly its activities, each with its form, and one area is marked pressed', reachable, detail);
   let kindsOk = true;
@@ -611,12 +613,12 @@ try {
   }
   check('all 39 kinds can be chosen one after another', kindsOk);
   await page.click('.al-form-head input[type=checkbox]');
-  check('turning Advanced on adds the manual journal entry as an eleventh area', (await page.$$('.al-chip')).length === 11 && (await page.$$eval('.al-chip', (xs) => xs.some((x) => x.dataset.kinds === 'journal'))));
+  check('turning Advanced on adds the manual journal entry as an eleventh area', (await page.$$('.al-chip[data-kinds]')).length === 11 && (await page.$$eval('.al-chip[data-kinds]', (xs) => xs.some((x) => x.dataset.kinds === 'journal'))));
   await page.click('.al-form-head input[type=checkbox]');
-  check('…and turning it off removes it', (await page.$$('.al-chip')).length === 10);
+  check('…and turning it off removes it', (await page.$$('.al-chip[data-kinds]')).length === 10);
 
   // Keyboard: an area is a button reached by Tab, changed by Enter or Space, and keeps focus.
-  await page.focus('.al-chip');
+  await page.focus('.al-chip[data-kinds]');
   await page.keyboard.press('Tab');
   const focused = await page.evaluate(() => document.activeElement?.className ?? '');
   await page.keyboard.press('Enter');
@@ -858,6 +860,123 @@ try {
   await page.reload({ waitUntil: 'networkidle0' });
   await openLab();
   check('after a reload the purchase and its journal entry are still there (persistence)', (await historyCount()) === 2 && (await page.$$('.al-change .al-journal')).length === 1);
+
+  // ---- Phase 5E.4A: the experiments workspace (ACCOUNTING_LAB_SPEC §19). Figures derived by hand there:
+  // 100 units at $10 then 100 at $10 × (1 + change); 150 sold. At +20%: FIFO 1,600, moving average 1,650, LIFO 1,700.
+  log('Phase 5E.4A: accounting experiments');
+  await page.setViewport({ width: 1440, height: 900 });
+  await toTop();
+  const xwOpen = async () => {
+    const b = await page.$('button[aria-controls="al-experiments"]');
+    if ((await b.evaluate((e) => e.getAttribute('aria-expanded'))) !== 'true') await b.click();
+    await page.waitForSelector('.al-xw');
+  };
+  const xwSettle = async () => {
+    await new Promise((r) => setTimeout(r, 250));
+    await page.waitForFunction(() => !document.querySelector('.al-xw-status')?.textContent.includes('Updating'), { timeout: 4000 });
+  };
+  const xwTable = () => page.evaluate(() => {
+    const ids = [...document.querySelectorAll('.al-xw-table thead th[data-variant]')].map((t) => t.dataset.variant);
+    const rows = {};
+    for (const tr of document.querySelectorAll('.al-xw-table tbody tr')) rows[tr.dataset.output] = Object.fromEntries([...tr.querySelectorAll('td')].map((td, i) => [ids[i], td.textContent.replace(/\s+/g, ' ').trim()]));
+    return { ids, rows, base: document.querySelector('.al-xw-table th.is-baseline')?.dataset.variant ?? null };
+  });
+  const numField = (label) => page.$(`input[aria-label^="${label}, exact value"]`);
+  const pick = async (id) => { await page.click(`button[data-experiment="${id}"]`); await page.waitForSelector(`.al-xw-run[data-experiment="${id}"]`); await xwSettle(); };
+  const xwHistory = await historyCount();
+  const xwStatus = await status();
+  await xwOpen();
+  await pick('inventory');
+  let t = await xwTable();
+  check('Experiments opens the workspace: the preview is labelled not recorded and names its baseline (FIFO)',
+    (await text('.al-xw-status')).startsWith('Preview: not recorded.') && t.base === 'fifo' && (await text('#al-xw-title')) === 'Experiments', await text('.al-xw-status'));
+  check('…the inventory comparison at its defaults: cost of goods sold 1,600 / 1,650 / 1,700, with the difference from FIFO',
+    t.rows.cogs.fifo === '$1,600.00' && t.rows.cogs.movingAverage.startsWith('$1,650.00') && /▲ \+\$50\.00/.test(t.rows.cogs.movingAverage) && /▲ \+\$100\.00/.test(t.rows.cogs.lifo), JSON.stringify(t.rows.cogs));
+  check('…only the primary figures are shown at first (four rows), the rest one click away', Object.keys(t.rows).length === 4 && (await text('.al-xw-showall')).includes('Show all figures'));
+  // The slider, by keyboard as a person can: End takes the price change to its maximum, +30%.
+  await page.focus('#al-xw-var-priceChange');
+  await page.keyboard.press('End');
+  await xwSettle();
+  t = await xwTable();
+  check('moving the price slider to +30% updates the number field and the comparison: 1,650 / 1,725 / 1,800',
+    (await (await numField('Change in purchase price')).evaluate((e) => e.value)) === '30' && t.rows.cogs.fifo === '$1,650.00' && t.rows.cogs.movingAverage.startsWith('$1,725.00') && t.rows.cogs.lifo.startsWith('$1,800.00'), JSON.stringify(t.rows.cogs));
+  check('…the slider announces its value in words', (await page.$eval('#al-xw-var-priceChange', (e) => e.getAttribute('aria-valuetext'))) === '30%');
+  // The precise number field.
+  await typeInto(await numField('Change in purchase price'), 0);
+  await xwSettle();
+  t = await xwTable();
+  check('typing 0% in the number field makes every cost flow equal: 1,500 in each column and “same” beside it',
+    ['fifo', 'movingAverage', 'lifo'].every((id) => t.rows.cogs[id].startsWith('$1,500.00')) && t.rows.cogs.lifo.includes('same') && (await page.$eval('#al-xw-var-priceChange', (e) => e.value)) === '0', JSON.stringify(t.rows.cogs));
+  // An invalid value: the last valid preview stays, clearly marked, and Apply is refused.
+  await typeInto(await numField('Change in purchase price'), 99);
+  await new Promise((r) => setTimeout(r, 250));
+  t = await xwTable();
+  // Typing commits each keystroke that is a valid value, so the last valid preview is the one for "9" (typed on the way to 99):
+  // FIFO at +9% is 1,000 + 50 × 10.90 = 1,545. The label names those values, so what is on screen is never mistaken for 99%.
+  check('typing 99% is refused with the bounds in words; the last valid preview stays on screen, labelled with the values it is for',
+    (await text('.al-xw-var[data-variable="priceChange"] .al-xw-varerror')).includes('between') && (await text('.al-xw-status')).startsWith('Last valid preview (for change in purchase price 9%') && t.rows.cogs.fifo === '$1,545.00', `${await text('.al-xw-status')} ${t.rows.cogs.fifo}`);
+  check('…and Apply is disabled while the assumptions are invalid', await page.$eval('.al-xw-apply .al-btn--primary', (e) => e.disabled));
+  await clickButton('Reset assumptions');
+  await xwSettle();
+  t = await xwTable();
+  check('Reset assumptions returns every control to its default and clears the error (FIFO 1,600 again)',
+    (await (await numField('Change in purchase price')).evaluate((e) => e.value)) === '20' && !(await page.$('.al-xw-varerror')) && t.rows.cogs.fifo === '$1,600.00' && (await text('.al-xw-status')).startsWith('Preview: not recorded.'));
+  // The baseline.
+  await page.select('select[aria-describedby="al-xw-baseline-help"]', 'lifo');
+  await xwSettle();
+  t = await xwTable();
+  check('choosing LIFO as the baseline moves the Baseline mark and measures every difference from it (FIFO ▼ −100)',
+    t.base === 'lifo' && /▼ −\$100\.00/.test(t.rows.cogs.fifo) && /▼ −\$50\.00/.test(t.rows.cogs.movingAverage) && (await text('.al-xw-status')).includes('Compared with: LIFO'), JSON.stringify(t.rows.cogs));
+  check('none of the previews recorded anything: the same transactions and the same statements as before', (await historyCount()) === xwHistory && (await status()) === xwStatus);
+  // Apply: one step, reversed by one Undo.
+  await page.select('.al-xw-apply select', 'lifo');
+  await page.click('.al-xw-apply .al-btn--primary');
+  if (await page.$('.al-xw-apply .al-exp-confirm')) {
+    check('applying over recorded work asks first, naming what it replaces', (await text('.al-xw-apply .al-exp-confirm')).includes('This replaces'));
+    await page.click('.al-xw-apply .al-exp-confirm .al-btn--primary');
+  }
+  await page.waitForFunction(() => document.querySelector('.al-xw-apply [role=status]')?.textContent.includes('Undo'));
+  check('Apply opens the LIFO version as the business: its three transactions recorded as one step', (await historyCount()) === 4 && (await status()) !== xwStatus, `${await historyCount()}`);
+  await clickButton('Undo');
+  check('…one Undo brings back exactly the business before it', (await historyCount()) === xwHistory && (await status()) === xwStatus);
+  await clickButton('Redo');
+  check('…Redo applies it again', (await historyCount()) === 4);
+  await clickButton('Undo');
+  // Comparison only and counterfactual columns.
+  await pick('creditLosses');
+  check('the direct write-off column is labelled comparison only, not GAAP',
+    (await text('.al-xw-table th[data-variant="directWriteOff"]')).includes('Comparison only, not GAAP'));
+  check('…and it is not among the versions Apply offers', !(await page.$$eval('.al-xw-apply select option', (xs) => xs.map((x) => x.value))).includes('directWriteOff') && (await text('.al-xw-apply')).includes('cannot be applied'));
+  await pick('revenue');
+  check('the immediate revenue column is labelled incorrect and counterfactual, and is not offered for Apply',
+    (await text('.al-xw-table th[data-variant="immediate"]')).includes('All at receipt (incorrect)') && (await text('.al-xw-run')).includes('Counterfactual comparison') && !(await page.$$eval('.al-xw-apply select option', (xs) => xs.map((x) => x.value))).includes('immediate'));
+  await pick('taxTiming');
+  t = await xwTable();
+  check('tax timing: the same 7,500 of tax expense, 3,750 less tax paid and 3,750 more operating cash when half is paid',
+    t.rows.taxExpense?.partlyPaid?.includes('same') && /\+\$3,750\.00/.test(t.rows.operating?.partlyPaid ?? ''), JSON.stringify(t.rows));
+  // Cancel leaves without recording; the choices are kept across a reload.
+  await pick('inventory');
+  await typeInto(await numField('Units sold'), 100);
+  await xwSettle();
+  await clickButton('Cancel');
+  check('Cancel closes the workspace and records nothing', !(await page.$('.al-xw')) && (await historyCount()) === xwHistory && (await status()) === xwStatus);
+  await page.reload({ waitUntil: 'networkidle0' });
+  await openLab();
+  await xwOpen();
+  await xwSettle();
+  t = await xwTable();
+  check('after a reload the workspace comes back to the same experiment, values and baseline (100 sold: FIFO 1,000, LIFO 1,200 as baseline)',
+    (await page.$eval('button[data-experiment="inventory"]', (e) => e.getAttribute('aria-pressed'))) === 'true' && (await (await numField('Units sold')).evaluate((e) => e.value)) === '100' && t.base === 'lifo' && t.rows.cogs.fifo.startsWith('$1,000.00') && t.rows.cogs.lifo === '$1,200.00', JSON.stringify(t));
+  await shot('18-experiments-1440');
+  await page.setViewport({ width: 390, height: 844 });
+  await new Promise((r) => setTimeout(r, 200));
+  check('at 390 the workspace does not scroll the page sideways', (await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)) <= 1);
+  await shot('19-experiments-390');
+  await page.setViewport({ width: 1440, height: 900 });
+  await clickButton('Reset assumptions');
+  check('the guided walk-throughs of 5D stay one choice away', !!(await page.$$eval('.al-xw-nav button', (xs) => xs.some((x) => x.textContent.trim() === 'Guided walk-throughs'))));
+  await clickButton('Close experiments');
+  check('Close experiments leaves the business as it was', !(await page.$('.al-xw')) && (await historyCount()) === xwHistory && (await status()) === xwStatus);
 
   // 8. MonteVue: expanding the retirement simulator must not stretch the correlation matrix or the frontier.
   log('D14 corrective pass: MonteVue layout coupling');

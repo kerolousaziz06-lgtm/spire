@@ -383,6 +383,16 @@ Optional experiments use existing controls: offer price, consideration mix, syne
 
 Eleven concept entries (`lab*` in `concepts.ts`) with their own field labels (`fieldLabels`, since the Lab's ideas are relationships rather than ratios), and two added explanation kinds, "What drove it" and "Why it matters". Explainers are in `src/lib/learn/accounting.ts`; placement and the optional experiments are in ACCOUNTING_LAB_SPEC §13. Proposed expansion (Phase 5E.1, not implemented): each new transaction kind gets a concept entry and an explainer under the same rules, and analysis text adds the rules of ACCOUNTING_LAB_ANALYSIS_SPEC §3.9–3.10 (no ratings, benchmarks or predictions).
 
+### 11.7a Accounting Lab experiments (Phase 5E.4A)
+
+The experiments workspace (ACCOUNTING_LAB_SPEC §19) follows the rules above: optional, no task, no score, no order. Each experiment opens with a question ("Prices changed between two purchases. Which cost goes to the goods sold, and what does that change?"), then the variable, the comparison and the difference from a named baseline, then a short "What this shows" list generated from the previewed figures. Formulas, assumptions, definitions and the notes on each column sit behind closed disclosures. Content rules specific to experiments:
+
+- Every comparison names its baseline and says it is a preview that is not recorded.
+- Each experiment states which kind of change separates its columns: real economic activity, accounting measurement, a counterfactual comparison, or payment timing. Measurement explanations say that cash is unchanged; tax timing distinguishes the same tax expense from different tax paid.
+- Policies are not presented as choices made to reach a result: a policy reflects how the business operates and is applied consistently.
+- Treatments that are not GAAP are labelled "Comparison only, not GAAP" (direct write-off) or "incorrect" (revenue at receipt), and are never applicable. LIFO is labelled US GAAP only, with IFRS and the tax conformity rule disclosed.
+- No judging or advice words (healthy, strong, weak, safe, risky, bankrupt, buy, sell, always, never, better, worse, good, bad, improve, optimal, best, worst); asserted in `verify:accounting-lab`.
+
 ### 11.8 Limitations
 
 - Settings has no explanations.

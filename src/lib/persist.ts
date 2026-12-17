@@ -89,6 +89,8 @@ export const STORAGE_KEYS = {
   accountingScenariosV2Backup: `${PREFIX}:accounting.scenarios.v2-backup`,
   accountingLabV3Unreadable: `${PREFIX}:accounting.lab.v3-unreadable`,
   accountingScenariosV3Unreadable: `${PREFIX}:accounting.scenarios.v3-unreadable`,
+  // Phase 5E.4A: the experiment workspace's choices (experiment, assumption values, baselines). Never the business.
+  accountingExperiments: `${PREFIX}:accounting.experiments`,
 } as const;
 
 type Envelope = { version: number; data: unknown };

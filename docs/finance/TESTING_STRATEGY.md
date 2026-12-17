@@ -313,6 +313,10 @@ Phases 5E.2 and 5E.3 are implemented (§4.11, §4.12), and the D14 hierarchy pas
 
 **Corrective pass.** `verify:accounting-lab` 345 and `browser:accounting-lab` 196 checks (ACCOUNTING_LAB_SPEC §18.7). The browser suite now also exercises MonteVue (the retirement simulator opening must not resize the correlation matrix, frontier, fan chart or risk card) and was shown to fail against the old layout rules.
 
+### 4.14 Accounting Lab Phase 5E.4A (accounting experiments)
+
+**Status: implemented.** `verify:accounting-lab` 417 (was 345; section T, 72 assertions) and `browser:accounting-lab` 220 checks (was 196), listed in ACCOUNTING_LAB_SPEC §19.6. Every experiment has hand-derived figures at its defaults and at two or more other settings (§19.3). The rules of ANALYSIS_SPEC §2.3 are tested directly: a property test runs 400 seeded previews, baseline changes and Apply decisions against a deep-frozen session and frozen scenarios and asserts nothing changed; Apply is refused for stale, invalid, refused, unchanged and comparison-only candidates; Apply is one undo step, and every applicable variant entered through the ordinary forms gives the identical report. The browser suite drives the slider by keyboard, the number fields, an invalid value with the last valid preview, Reset, the baseline choice, Apply with Undo and Redo, Cancel, Close, persistence through a reload and the 390px width. Ten mutation checks are listed in §19.6; one survived at first and gained an assertion. No engine or oracle test changed; 5D walk-through checks were adapted only to reach the walk-throughs through the workspace.
+
 ## 5. Test catalogue for confirmed findings
 
 Each test must fail on the current code and pass after the fix. "Fixture" means a synthetic `CompanyInput` or holdings object in the test.

@@ -27,6 +27,7 @@ import { Screener } from './modules/Screener';
 import { AccountingLab } from './modules/AccountingLab';
 import {
   DEFAULT_LAB_DOCUMENT, loadLabDocument, loadLabScenarios, saveLabDocument, saveLabScenarios,
+  DEFAULT_EXPERIMENT_PREFS, reviveExperimentPrefs, type ExperimentPrefs,
   type LabDocument, type LabScenario, type LabSession, type LoadedDocument, type LoadedScenarios, type SaveResult,
 } from './lib/accountingLab';
 import { SAMPLE_BUDGET, reviveBudget, type BudgetData } from './lib/budget';
@@ -181,6 +182,9 @@ export default function App() {
   const setLabScenarios = (l: LabScenario[]) => { setLabScenariosState(l); noteLabSave(saveLabScenarios(labStore, l, labCanSave.current.scenarios)); };
   const labSession: LabSession = { doc: labDoc, past: labHistory.past, future: labHistory.future };
   const setLabSession = (s: LabSession) => { setLabDoc(s.doc); setLabHistory({ past: s.past, future: s.future }); };
+  // Phase 5E.4A: the experiment workspace's choices (experiment, values, baselines, compared scenario). Not the
+  // business: previews never write here or to the document, and a malformed stored value falls back to the defaults.
+  const [labExperiments, setLabExperiments, resetLabExperiments] = usePersistedState<ExperimentPrefs>(STORAGE_KEYS.accountingExperiments, DEFAULT_EXPERIMENT_PREFS, (raw) => reviveExperimentPrefs(raw));
 
   const planLinks: PlanLinks = useMemo(() => linksFor(holdings, { months: budget.months, cashOnHand: null }),
     [budget.months, holdings]);
@@ -237,6 +241,7 @@ export default function App() {
     setLabDoc(DEFAULT_LAB_DOCUMENT);
     setLabScenarios([]);
     setLabHistory({ past: [], future: [] });
+    resetLabExperiments();
     // Last, so the two writes above do not survive in storage.
     clearAllPersisted();
     labCanSave.current = { doc: true, scenarios: true };
@@ -307,6 +312,8 @@ export default function App() {
             droppedScenarios={labDropped.current}
             notices={labNotices}
             onDismissNotices={() => setLabNotices([])}
+            experimentPrefs={labExperiments}
+            onExperimentPrefs={setLabExperiments}
           />
         );
 

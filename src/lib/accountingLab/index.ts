@@ -10,3 +10,4 @@ export * from './opening';
 export * from './experiments';
 export * from './storage';
 export * from './templates';
+export * from './experimentFramework';

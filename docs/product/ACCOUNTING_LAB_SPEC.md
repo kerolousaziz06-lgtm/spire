@@ -1185,3 +1185,78 @@ Header buttons are smaller and pack several to a line below 600px; the equation 
 ### 18.8 Remaining usability limitations
 
 See REMEDIATION_PLAN Phase 7 backlog, "Found in the D14 passes". In short: the page is still long on a phone, wide screens leave the open statement sparse, statements cannot be compared side by side, the template banner and opening editor are large, and the sidebar takes a fifth of a 390px screen.
+
+## 19. Phase 5E.4A: accounting experiments (as built)
+
+Phase 5E.4 was split in two at approval: **5E.4A accounting experiments** (this section) and **5E.4B financial analysis** (ANALYSIS_SPEC §3: metrics, attribution, bridges, evidence prompts), which has not started. 5E.4A builds the experiment framework of ANALYSIS_SPEC §2 and six of its experiments. It adds no transaction kind, invariant or engine rule. Storage schema is unchanged (3). Spire teaches through curiosity here too: there is no course, exercise, score or required order, and every experiment is optional.
+
+### 19.1 Where it lives
+
+| Part | File |
+|---|---|
+| Framework and catalogue (pure, no React, no storage) | `src/lib/accountingLab/experimentFramework.ts` |
+| Workspace | `src/components/accounting/ExperimentWorkspace.tsx` (opened by the Explore group's Experiments button, in the place §17.6 reserved) |
+| Wiring | `src/modules/AccountingLab.tsx` (Apply is `commit`, saving a branch is `saveScenario`); `src/App.tsx` (workspace choices) |
+| Scenario origin | `src/lib/accountingLab/document.ts` (`ScenarioParent`) |
+
+The Phase 5D walk-throughs (§13) are unchanged and sit behind the workspace's "Guided walk-throughs" choice.
+
+### 19.2 Framework rules
+
+- **An experiment is data.** `ExperimentDefinition`: variables (key, label, unit, min, max, step, default, help, primary or not), variants (id, label, standing, kind of change, note), outputs (each reads one field of the engine's report; a ratio states its formula), `build(variant, values)` that returns a candidate `LabDocument`, an explanation, disclosures (formulas, assumptions, definitions), and how it may be applied (`replace`, `settings` or never).
+- **The engine is authoritative.** `previewExperiment` builds each variant's document and calls `evaluate`. Every figure on screen is a report field; a difference is the column's figure minus the baseline's. A column the engine refuses is shown as refused with the engine's reason in words (the same `friendlyErrors` the forms use), prefixed with the step that was refused.
+- **Validation before evaluation.** `validateValues` refuses a value outside its bounds, off its step, or not a finite number, naming the bound. Such a preview evaluates nothing.
+- **Previews never mutate.** The framework never commits, saves or touches storage. It receives the business as `ctx.doc` and only reads it. Candidate documents are new objects.
+- **Last valid preview.** When the current assumptions are invalid, or the baseline (or a variant of an experiment with variables) is refused, the last valid preview stays on screen, marked "Last valid preview (for …)" with the values it was computed for, beside the reason the latest ones cannot be shown.
+- **Apply only when safe** (`decideApply`). Refused as: not applicable (no apply mode, comparison only, or counterfactual), stale (no preview, or a preview for other values than the controls show, including while a slider is settling), invalid, refused by the engine, or unchanged (a setting already in use). Otherwise one `commit`: one undo step, redo cleared, Undo returns the same object as before.
+  - `replace` (the idea experiments): opens the chosen version as the business; if the business holds work, it asks first (the 5D rule and the shared `ReplaceConfirm`).
+  - `settings` (your own inventory under another cost flow): `changeSettings` only; the transactions array is the same object.
+- **Explicit baseline.** Every preview names its baseline ("Preview: not recorded. Compared with: FIFO."). The student can choose any column as the baseline; the choice is remembered per experiment.
+- **Kinds of change, always stated.** Each experiment lists the kinds its columns differ by: *real economic activity* (financing, the branch), *accounting measurement* (cost flows, depreciation methods, the cost flow of your business), *counterfactual comparison* (direct write-off, revenue at receipt), *payment timing* (tax paid now or later).
+- **Standing labels on every column:** GAAP, US GAAP only (LIFO), Simplified (no income tax), Comparison only, not GAAP (direct write-off; "All at receipt (incorrect)"), Recorded (your business). Comparison-only and counterfactual variants are never applicable (`isApplicable`), and the workspace does not offer them for Apply.
+- **Wording.** Explanations are generated from the previewed figures and avoid judging or advice words (the list in §19.6). A measurement explanation states that cash is unchanged; the policy note says a policy is chosen because it reflects how the business operates and is applied consistently, not to reach a figure.
+
+### 19.3 Catalogue and hand derivations
+
+All figures below are in dollars; each is asserted in `verify:accounting-lab` section T at the default and at two or more other settings.
+
+| Experiment | Activity (identical in every column) | Variables (default) | Variants | Default figures |
+|---|---|---|---|---|
+| Inventory cost flow | 100 units at $10, 100 at $10 × (1 + change), sell N at $20, all cash | price change −30..30% (20), units sold 10..200 (150), tax 0..40% (25) | FIFO, moving average (GAAP); LIFO (US GAAP only) | COGS 1,600 / 1,650 / 1,700; ending inventory 600 / 550 / 500; tax 350 / 337.50 / 325; operating cash 800 and cash 100,800 in all |
+| Depreciation methods | $50,000 machine for cash, 12 months of depreciation | life 3..10 years (5), salvage 0..40% (10), units used 0..50,000 of 100,000 (25,000) | straight line, double-declining, units of production | 9,000 / 20,000 / 11,250; carrying 41,000 / 30,000 / 38,750; no cash |
+| Credit losses | credit sale 40,000, collect 30,000, write off W, recover R; opening cash 10,000 | loss rate 0..20% (5), written off 0..10,000 (1,500), recovered 0..5,000 (500) | allowance (GAAP); direct write-off (comparison only) | expense 2,000 against 1,000; net receivables 7,500 against 8,500; net income 38,000 against 39,000; cash 40,500 in both |
+| Revenue timing | receive A in advance for S months; M months provided | amount 1,200..60,000 (12,000), months provided 0..12 (3), service period 1..12 (12) | as the service is provided (GAAP); all at receipt (incorrect, comparison only) | revenue 3,000 and contract liability 9,000 against 12,000 and 0; cash 22,000 in both |
+| Financing choices | opening 100,000; buy $50,000 equipment (10 years, no salvage) for cash; a 30,000 cash service sale | share financed 0..100% (100), interest rate 0..15% (8) | pay cash; borrow (noncurrent, 12 months of interest paid); issue shares | net income 30,000 / 26,000 / 30,000; cash 80,000 / 126,000 / 130,000; debt to equity 0.3968 when borrowed |
+| Tax timing | sale 40,000 cash, operating expense 10,000 | tax rate 0..40% (25), share paid 0..100% (50) | paid in full; partly paid (timing); no income tax (simplified) | tax expense 7,500 in both taxed columns; paid 7,500 against 3,750; operating cash 22,500 against 26,250 (30,000 untaxed) |
+| Your inventory, another cost flow | your recorded business | none | FIFO, moving average, LIFO via `changeSettings` | Available only when inventory is tracked by units and something was sold; otherwise says why |
+| What if from here | your business up to transaction k | branch point 0..n−1 | recorded; branch | Applies nothing; "Save branch as a scenario" saves it with its origin |
+| Compare with a saved scenario | your business and a saved scenario | the scenario | scenario (baseline); your business | Applies nothing; names the shared transactions and the scenario's origin |
+
+Alternative settings asserted include: inventory at −20% (1,400 / 1,350 / 1,300), +7% (moving average rounds to 1,552.50), all 200 sold at 0% tax (2,070 each, no inventory); depreciation at 10 years and no salvage (5,000 / 10,000 / 12,500) and 3 years with 40% salvage (double-declining stops at salvage, 30,000); credit losses at 10% and 3,000 written off (4,000 against 3,000) and at zero (the methods agree); revenue at 9,600 with 5 of 12 months (4,000), at 1,800 over 7 months with 5 provided (1,285.71, rounding to the cent) and fully provided; financing half at 0% (equal net income, D/E 0.1923) and all at 15% (interest 7,500, D/E 0.4082); tax at 40% with nothing paid (payable 12,000, operating cash 30,000 against 18,000) and 35% paid (2,625 paid, 4,875 owed).
+
+### 19.4 Integrity rules as built
+
+- Measurement experiments record the same transactions in every column; a seeded sweep (240 settings, seed 5404) asserts that cost flows and depreciation methods leave cash before tax unchanged, that counterfactual columns leave cash unchanged, and that tax timing moves operating cash by exactly the tax paid. With tax on, a cost flow changes income tax and so the tax paid; the inventory explanation says so and the figure "Operating cash flow before income tax" shows that pre-tax cash is identical.
+- Not implemented here, as instructed: deferred tax, multi-period schedules, leases, bonds, tax depreciation, and the periodic inventory variants that ANALYSIS_SPEC §2.5 placed "inside the experiment only" (deferred; perpetual FIFO, moving average and LIFO are shown).
+- Applying an idea experiment opens its documented business rather than splicing transactions into the student's own. Every applicable variant of every experiment, entered transaction by transaction through the ordinary form conversions, gives the identical report (asserted).
+
+### 19.5 Persistence
+
+- **Workspace choices:** new key `spire:accounting.experiments` (`ExperimentPrefs`: active experiment, values per experiment, baseline per experiment, compared scenario). Strict revival keeps only well-formed parts: unknown experiments, non-numeric or non-finite values and non-string baselines are dropped, and a stored value outside a variable's bounds is replaced by its default when read. "Clear all data" removes it.
+- **Scenario origin:** a saved scenario may carry `parent: { name, step }` (a branch). It is optional in the existing schema 3 envelope; older scenarios have none. A malformed `parent` means the envelope was changed: that scenario is dropped and counted, like other malformed entries. Saving over a branch without a branch removes the origin. `LAB_SCHEMA_VERSION` stays 3; no migration.
+
+### 19.6 Verification
+
+- `verify:accounting-lab`: 417 assertions (minimum 417, was 345). Section T (72): the benchmarks above; the 240-setting sweep; validation (bounds, step, non-numbers, with the bound in words) before any evaluation; engine refusals shown with reasons; stale and invalid previews never applicable; comparison-only variants never applicable; one-commit apply with exact undo and redo; settings apply keeping the same transactions; your cost flow under each flow (1,600 / 1,650 / 1,700, matching the inventory experiment) and a refused LIFO column on a business whose write-down lacks LIFO's inputs; branches (cash 97,800 against 100,800 after #2); scenario origin through storage, malformed origins dropped; workspace choices through storage; a property test of 400 seeded previews, baseline changes and Apply decisions over every experiment against a deep-frozen session (with undo and redo history) and frozen scenarios, asserting nothing changes; explanations: at least two sentences each, quoting the report's figures, none of the words healthy, strong, weak, safe, risky, bankrupt, buy, sell, always, never, better, worse, good, bad, improve, optimal, best, worst; rendered markup (preview label, labelled sliders with value text and exact number fields, secondary assumptions and figures behind disclosures, closed formula disclosures, comparison-only labels); and source separation (the framework calls no `commit` or `saveScenario` and does not touch storage; the workspace records no transaction or scenario itself).
+- `browser:accounting-lab`: 220 checks (was 196). New: the workspace opens labelled "Preview: not recorded" with its baseline; the slider by keyboard updates the number field, its value text and the table (+30%: 1,650 / 1,725 / 1,800); the number field (0%: equal columns, "same"); an invalid value (99%) refused with its bounds, the last valid preview kept and labelled with its values, Apply disabled; Reset; choosing LIFO as the baseline moves every difference; no transaction or statement changed by any preview; Apply asks before replacing work, records one step, Undo restores exactly and Redo reapplies; the direct write-off and "All at receipt (incorrect)" labelled and not offered for Apply; tax timing (same expense, 3,750 more operating cash); Cancel and Close record nothing; experiment, values and baseline restored after a reload (100 sold: FIFO 1,000, LIFO 1,200); no sideways scroll at 390px. Adapted only where the structure moved: the 5D walk-throughs are reached through "Guided walk-throughs", and the form-area chip selectors are scoped to `[data-kinds]` because the workspace's chips share the chip style.
+- Other suites unchanged and passing: `verify:accounting` 609, `verify:learn` 504, and the rest of `verify:*`; `tsc -b` and the production build pass.
+- **Mutation checks** (each applied to the working copy, run, and restored): a preview writing to the business (caught by the frozen-session property test); `decideApply` ignoring staleness; comparison-only variants applicable; the difference sign reversed; the tax share ignored; a settings apply rewriting transactions; the step check skipped; a malformed scenario origin accepted; prefs revival keeping non-finite values (it survived at first, since JSON cannot carry such values; an assertion was added and it is now caught); the Apply button not disabled for an invalid preview (caught by the browser suite).
+
+### 19.7 Limitations
+
+- Typing in a number field commits each keystroke that is a valid value, so typing 99 previews 9 on the way; the last valid preview is labelled with the values it is for.
+- Cancel closes the workspace without recording anything; it does not restore the slider values (Reset does).
+- Experiments are single period. Multi-year depreciation, tax depreciation and deferred tax wait for 5E.5 and later.
+- Periodic inventory variants are not shown.
+- Applying an idea experiment replaces the business (undoable, asked first) instead of adding its transactions to the student's business.
+- No metrics, ratios beyond debt to equity, attribution or bridges: those are 5E.4B.

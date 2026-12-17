@@ -1,6 +1,6 @@
 # Accounting Lab Expansion: Implementation Roadmap and Verification
 
-**Status:** Phases 5E.2 and 5E.3 are built (ACCOUNTING_LAB_SPEC §§15–16), and the D14 hierarchy pass and its corrective pass are done (§§17, 18). No later phase has started. Each phase needs its own approval; approving this roadmap approves the order and the acceptance criteria, not the implementation of every phase. Decisions referred to as D1–D19 are listed in [ACCOUNTING_LAB_EXPANSION_SPEC.md](ACCOUNTING_LAB_EXPANSION_SPEC.md) §8.
+**Status:** Phases 5E.2 and 5E.3 are built (ACCOUNTING_LAB_SPEC §§15–16), the D14 hierarchy pass and its corrective pass are done (§§17, 18), and Phase 5E.4A (accounting experiments) is built (§19). 5E.4 was split into 5E.4A and 5E.4B; 5E.4B (financial analysis) has not started, nor has any later phase. Each phase needs its own approval; approving this roadmap approves the order and the acceptance criteria, not the implementation of every phase. Decisions referred to as D1–D19 are listed in [ACCOUNTING_LAB_EXPANSION_SPEC.md](ACCOUNTING_LAB_EXPANSION_SPEC.md) §8.
 
 ## 1. Initial scope and long-term ambitions
 
@@ -52,6 +52,14 @@ Why this order (D2): Tier 1 and the measurement policies work in one period, so 
 
 ### 5E.4 Experiments and analysis (single period)
 
+Split at approval into two phases:
+
+- **5E.4A Accounting experiments: built** (ACCOUNTING_LAB_SPEC §19). The framework of ANALYSIS_SPEC §2 (variables, variants, previews, explicit baselines, side-by-side comparison with differences, branches from recorded activity, reset, cancel, Apply as one undo step) and six experiments: inventory cost flow, depreciation methods, credit losses, revenue timing, financing choices and tax timing; plus your own inventory under another cost flow, "what if from here" and comparison with a saved scenario. Not built: periodic inventory variants; tax depreciation (Tier 3).
+- **5E.4B Financial analysis: not started.** Metrics through the Vantage adapter without ratings, attribution, ratio decomposition, bridges, interpretation rules and evidence prompts (ANALYSIS_SPEC §3).
+
+Original scope, for reference:
+
+
 - **Implements:** the experiment framework, previews, apply, side-by-side comparisons and branches (ANALYSIS_SPEC §2); the experiments of ANALYSIS_SPEC §2.5 that do not need periods; metrics through the Vantage adapter without ratings, attribution, ratio decomposition, bridges, interpretation rules and evidence prompts (§3).
 - **Depends on:** 5E.3; D10, D11, **D14** (whether a narrow hierarchy pass on the existing screen comes first, because this phase adds the most controls).
 - **Acceptance criteria:** ANALYSIS_SPEC §5 in full, including the preview non-mutation property test and the slider-never-posts browser check; every experiment's expected values at three settings; no rating, score or banned word anywhere in analysis output.
@@ -84,7 +92,7 @@ Approving a decision approves a design direction only; it does not authorize a l
 |---|---|
 | D1–D7, D10, D11, D15, D16, D19 | Approved. D1, D2, D15, D16 and D19 are implemented in 5E.2; D6 and D7 in 5E.3 (perpetual FIFO, LIFO and moving average; LIFO labelled for IFRS and the tax conformity rule); periodic variants wait for the 5E.4 comparison; the others apply to later phases |
 | D8 Credit losses | Approved with corrections; implemented as corrected (ACCOUNTING_LAB_SPEC §15.4) |
-| D9 Policies vs activity | Approved, provided economic activity is preserved and counterfactual comparisons are kept distinct from changes to recorded policies. Implemented for recorded policies in 5E.3 (ACCOUNTING_LAB_SPEC §16.2): the cost flow is a document setting that re-measures recorded activity without editing it, and the depreciation method is chosen per asset. Counterfactual comparisons are 5E.4 |
+| D9 Policies vs activity | Approved, provided economic activity is preserved and counterfactual comparisons are kept distinct from changes to recorded policies. Implemented for recorded policies in 5E.3 (ACCOUNTING_LAB_SPEC §16.2): the cost flow is a document setting that re-measures recorded activity without editing it, and the depreciation method is chosen per asset. Counterfactual comparisons are built in 5E.4A (ACCOUNTING_LAB_SPEC §19), labelled and never applicable |
 | D12 Persistence | Approved with safeguards; implemented (§15.2) |
 | D13 Size limits | Approved as provisional, configurable limits pending measured performance (5E.5); the existing 200-transaction limit is unchanged |
 | D14 Hierarchy | Done (ACCOUNTING_LAB_SPEC §17), then corrected after the owner's inspection (§18: journal entry beside three statement summaries, one statement at a time, details separated by purpose, MonteVue coupling fixed). First pass: reading order, areas for the 40 kinds, the change summary as primary feedback, the 390px opening editor fixed, and an Explore group reserved for 5E.4. 5E.4 may start when approved |

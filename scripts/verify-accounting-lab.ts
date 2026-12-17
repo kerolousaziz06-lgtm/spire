@@ -63,12 +63,20 @@ import { AccountingLab } from '../src/modules/AccountingLab';
 import { ChangeSummary, History } from '../src/components/accounting/LabPanels';
 import { TransactionForm } from '../src/components/accounting/TransactionForm';
 import { BalanceSheet, CashFlowStatement, IncomeStatement } from '../src/components/accounting/Statements';
+// Phase 5E.4A.
+import {
+  decideApply, experimentDefinition, isApplicable, previewExperiment, reviveExperimentPrefs, validateValues, valuesFor,
+  DEFAULT_EXPERIMENT_PREFS, EXPERIMENT_CATALOGUE, STANDING_LABEL,
+  type Column, type ExperimentContext, type ExperimentId, type ExperimentPrefs, type Preview, type VariableSpec,
+} from '../src/lib/accountingLab';
+import { ExperimentWorkspace } from '../src/components/accounting/ExperimentWorkspace';
 
 // 5D: 241. 5E.2: + legacy fingerprint (1) + section Q persistence v2 (28, then + 2 for the migration corpus) + Tier 1 fixture (3) + section R templates and Tier 1 experience (32).
 // 5E.3: + Tier 2 fixture, coverage and Lantern cost flows (7) + section S Tier 2 experience and schema 3 (26, then + 2 for the schema 2 migration corpus). Was 307.
 // D14: + 1 (the form check split into areas and their activities; the old check kept in a comment).
 // D14 corrective pass: + 2 (the journal entry is shown by default; three summaries; the two disclosures), 345 in all.
-const MIN_ASSERTIONS = 345;
+// 5E.4A: + section T accounting experiments (72), 417 in all. Was 345.
+const MIN_ASSERTIONS = 417;
 const LAB_LEGACY_DIGEST = 'dc2e8ee2f67a8d7bb3bfaabbb495ceefd6fbb1c56e6f4966ceb068b6f8088fc9';
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
@@ -1425,6 +1433,398 @@ h.section('S  Tier 2 experience and schema 3 (5E.3)');
   say('a return of a cash sale is suggested at the revenue the units carried: 20 units for 600, all returned = 600 refunded', sugg.units === 20 && sugg.refund === 600);
   const chosen = recordChoices('sale', runOf(TIER2).final.report, TIER2);
   say('only sales by units with units left to return can be chosen for a return', chosen.map((c) => c.id).join() === 't3,t6');
+}
+
+// ------------------------------------------------------------------
+// Phase 5E.4A: accounting experiments (ANALYSIS_SPEC §2). Every expected figure below is derived by hand in the
+// comment beside it, from the experiment's stated setup, not read back from the engine.
+h.section('T  accounting experiments (5E.4A)');
+{
+  const IDEA_IDS: ExperimentId[] = ['inventory', 'depreciation', 'creditLosses', 'revenue', 'financing', 'taxTiming'];
+  const memoryStore = (): KeyValueStore => { const m = new Map<string, string>(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => { m.set(k, v); }, removeItem: (k) => { m.delete(k); } }; };
+  const CTX0: ExperimentContext = { doc: SIMPLE_DOCUMENT, scenarios: [] };
+  const def = (id: ExperimentId) => experimentDefinition(id);
+  const prev = (id: ExperimentId, values: Record<string, number>, baseline?: string, ctx: ExperimentContext = CTX0) => {
+    const d = def(id);
+    return previewExperiment(d, { ...valuesFor(d, ctx, undefined), ...values }, baseline ?? d.defaultBaseline(ctx), ctx);
+  };
+  /** Figures of every column in cents (ratios to 4 places), as { variant: { output: value } }. */
+  const table = (p: Preview) => Object.fromEntries(p.columns.map((c) => [c.variant.id, c.ok ? Object.fromEntries(Object.entries(c.figures).map(([k, x]) => [k, x === null ? null : Number.isInteger(x) ? x : Math.round(x * 10_000) / 10_000])) : 'refused']));
+  /** Asserts the listed figures (dollars) for each listed variant. */
+  const expect = (name: string, p: Preview, want: Record<string, Record<string, number>>) => {
+    const t = table(p) as Record<string, Record<string, number> | 'refused'>;
+    const bad: string[] = [];
+    if (!p.ok) bad.push(`preview invalid: ${p.errors.join('; ')}`);
+    for (const [v, figs] of Object.entries(want)) {
+      const col = t[v];
+      if (!col || col === 'refused') { bad.push(`${v} refused`); continue; }
+      for (const [k, x] of Object.entries(figs)) {
+        const got = col[k];
+        const ok = k === 'debtToEquity' ? Math.abs((got ?? NaN) - x) < 1e-4 : got === usd(x);
+        if (!ok) bad.push(`${v}.${k} = ${got} (want ${k === 'debtToEquity' ? x : usd(x)})`);
+      }
+    }
+    say(name, bad.length === 0, bad.slice(0, 4).join('; '));
+  };
+
+  // ---- A. inventory: 100 units at $10, then 100 at $10 × (1 + change), then units sold at $20, for cash.
+  // Default (+20%, 150 sold, tax 25%): second batch at $12. FIFO 100×10 + 50×12 = 1,600, inventory 50×12 = 600;
+  // moving average 2,200 ÷ 200 = 11 → 1,650 / 550; LIFO 100×12 + 50×10 = 1,700 / 500. Revenue 3,000; gross profit
+  // 1,400 / 1,350 / 1,300; tax 25% = 350 / 337.50 / 325 (accrued, unpaid); net income 1,050 / 1,012.50 / 975.
+  // Operating cash = 3,000 − 1,000 − 1,200 = 800 in every column; cash 100,800.
+  expect('inventory, default: FIFO 1,600 / MA 1,650 / LIFO 1,700 of cost of goods; tax 350 / 337.50 / 325; cash identical', prev('inventory', {}), {
+    fifo: { cogs: 1600, grossProfit: 1400, inventory: 600, netIncome: 1050, taxExpense: 350, taxPaid: 0, operating: 800, operatingPreTax: 800, cash: 100800 },
+    movingAverage: { cogs: 1650, grossProfit: 1350, inventory: 550, netIncome: 1012.5, taxExpense: 337.5, operating: 800, cash: 100800 },
+    lifo: { cogs: 1700, grossProfit: 1300, inventory: 500, netIncome: 975, taxExpense: 325, operating: 800, cash: 100800 },
+  });
+  // −20%: second batch at $8. FIFO 1,000 + 50×8 = 1,400 / 400; MA 1,800 ÷ 200 = 9 → 1,350 / 450; LIFO 800 + 500 = 1,300 / 500.
+  // Gross profit 1,600 / 1,650 / 1,700; tax 400 / 412.50 / 425; net income 1,200 / 1,237.50 / 1,275. Cash 3,000 − 1,800 = +1,200.
+  expect('inventory, falling prices (−20%): FIFO 1,400 / MA 1,350 / LIFO 1,300; LIFO now gives the higher income', prev('inventory', { priceChange: -20 }), {
+    fifo: { cogs: 1400, inventory: 400, grossProfit: 1600, taxExpense: 400, netIncome: 1200, operating: 1200 },
+    movingAverage: { cogs: 1350, inventory: 450, grossProfit: 1650, taxExpense: 412.5, netIncome: 1237.5, operating: 1200 },
+    lifo: { cogs: 1300, inventory: 500, grossProfit: 1700, taxExpense: 425, netIncome: 1275, operating: 1200 },
+  });
+  // +7%, 150 sold: second batch at $10.70 (1,070). FIFO 1,000 + 50×10.70 = 1,535 / 535; MA round(207,000¢ × 150 ÷ 200) =
+  // 155,250¢ = 1,552.50 / 517.50; LIFO 1,070 + 50×10 = 1,570 / 500.
+  expect('inventory, +7%: moving average rounds to the cent (1,552.50); FIFO 1,535, LIFO 1,570', prev('inventory', { priceChange: 7 }), {
+    fifo: { cogs: 1535, inventory: 535 }, movingAverage: { cogs: 1552.5, inventory: 517.5 }, lifo: { cogs: 1570, inventory: 500 },
+  });
+  // Everything sold (200 units), tax 0%: every flow expenses the whole 2,070; inventory 0; revenue 4,000; net income 1,930.
+  expect('inventory, all 200 units sold at 0% tax: every flow expenses the same 2,070 and leaves no inventory', prev('inventory', { priceChange: 7, unitsSold: 200, taxRate: 0 }), {
+    fifo: { cogs: 2070, inventory: 0, netIncome: 1930 }, movingAverage: { cogs: 2070, inventory: 0, netIncome: 1930 }, lifo: { cogs: 2070, inventory: 0, netIncome: 1930 },
+  });
+
+  // ---- B. depreciation: a $50,000 machine for cash, 12 months (units of production: of 100,000 expected units).
+  // Default (5 years, 10% salvage = 5,000, 25,000 units): SL 45,000 × 12 ÷ 60 = 9,000 (carrying 41,000);
+  // DDB max(round(50,000 × 2 × 12 ÷ 60), 45,000 × 12 ÷ 60) = 20,000 (30,000); UoP 45,000 × 25,000 ÷ 100,000 = 11,250 (38,750).
+  // Operating cash 0 in each, investing −50,000, cash 50,000.
+  expect('depreciation, default: straight line 9,000, double-declining 20,000, units of production 11,250; no cash', prev('depreciation', {}), {
+    straightLine: { depreciation: 9000, carrying: 41000, netIncome: -9000, operating: 0, investing: -50000, cash: 50000 },
+    decliningBalance: { depreciation: 20000, carrying: 30000, netIncome: -20000, operating: 0, investing: -50000 },
+    unitsOfProduction: { depreciation: 11250, carrying: 38750, operating: 0 },
+  });
+  // 10 years, no salvage: SL 50,000 × 12 ÷ 120 = 5,000; DDB 50,000 × 2 × 12 ÷ 120 = 10,000; UoP 50,000 × 25,000 ÷ 100,000 = 12,500.
+  expect('depreciation, 10 years and no salvage: 5,000 / 10,000 / 12,500', prev('depreciation', { life: 10, salvagePct: 0 }), {
+    straightLine: { depreciation: 5000, carrying: 45000 }, decliningBalance: { depreciation: 10000, carrying: 40000 }, unitsOfProduction: { depreciation: 12500, carrying: 37500 },
+  });
+  // 3 years, 40% salvage (20,000), 10,000 units: SL 30,000 × 12 ÷ 36 = 10,000; DDB round(50,000 × 2 × 12 ÷ 36) = 33,333.33,
+  // limited to cost − salvage = 30,000 (carrying stops at salvage, 20,000); UoP 30,000 × 10,000 ÷ 100,000 = 3,000.
+  expect('depreciation, 3 years and 40% salvage: double-declining stops at salvage (30,000, not 33,333.33)', prev('depreciation', { life: 3, salvagePct: 40, unitsUsed: 10_000 }), {
+    straightLine: { depreciation: 10000, carrying: 40000 }, decliningBalance: { depreciation: 30000, carrying: 20000 }, unitsOfProduction: { depreciation: 3000, carrying: 47000 },
+  });
+
+  // ---- C. credit losses: $40,000 on credit, estimate, write-off, $30,000 collected, recovery. Opening cash 10,000.
+  // Default (5%, 1,500, 500). Allowance: expense 5% × 40,000 = 2,000; allowance 2,000 − 1,500 + 500 = 1,000; gross
+  // receivables 40,000 − 1,500 − 30,000 (+500 − 500) = 8,500; net 7,500; net income 40,000 − 2,000 = 38,000; cash 40,500.
+  // Direct write-off: expense 1,500 − 500 = 1,000; no allowance; net receivables 8,500; net income 39,000; cash 40,500.
+  expect('credit losses, default: allowance expense 2,000 (net receivables 7,500); direct write-off 1,000 (8,500); cash 40,500 in both', prev('creditLosses', {}), {
+    allowance: { creditLoss: 2000, netReceivables: 7500, grossReceivables: 8500, allowanceBal: 1000, netIncome: 38000, cash: 40500 },
+    directWriteOff: { creditLoss: 1000, netReceivables: 8500, allowanceBal: 0, netIncome: 39000, cash: 40500 },
+  });
+  // 10%, 3,000 written off, nothing recovered: allowance expense 4,000, allowance left 1,000, gross 7,000, net 6,000,
+  // net income 36,000; direct 3,000, net 7,000, net income 37,000; cash 10,000 + 30,000 = 40,000.
+  expect('credit losses, 10% and 3,000 written off: 4,000 against 3,000 of expense', prev('creditLosses', { lossRate: 10, writtenOff: 3000, recovered: 0 }), {
+    allowance: { creditLoss: 4000, allowanceBal: 1000, grossReceivables: 7000, netReceivables: 6000, netIncome: 36000, cash: 40000 },
+    directWriteOff: { creditLoss: 3000, netReceivables: 7000, netIncome: 37000, cash: 40000 },
+  });
+  expect('credit losses, nothing expected or written off: the two methods agree (net income 40,000)', prev('creditLosses', { lossRate: 0, writtenOff: 0, recovered: 0 }), {
+    allowance: { creditLoss: 0, netReceivables: 10000, netIncome: 40000, cash: 40000 }, directWriteOff: { creditLoss: 0, netReceivables: 10000, netIncome: 40000, cash: 40000 },
+  });
+
+  // ---- D. revenue: cash received in advance; months provided recognized evenly. Opening cash 10,000.
+  // Default (12,000 for 12 months, 3 provided): revenue 12,000 × 3 ÷ 12 = 3,000, liability 9,000; the incorrect column
+  // 12,000 and 0. Cash 22,000 in both.
+  expect('revenue, default: 3,000 recognized and 9,000 owed; the incorrect column 12,000 at receipt; cash 22,000 in both', prev('revenue', {}), {
+    overTime: { revenue: 3000, deferred: 9000, netIncome: 3000, cash: 22000, totalLiabilities: 9000 },
+    immediate: { revenue: 12000, deferred: 0, netIncome: 12000, cash: 22000, totalLiabilities: 0 },
+  });
+  // 9,600 for 12 months, 5 provided: 9,600 × 5 ÷ 12 = 4,000; liability 5,600; cash 10,000 + 9,600 = 19,600.
+  expect('revenue, 9,600 and 5 of 12 months: 4,000 recognized, 5,600 owed', prev('revenue', { amount: 9_600, monthsProvided: 5 }), {
+    overTime: { revenue: 4000, deferred: 5600, cash: 19600 }, immediate: { revenue: 9600, deferred: 0, cash: 19600 },
+  });
+  // 1,800 over 7 months, 5 provided: round(180,000¢ × 5 ÷ 7) = round(128,571.43) = 128,571¢ = 1,285.71; liability 514.29.
+  expect('revenue, 1,800 over 7 months with 5 provided: 1,285.71 recognized, 514.29 owed', prev('revenue', { amount: 1_800, servicePeriod: 7, monthsProvided: 5 }), {
+    overTime: { revenue: 1285.71, deferred: 514.29, cash: 11800 }, immediate: { revenue: 1800, cash: 11800 },
+  });
+  expect('revenue, the whole service provided: both columns show the full 12,000 and no liability', prev('revenue', { monthsProvided: 12 }), {
+    overTime: { revenue: 12000, deferred: 0 }, immediate: { revenue: 12000, deferred: 0 },
+  });
+
+  // ---- E. financing: opening cash 100,000 from shares; 50,000 of equipment; 30,000 of services sold for cash.
+  // Default (100%, 8%): cash: interest 0, net income 30,000, liabilities 0, equity 130,000, cash 80,000. Borrow 50,000:
+  // interest 4,000 paid; net income 26,000; liabilities 50,000; equity 126,000; D/E 50,000 ÷ 126,000 = 0.3968; financing
+  // +50,000; operating 30,000 − 4,000 = 26,000; cash 126,000. Shares 50,000: net income 30,000; equity 180,000; cash 130,000.
+  expect('financing, default: borrowing costs 4,000 of interest (D/E 0.3968); shares cost none; cash 80,000 / 126,000 / 130,000', prev('financing', {}), {
+    cash: { interest: 0, netIncome: 30000, totalLiabilities: 0, debtToEquity: 0, cash: 80000, totalEquity: 130000, financing: 0, investing: -50000 },
+    borrow: { interest: 4000, netIncome: 26000, totalLiabilities: 50000, debtToEquity: 0.3968, cash: 126000, totalEquity: 126000, financing: 50000, operating: 26000 },
+    equity: { interest: 0, netIncome: 30000, totalLiabilities: 0, debtToEquity: 0, cash: 130000, totalEquity: 180000, financing: 50000 },
+  });
+  // 50% at 0%: borrow 25,000 with no interest: net income 30,000; liabilities 25,000; D/E 25,000 ÷ 130,000 = 0.1923;
+  // cash 105,000. Shares 25,000: equity 155,000; cash 105,000.
+  expect('financing, half financed at 0%: the same net income in every column; D/E 0.1923 when borrowed', prev('financing', { share: 50, rate: 0 }), {
+    borrow: { interest: 0, netIncome: 30000, totalLiabilities: 25000, debtToEquity: 0.1923, cash: 105000 },
+    equity: { netIncome: 30000, totalEquity: 155000, cash: 105000 },
+  });
+  // 100% at 15%: interest 7,500; net income 22,500; equity 122,500; D/E 50,000 ÷ 122,500 = 0.4082; cash 122,500.
+  expect('financing, 100% at 15%: interest 7,500, D/E 0.4082', prev('financing', { rate: 15 }), {
+    borrow: { interest: 7500, netIncome: 22500, totalEquity: 122500, debtToEquity: 0.4082, cash: 122500 },
+  });
+
+  // ---- F. tax timing: 40,000 of services for cash, 10,000 of costs paid: pre-tax income 30,000.
+  // Default (25%, half paid): tax 7,500 in both taxed columns. In full: paid 7,500, payable 0, operating 22,500, cash
+  // 122,500. Partly: paid 3,750, payable 3,750, operating 26,250, cash 126,250. No tax: operating 30,000, cash 130,000.
+  expect('tax timing, default: expense 7,500 in both; paid 7,500 against 3,750; operating cash 22,500 against 26,250', prev('taxTiming', {}), {
+    paidInFull: { taxExpense: 7500, taxPayable: 0, taxPaid: 7500, operating: 22500, pretax: 30000, netIncome: 22500, operatingPreTax: 30000, cash: 122500 },
+    partlyPaid: { taxExpense: 7500, taxPayable: 3750, taxPaid: 3750, operating: 26250, netIncome: 22500, operatingPreTax: 30000, cash: 126250 },
+    noTax: { taxExpense: 0, taxPayable: 0, taxPaid: 0, operating: 30000, netIncome: 30000, operatingPreTax: 30000, cash: 130000 },
+  });
+  // 40%, nothing paid during the year: tax 12,000; in full: paid 12,000, operating 18,000; partly: paid 0, payable 12,000,
+  // operating 30,000. Net income 18,000 in both.
+  expect('tax timing, 40% with nothing paid: payable 12,000 and operating cash 30,000 against 18,000', prev('taxTiming', { rate: 40, paidShare: 0 }), {
+    paidInFull: { taxExpense: 12000, taxPaid: 12000, operating: 18000, netIncome: 18000 },
+    partlyPaid: { taxExpense: 12000, taxPayable: 12000, taxPaid: 0, operating: 30000, netIncome: 18000 },
+  });
+  // 25%, 35% paid: round(7,500 × 35 ÷ 100) = 2,625 paid; 4,875 payable; operating 30,000 − 2,625 = 27,375.
+  expect('tax timing, 35% of the tax paid: 2,625 paid and 4,875 owed', prev('taxTiming', { paidShare: 35 }), {
+    partlyPaid: { taxPaid: 2625, taxPayable: 4875, operating: 27375, taxExpense: 7500 },
+  });
+
+  // ---- invariants by kind, over seeded random values: measurement and timing never change cash before tax.
+  const rnd = mulberry32(5404);
+  const pick = (v: VariableSpec) => v.min + v.step * Math.floor(rnd() * (Math.round((v.max - v.min) / v.step) + 1));
+  let samples = 0, valid = 0;
+  const kindBad: string[] = [];
+  for (let i = 0; i < 240; i++) {
+    const d = IDEA_IDS[i % IDEA_IDS.length];
+    const D = def(d);
+    const values = Object.fromEntries(D.variables(CTX0).map((v) => [v.key, pick(v)]));
+    const p = previewExperiment(D, values, D.defaultBaseline(CTX0), CTX0);
+    samples++;
+    if (!p.ok) continue;
+    valid++;
+    const cols = p.columns.filter((c) => c.ok) as Extract<Column, { ok: true }>[];
+    const same = (k: string) => cols.every((c) => c.figures[k] === cols[0].figures[k]);
+    if (d === 'inventory' && !(same('operatingPreTax') && cols.every((c) => (c.figures.cogs ?? 0) + (c.figures.inventory ?? 0) === (cols[0].figures.cogs ?? 0) + (cols[0].figures.inventory ?? 0)))) kindBad.push(`inventory ${JSON.stringify(values)}`);
+    if (d === 'depreciation' && !(same('operating') && same('investing') && same('cash'))) kindBad.push(`depreciation ${JSON.stringify(values)}`);
+    if ((d === 'creditLosses' || d === 'revenue') && !same('cash')) kindBad.push(`${d} ${JSON.stringify(values)}`);
+    if (d === 'taxTiming' && !(same('pretax') && same('operatingPreTax'))) kindBad.push(`tax ${JSON.stringify(values)}`);
+    if (d === 'taxTiming') {
+      const f = cols.find((c) => c.variant.id === 'paidInFull')!, q = cols.find((c) => c.variant.id === 'partlyPaid')!;
+      if (f.figures.taxExpense !== q.figures.taxExpense || (q.figures.operating! - f.figures.operating!) !== (f.figures.taxPaid! - q.figures.taxPaid!)) kindBad.push(`tax timing ${JSON.stringify(values)}`);
+    }
+    if (d === 'financing' && !same('investing')) kindBad.push(`financing ${JSON.stringify(values)}`);
+  }
+  say(`over ${samples} seeded settings (${valid} valid): cost flows and depreciation methods leave cash before tax unchanged, counterfactuals leave cash unchanged, tax timing moves operating cash by exactly the tax paid`, kindBad.length === 0 && valid > 150, kindBad.slice(0, 3).join(' | '));
+
+  // ---- invalid assumptions and stale previews.
+  const inv = def('inventory');
+  const vInv = inv.variables(CTX0);
+  say('values outside the bounds, off the step, or not numbers are refused before any evaluation, each with the bound in words',
+    validateValues(vInv, { priceChange: 31, unitsSold: 150, taxRate: 25 })[0]?.includes('between −30%'.replace('−', '-')) === true
+    && validateValues(vInv, { priceChange: 20, unitsSold: 155, taxRate: 25 })[0]?.includes('steps of 10 units') === true
+    && validateValues(vInv, { priceChange: Number.NaN, unitsSold: 150, taxRate: 25 })[0]?.includes('enter a number') === true
+    && validateValues(vInv, { priceChange: 20, unitsSold: 150 }).length === 1
+    && validateValues(vInv, { priceChange: 20, unitsSold: 150, taxRate: 25 }).length === 0);
+  const outOfBounds = previewExperiment(inv, { priceChange: 50, unitsSold: 150, taxRate: 25 }, 'fifo', CTX0);
+  say('…so such a preview is invalid, evaluates no column and says why', !outOfBounds.ok && outOfBounds.columns.length === 0 && outOfBounds.errors.length === 1);
+  const refused = prev('creditLosses', { lossRate: 2 });
+  say('a combination the engine refuses (writing off 1,500 against a 2% allowance of 800) is evaluated and refused with the engine’s reason, not hidden',
+    !refused.ok && refused.errors.some((m) => m.includes('Allowance method') && m.includes('$800.00')) && refused.columns.some((c) => c.variant.id === 'directWriteOff' && c.ok));
+  say('…a recovery with nothing written off is refused in both columns', !prev('creditLosses', { writtenOff: 0, recovered: 500 }).ok);
+  say('…and more months provided than the service period is refused', (() => { const p = prev('revenue', { servicePeriod: 6, monthsProvided: 8 }); return !p.ok && p.errors.some((m) => m.includes('months')); })());
+  const fresh = prev('inventory', {});
+  const draft0 = fresh.values;
+  const lifoApply = decideApply(inv, draft0, fresh, 'lifo', CTX0);
+  say('Apply is allowed for the latest valid preview of a GAAP variant, and gives the previewed document', lifoApply.ok && lifoApply.mode === 'replace' && fresh.ok && lifoApply.doc === (fresh.columns.find((c) => c.variant.id === 'lifo') as Extract<Column, { ok: true }>).doc);
+  const stale1 = decideApply(inv, { ...draft0, priceChange: 21 }, fresh, 'lifo', CTX0);
+  const stale2 = decideApply(inv, draft0, null, 'lifo', CTX0);
+  say('a preview for other values than the controls show is stale: Apply is refused until it catches up (also with no preview yet)', !stale1.ok && stale1.reason === 'stale' && !stale2.ok && stale2.reason === 'stale');
+  const invalidApply = decideApply(def('creditLosses'), refused.values, refused, 'allowance', CTX0);
+  say('an invalid preview can never be applied, even when the last valid preview is still on screen', !invalidApply.ok && invalidApply.reason === 'invalid');
+
+  // ---- comparison only variants are never applicable.
+  const comparisonOnly = EXPERIMENT_CATALOGUE.flatMap((d) => d.variants(CTX0).filter((v) => v.standing === 'comparisonOnly' || v.change === 'counterfactual').map((v) => [d, v] as const));
+  say('the comparison only variants are exactly the direct write-off and the immediate revenue recognition, each labelled not GAAP',
+    comparisonOnly.map(([d, v]) => `${d.id}.${v.id}`).join() === 'creditLosses.directWriteOff,revenue.immediate' && comparisonOnly.every(([, v]) => STANDING_LABEL[v.standing].includes('not GAAP') && /not|incorrect/i.test(v.note)));
+  const cmpRefusals = comparisonOnly.map(([d, v]) => { const p = previewExperiment(d, valuesFor(d, CTX0, undefined), d.defaultBaseline(CTX0), CTX0); return decideApply(d, p.values, p, v.id, CTX0); });
+  say('…and with a valid, fresh preview, applying either is refused as comparison only', cmpRefusals.every((r) => !r.ok && r.reason === 'comparisonOnly') && comparisonOnly.every(([d, v]) => !isApplicable(d, v)));
+  say('the branch and scenario comparisons apply nothing at all', ['branch', 'compareScenario'].every((id) => { const r = decideApply(def(id as ExperimentId), {}, null, 'business', CTX0); return !r.ok && r.reason === 'notApplicable'; }));
+
+  // ---- atomic apply, undo and redo; applying equals entering the same transactions through the forms.
+  let s0 = sessionOf(SIMPLE_DOCUMENT);
+  s0 = commit(s0, add(SIMPLE_DOCUMENT, 'issueEquity', { amount: 5000 }));
+  const d1 = decideApply(inv, draft0, fresh, 'lifo', { doc: s0.doc, scenarios: [] });
+  const s1 = d1.ok ? commit(s0, d1.doc) : s0;
+  say('applying commits exactly one step: one more undo entry, redo cleared', d1.ok && s1.past.length === s0.past.length + 1 && s1.future.length === 0 && s1.doc === d1.doc);
+  const u1 = undo(s1);
+  say('…one Undo returns exactly the business before it (the same object), and Redo the applied one', u1.doc === s0.doc && redo(u1).doc === s1.doc);
+  const formsBad: string[] = [];
+  for (const id of IDEA_IDS) {
+    const D = def(id);
+    const p = previewExperiment(D, valuesFor(D, CTX0, undefined), D.defaultBaseline(CTX0), CTX0);
+    for (const v of D.variants(CTX0).filter((x) => isApplicable(D, x))) {
+      const dec = decideApply(D, p.values, p, v.id, CTX0);
+      if (!dec.ok) { formsBad.push(`${id}.${v.id}: ${dec.message}`); continue; }
+      let rebuilt: LabDocument = { ...dec.doc, transactions: [] };
+      for (const tx of dec.doc.transactions) {
+        const ctxF = formContext(runOf(rebuilt).final.report, rebuilt.settings.inventoryCostFlow);
+        const conv = toTransaction(tx.kind, { ...kindSpec(tx.kind).defaults, ...fromTransaction(tx) }, nextTransactionId(rebuilt), ctxF);
+        const r = conv.ok ? addTransaction(rebuilt, conv.tx) : null;
+        if (!r || !r.ok) { formsBad.push(`${id}.${v.id} ${tx.kind}`); break; }
+        rebuilt = r.doc;
+      }
+      if (json(runOf(rebuilt).final.report) !== json(runOf(dec.doc).final.report)) formsBad.push(`${id}.${v.id} report differs`);
+    }
+  }
+  say('every applicable variant of every experiment, entered transaction by transaction through the ordinary forms, gives the identical report', formsBad.length === 0, formsBad.slice(0, 3).join(' | '));
+
+  // ---- the student's own business: cost flow (a setting), branches and saved scenarios.
+  let units: LabDocument = withTax(SIMPLE_DOCUMENT);
+  units = add(units, 'purchaseInventory', { cost: 1000, units: 100, payment: 'cash' });
+  units = add(units, 'purchaseInventory', { cost: 1200, units: 100, payment: 'cash' });
+  units = add(units, 'sale', { price: 3000, units: 150, payment: 'cash' });
+  const UCTX: ExperimentContext = { doc: units, scenarios: [] };
+  const bcf = def('businessCostFlow');
+  const pb = previewExperiment(bcf, {}, bcf.defaultBaseline(UCTX), UCTX);
+  expect('your own recorded purchases and sale under each cost flow: 1,600 / 1,650 / 1,700, the same figures as the inventory experiment', pb, {
+    fifo: { cogs: 1600, inventory: 600, taxExpense: 350 }, movingAverage: { cogs: 1650, inventory: 550 }, lifo: { cogs: 1700, inventory: 500 },
+  });
+  say('…unavailable, with the reason in words, for a business without inventory sold by units', bcf.available(CTX0)?.includes('no inventory sold by units') === true);
+  const toLifo = decideApply(bcf, {}, pb, 'lifo', UCTX);
+  say('applying LIFO to your business changes only the setting: the very same transactions, as one commit', toLifo.ok && toLifo.mode === 'settings' && toLifo.doc.transactions === units.transactions && toLifo.doc.settings.inventoryCostFlow === 'lifo');
+  const unchanged = decideApply(bcf, {}, pb, 'fifo', UCTX);
+  say('…and applying the flow it already uses is refused as unchanged', !unchanged.ok && unchanged.reason === 'unchanged');
+  const pT2 = previewExperiment(bcf, {}, 'fifo', { doc: TIER2, scenarios: [] });
+  const lifoT2 = pT2.columns.find((c) => c.variant.id === 'lifo');
+  say('on a business whose write-down lacks LIFO’s inputs, LIFO is shown refused with the engine’s reason while the other flows still compare; it cannot be applied',
+    pT2.ok && !!lifoT2 && !lifoT2.ok && lifoT2.reasons.length > 0 && (() => { const r = decideApply(bcf, {}, pT2, 'lifo', { doc: TIER2, scenarios: [] }); return !r.ok && r.reason === 'refused'; })());
+  const br = def('branch');
+  const BCTX: ExperimentContext = { doc: units, scenarios: [] };
+  const pBr = previewExperiment(br, { at: 2 }, 'recorded', BCTX);
+  // The branch keeps the two purchases (cash 100,000 − 2,200 = 97,800, no revenue); recorded: cash 100,800, revenue 3,000.
+  expect('a branch after #2 keeps the two purchases and leaves out the sale: revenue 0 and cash 97,800 against 3,000 and 100,800', pBr, {
+    recorded: { revenue: 3000, cash: 100800 }, branch: { revenue: 0, cash: 97800, netIncome: 0 },
+  });
+  say('…its explanation names the transactions left out', pBr.ok && pBr.sentences[0].includes('#3'));
+  const pBr2 = previewExperiment(br, { at: 2 }, 'branch', BCTX);
+  say('…choosing the branch as the baseline reverses every difference', pBr.ok && pBr2.ok && (pBr2.columns.find((c) => c.variant.id === 'recorded') as Extract<Column, { ok: true }>).diff.cash === usd(3000));
+  say('…and a branch point past the last transaction is out of bounds', !previewExperiment(br, { at: 3 }, 'recorded', BCTX).ok);
+
+  // Scenario persistence with the branch origin (an optional envelope field).
+  const branchDoc = (pBr.columns.find((c) => c.variant.id === 'branch') as Extract<Column, { ok: true }>).doc;
+  const list1 = saveScenario([], 'Before the sale', branchDoc, 1000, 'b1', { name: units.name, step: 2 });
+  const storeT = memoryStore();
+  saveLabScenarios(storeT, list1);
+  const backT = loadLabScenarios(storeT);
+  say('a saved branch keeps where it came from (business name and step) through storage', backT.scenarios.length === 1 && json(backT.scenarios[0].parent) === json({ name: units.name, step: 2 }) && json(backT.scenarios[0].state) === json(branchDoc));
+  const bad = [{ name: '', step: 2 }, { name: 'x', step: 1.5 }, { name: 'x', step: -1 }, { name: 'x', step: 2, extra: 1 }, 'x', { name: 'x', step: 201 }];
+  const revBad = reviveScenarios(bad.map((parent, i) => ({ ...list1[0], id: `p${i}`, parent })));
+  say('…a malformed origin means the envelope was changed: the scenario is dropped and counted, not repaired', revBad.scenarios.length === 0 && revBad.dropped === bad.length);
+  const resaved = saveScenario(backT.scenarios, 'Before the sale', units, 2000, 'b2');
+  say('…saving over it without a branch removes the origin, since the state is no longer that branch', resaved.length === 1 && resaved[0].parent === undefined && resaved[0].id === 'b1');
+  const SCTX: ExperimentContext = { doc: units, scenarios: backT.scenarios, compareScenarioId: 'b1' };
+  const pSc = previewExperiment(def('compareScenario'), {}, 'scenario', SCTX);
+  expect('comparing your business with the saved branch: the scenario is the baseline, and the sale accounts for the difference', pSc, {
+    scenario: { revenue: 0, cash: 97800 }, business: { revenue: 3000, cash: 100800 },
+  });
+  say('…the comparison names the shared transactions and the scenario’s origin', pSc.ok && pSc.sentences[0].includes('share their first 2 transactions') && def('compareScenario').variants(SCTX)[0].note.includes('after #2'));
+  say('…with no saved scenarios it is unavailable, in words', def('compareScenario').available(CTX0)?.includes('no saved scenarios') === true);
+
+  // Workspace choices: values, baselines, the active experiment and the compared scenario survive a reload; anything
+  // malformed falls back to the defaults.
+  const prefs: ExperimentPrefs = { active: 'depreciation', values: { depreciation: { life: 7, salvagePct: 20, unitsUsed: 5000 } }, baselines: { inventory: 'lifo' }, compareScenarioId: 'b1' };
+  savePersisted(STORAGE_KEYS.accountingExperiments, prefs);
+  const loadedPrefs = loadPersisted(STORAGE_KEYS.accountingExperiments, DEFAULT_EXPERIMENT_PREFS, (raw) => reviveExperimentPrefs(raw));
+  say('the experiment, its values, the chosen baselines and the compared scenario are saved and read back identically', json(loadedPrefs) === json(prefs));
+  const junk = reviveExperimentPrefs({ active: 'nope', values: { inventory: { priceChange: 'x', unitsSold: 150 }, nope: { a: 1 } }, baselines: { inventory: 7 }, compareScenarioId: 5 });
+  say('…a malformed stored value keeps only what is well formed', json(junk) === json({ active: null, values: { inventory: { unitsSold: 150 } }, baselines: {}, compareScenarioId: null }) && json(reviveExperimentPrefs('x')) === json(DEFAULT_EXPERIMENT_PREFS));
+  const nonFinite = reviveExperimentPrefs({ active: 'inventory', values: { inventory: { priceChange: Number.NaN, unitsSold: Number.POSITIVE_INFINITY, taxRate: 25 } }, baselines: {}, compareScenarioId: null });
+  say('…and a value that is not a finite number is dropped, not kept (the reader is strict even for input that did not come from JSON)', json(nonFinite.values) === json({ inventory: { taxRate: 25 } }), json(nonFinite.values));
+  say('…a stored value outside a variable’s bounds is replaced by its default; the valid ones are kept', json(valuesFor(inv, CTX0, { priceChange: 99, unitsSold: 40 })) === json({ priceChange: 20, unitsSold: 40, taxRate: 25 }));
+  const pBase = prev('inventory', {}, loadedPrefs.baselines.inventory);
+  say('…and the stored baseline is the one differences are measured against (FIFO is 100 below LIFO)', pBase.ok && pBase.baseline === 'lifo' && (pBase.columns.find((c) => c.variant.id === 'fifo') as Extract<Column, { ok: true }>).diff.cogs === -10000);
+  clearAllPersisted();
+  say('“Clear all data” removes the workspace choices too', fakeStorage.getItem(STORAGE_KEYS.accountingExperiments) === null);
+
+  // ---- previews never touch the business: a seeded property test over every experiment.
+  const deepFreeze = <T,>(x: T): T => { if (x && typeof x === 'object' && !Object.isFrozen(x)) { Object.freeze(x); for (const v of Object.values(x as object)) deepFreeze(v); } return x; };
+  const rich = deepFreeze(structuredClone(TIER2));
+  let sess = sessionOf(rich);
+  sess = commit(sess, deepFreeze(add(rich, 'payOperatingExpense', { amount: 100 })));
+  sess = commit(sess, deepFreeze(add(sess.doc, 'payOperatingExpense', { amount: 200 })));
+  sess = undo(sess);
+  const frozenSession = deepFreeze(sess);
+  const scen = deepFreeze(saveScenario(saveScenario([], 'Earlier', units, 1, 'e1'), 'Branch', branchDoc, 2, 'e2', { name: units.name, step: 2 }));
+  const snapshot = json({ s: frozenSession, scen });
+  const r2 = mulberry32(5405);
+  let actions = 0, threw = '';
+  const ctxs: ExperimentContext[] = [{ doc: frozenSession.doc, scenarios: scen, compareScenarioId: 'e2' }, { doc: deepFreeze(units), scenarios: scen, compareScenarioId: null }];
+  try {
+    for (let i = 0; i < 400; i++) {
+      const ctx = ctxs[i % 2];
+      const D = EXPERIMENT_CATALOGUE[Math.floor(r2() * EXPERIMENT_CATALOGUE.length)];
+      const vars = D.variables(ctx);
+      const vals: Record<string, number> = {};
+      for (const v of vars) {
+        const roll = r2();
+        vals[v.key] = roll < 0.75 ? v.min + v.step * Math.floor(r2() * (Math.round((v.max - v.min) / v.step) + 1)) : roll < 0.85 ? v.max + v.step : roll < 0.95 ? v.min + v.step / 2 : Number.NaN;
+      }
+      const variants = D.variants(ctx);
+      const base = variants[Math.floor(r2() * variants.length)]?.id ?? 'x';
+      const p = previewExperiment(D, vals, base, ctx);
+      // Decide (never commit) for a random variant, with the controls sometimes moved on since the preview.
+      const target = variants[Math.floor(r2() * variants.length)]?.id ?? 'x';
+      decideApply(D, r2() < 0.3 ? { ...vals, z: 1 } : vals, r2() < 0.1 ? null : p, target, ctx);
+      valuesFor(D, ctx, r2() < 0.5 ? vals : undefined);
+      actions++;
+    }
+  } catch (e) { threw = String(e); }
+  say(`${actions} seeded previews, baseline changes and Apply decisions (none committed) over every experiment leave the session, its undo and redo history and the saved scenarios exactly as they were`,
+    threw === '' && json({ s: frozenSession, scen }) === snapshot && frozenSession.past.length === 1 && frozenSession.future.length === 1, threw);
+
+  // ---- explanations: figures from the reports, the banned words absent, every experiment explained at its defaults.
+  const BANNED = /\b(healthy|strong|weak|safe|risky|bankrupt|buy|sell|always|never|better|worse|good|bad|improve[sd]?|optimal|best|worst)\b/i;
+  const allSentences: string[] = [];
+  for (const id of IDEA_IDS) for (const vals of [{}, { priceChange: -20, life: 3, lossRate: 10, monthsProvided: 12, share: 50, rate: 15 }]) {
+    const D = def(id);
+    const p = previewExperiment(D, { ...valuesFor(D, CTX0, undefined), ...Object.fromEntries(Object.entries(vals).filter(([k]) => D.variables(CTX0).some((v) => v.key === k))) }, D.defaultBaseline(CTX0), CTX0);
+    if (p.ok) allSentences.push(...p.sentences);
+  }
+  const noExplain = IDEA_IDS.filter((id) => { const p = prev(id, {}); return !p.ok || p.sentences.length < 2; });
+  say('every experiment explains the relationship in at least two sentences at its defaults', noExplain.length === 0, noExplain.join());
+  say('no explanation uses a judging or advice word (healthy, strong, safe, risky, better, worse, buy, sell, always, never …)', allSentences.length > 20 && allSentences.every((x) => !BANNED.test(x)), allSentences.find((x) => BANNED.test(x)));
+  const fresh2 = prev('taxTiming', {});
+  say('the figures quoted in the tax explanation are the report’s: 7,500 of expense and the 3,750 difference in operating cash', fresh2.ok && fresh2.sentences.join(' ').includes('$7,500.00') && fresh2.sentences.join(' ').includes('$3,750.00'));
+  say('the measurement explanations state that cash is unchanged; the financing one that the difference is real activity',
+    prev('inventory', {}).ok && (prev('inventory', {}) as { sentences: string[] }).sentences.some((x) => x.includes('moves no cash'))
+    && (prev('depreciation', {}) as { sentences: string[] }).sentences.some((x) => x.includes('moves no cash'))
+    && (prev('financing', {}) as { sentences: string[] }).sentences.some((x) => x.includes('real economic difference')));
+  say('each experiment discloses formulas, assumptions and definitions, and LIFO’s IFRS and conformity limits are stated',
+    EXPERIMENT_CATALOGUE.every((d) => d.details.formulas.length > 0 && d.details.assumptions.length > 0 && d.details.definitions.length > 0)
+    && inv.details.assumptions.join(' ').includes('IFRS') && inv.details.assumptions.join(' ').includes('472(c)'));
+
+  // ---- rendered workspace (server markup) and separation.
+  const markup = (p: Partial<ExperimentPrefs>, doc: LabDocument = SIMPLE_DOCUMENT, scenarios: LabScenario[] = []) => renderToStaticMarkup(createElement(ExperimentWorkspace, {
+    doc, scenarios, prefs: { ...DEFAULT_EXPERIMENT_PREFS, ...p }, onPrefs: () => {}, onApply: () => {}, onSaveBranch: () => {}, onClose: () => {},
+    walkthrough: { report: runOf(doc).final.report, opening: runOf(doc).final.report, activeId: null, message: null, onStart: () => {}, onLeave: () => {}, onFill: () => {} },
+  }));
+  const m1 = markup({});
+  say('the workspace opens on an experiment with the preview labelled as not recorded and the baseline named', m1.includes('Preview: not recorded.') && m1.includes('Compared with: <!-- -->FIFO') || (m1.includes('Preview: not recorded.') && m1.includes('FIFO')));
+  say('…each assumption has a labelled slider with its value in words and an exact number field', (m1.match(/type="range"/g) ?? []).length === 3 && m1.includes('aria-valuetext="20%"') && m1.includes('aria-label="Change in purchase price, exact value in percent"'));
+  say('…only the primary assumptions and figures are open; the rest sit behind “More assumptions” and “Show all figures”', m1.includes('More assumptions (1)') && m1.includes('Show all figures (9)') && (m1.match(/data-output=/g) ?? []).length === 4);
+  say('…formulas, assumptions and definitions are behind closed disclosures', ['About these columns', 'How it is calculated', 'Assumptions', 'Definitions'].every((x) => m1.includes(`<summary>${x}</summary>`)) && !/<details open/.test(m1));
+  const m2 = markup({ active: 'creditLosses' });
+  say('the direct write-off column is labelled comparison only, not GAAP, and is not offered for Apply', m2.includes('Comparison only, not GAAP') && m2.includes('Direct write-off: comparison only') && !/<option value="directWriteOff"/.test(m2.split('Apply to your business')[1] ?? ''));
+  const m3 = markup({ active: 'revenue' });
+  say('the immediate revenue column is labelled incorrect and counterfactual', m3.includes('All at receipt (incorrect)') && m3.includes('Counterfactual comparison'));
+  const m4 = markup({ active: 'branch' }, units);
+  say('the branch offers saving as a scenario and no Apply', m4.includes('Save branch as a scenario') && !m4.includes('Apply to your business'));
+  say('the business experiments say why they are unavailable instead of showing empty figures', markup({ active: 'businessCostFlow' }).includes('no inventory sold by units'));
+  say('the guided walk-throughs of Phase 5D stay one choice away', m1.includes('Guided walk-throughs'));
+  const fw = readFileSync('src/lib/accountingLab/experimentFramework.ts', 'utf8');
+  const ws = readFileSync('src/components/accounting/ExperimentWorkspace.tsx', 'utf8');
+  say('the framework never commits, saves, or touches storage; the workspace never records a transaction or a scenario itself',
+    !/\bcommit\(|saveScenario\(|localStorage|onSession/.test(fw) && !/\bcommit\(|addTransaction|replaceTransaction|saveScenario\(|localStorage/.test(ws));
 }
 
 const summary = h.finish(MIN_ASSERTIONS);

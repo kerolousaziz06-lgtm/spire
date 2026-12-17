@@ -24,14 +24,15 @@ import {
   addTransaction, changeOpening, changeSettings, changes, commit, fmtCents, loadScenario, moveTransaction,
   nextTransactionId, redo, refusalMessages, removeTransaction, replaceTransaction, resetTransactions, runOf,
   saveScenario, renameScenario, deleteScenario, undo, describe, fillStep, BUSINESS_TEMPLATES, TEMPLATE_NOTE,
-  type ActionResult, type Experiment, type ExperimentStep, type FormValues, type LabDocument, type LabScenario, type LabSession,
+  type ActionResult, type Experiment, type ExperimentPrefs, type ExperimentStep, type FormValues, type LabDocument, type LabScenario, type LabSession,
+  type ScenarioParent,
 } from '../lib/accountingLab';
 import { NumericInput } from '../components/NumericInput';
 import { fractionBetween } from '../lib/numberInput';
 import { TransactionForm } from '../components/accounting/TransactionForm';
 import { BalanceSheet, CashFlowStatement, IncomeStatement, type CashMethod, type StatementView } from '../components/accounting/Statements';
 import { AssumptionsPanel, ChangeSummary, ConceptsPanel, History, JournalPanel, RecordsPanel, VerificationPanel, type StatementId } from '../components/accounting/LabPanels';
-import { Experiments } from '../components/accounting/Experiments';
+import { ExperimentWorkspace } from '../components/accounting/ExperimentWorkspace';
 import { Explain } from '../components/learn/Explain';
 import { CONCEPTS } from '../lib/learn/concepts';
 import { explainCashMethods } from '../lib/learn/accounting';
@@ -76,9 +77,12 @@ type Props = {
   droppedScenarios: number;
   notices: string[];
   onDismissNotices: () => void;
+  /** Phase 5E.4A: what the experiment workspace remembers (the experiment, values and baselines). */
+  experimentPrefs: ExperimentPrefs;
+  onExperimentPrefs: (p: ExperimentPrefs) => void;
 };
 
-export function AccountingLab({ session, onSession, scenarios, onScenarios, droppedScenarios, notices, onDismissNotices }: Props) {
+export function AccountingLab({ session, onSession, scenarios, onScenarios, droppedScenarios, notices, onDismissNotices, experimentPrefs, onExperimentPrefs }: Props) {
   const doc = session.doc;
   const run = useMemo(() => runOf(doc), [doc]);
   const n = doc.transactions.length;
@@ -192,6 +196,21 @@ export function AccountingLab({ session, onSession, scenarios, onScenarios, drop
     if (!r.ok) { setExperimentNote(r.reason); return; }
     setExperimentNote(null); setSelected(null); setEditing(null);
     setPrefill((p) => ({ kind: s.kind, values: r.values, n: (p?.n ?? 0) + 1 }));
+  }
+
+  /**
+   * Phase 5E.4A: Apply from the experiment workspace. The candidate was built and accepted by the engine there; it
+   * becomes the business as ONE commit, so one Undo returns exactly to the business before it.
+   */
+  function applyExperiment(next: LabDocument, what: string, mode: 'replace' | 'settings') {
+    onSession(commit(session, next));
+    setSelected(null); setEditing(null); setPrefill(null);
+    if (mode === 'replace') { setExperimentId(null); setExperimentNote(null); }
+    setBanner({ kind: 'info', title: `Applied: ${what}`, messages: [mode === 'replace' ? 'It is now your business. Undo brings back what you had.' : 'Your recorded transactions are unchanged; only the setting changed. Undo restores it.'] });
+  }
+
+  function saveBranch(name: string, branchDoc: LabDocument, parent: ScenarioParent) {
+    onScenarios(saveScenario(scenarios, name, branchDoc, Date.now(), `s_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`, parent));
   }
 
   function onKey(e: KeyboardEvent<HTMLDivElement>) {
@@ -315,9 +334,15 @@ export function AccountingLab({ session, onSession, scenarios, onScenarios, drop
       )}
 
       {experimentsOpen && (
-        <section id="al-experiments" className="al-card" aria-label="Experiments">
-          <Experiments doc={doc} report={run.final.report} opening={stateAt(run, 0).report} activeId={experimentId} message={experimentNote}
-            onStart={startExperiment} onLeave={() => { setExperimentId(null); setExperimentNote(null); setPrefill(null); }} onFill={fill} />
+        <section id="al-experiments" className="al-card al-xw-card" aria-labelledby="al-xw-title">
+          <ExperimentWorkspace
+            doc={doc} scenarios={scenarios} prefs={experimentPrefs} onPrefs={onExperimentPrefs}
+            onApply={applyExperiment} onSaveBranch={saveBranch} onClose={() => setExperimentsOpen(false)}
+            walkthrough={{
+              report: run.final.report, opening: stateAt(run, 0).report, activeId: experimentId, message: experimentNote,
+              onStart: startExperiment, onLeave: () => { setExperimentId(null); setExperimentNote(null); setPrefill(null); }, onFill: fill,
+            }}
+          />
         </section>
       )}
 

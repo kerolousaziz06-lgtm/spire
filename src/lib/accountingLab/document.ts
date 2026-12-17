@@ -547,19 +547,37 @@ export interface LabScenario {
   schemaVersion: number;
   savedAt: number;
   state: LabDocument;
+  /**
+   * Phase 5E.4A: a branch records where it came from (ANALYSIS_SPEC §3.6): the business's name and the number of
+   * transactions it kept. Optional; an envelope field, not part of the document, so LAB_SCHEMA_VERSION is unchanged.
+   * An earlier build reading the list keeps the scenario and drops this field.
+   */
+  parent?: ScenarioParent;
 }
+
+export interface ScenarioParent { name: string; step: number }
 
 export const MAX_LAB_SCENARIOS = 24;
 
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
-/** Saves under `name`; an existing name is updated rather than duplicated. Newest first. */
-export function saveScenario(list: LabScenario[], name: string, doc: LabDocument, now: number, id: string): LabScenario[] {
+/**
+ * Saves under `name`; an existing name is updated rather than duplicated. Newest first. 5E.4A: `parent` marks a
+ * branch; saving without one (an ordinary save) removes a parent the name had, since the state no longer is that branch.
+ */
+export function saveScenario(list: LabScenario[], name: string, doc: LabDocument, now: number, id: string, parent?: ScenarioParent): LabScenario[] {
   const clean = name.trim().slice(0, LAB_NAME_MAX);
   if (!clean) return list;
+  const p = parent && validParent(parent) ? { parent: { name: parent.name, step: parent.step } } : {};
   const existing = list.find((s) => sameName(s.name, clean));
-  if (existing) return list.map((s) => (s.id === existing.id ? { ...s, name: clean, savedAt: now, state: doc } : s));
-  return [{ id, name: clean, module: 'accountingLab' as const, schemaVersion: LAB_SCHEMA_VERSION, savedAt: now, state: doc }, ...list].slice(0, MAX_LAB_SCENARIOS);
+  if (existing) return list.map((s) => (s.id === existing.id ? { id: s.id, name: clean, module: s.module, schemaVersion: s.schemaVersion, savedAt: now, state: doc, ...p } : s));
+  return [{ id, name: clean, module: 'accountingLab' as const, schemaVersion: LAB_SCHEMA_VERSION, savedAt: now, state: doc, ...p }, ...list].slice(0, MAX_LAB_SCENARIOS);
+}
+
+/** A well-formed branch origin: a name within the limit and a whole number of transactions within the Lab's cap. */
+function validParent(x: unknown): x is ScenarioParent {
+  return isObj(x) && str(x.name, LAB_NAME_MAX) && typeof x.step === 'number' && Number.isInteger(x.step) && x.step >= 0 && x.step <= MAX_LAB_TRANSACTIONS
+    && Object.keys(x).every((k) => k === 'name' || k === 'step');
 }
 
 export function renameScenario(list: LabScenario[], id: string, name: string): LabScenario[] {
@@ -603,8 +621,11 @@ export function reviveScenarios(raw: unknown, schema: LabSchema = LAB_SCHEMA_VER
       || !((item.schemaVersion === 1 || item.schemaVersion === 2 || item.schemaVersion === 3) && item.schemaVersion <= schema) || !finite(item.savedAt) || scenarios.some((s) => s.id === item.id)) { dropped++; continue; }
     const revived = reviveLabDocument(item.state, item.schemaVersion as LabSchema);
     if (!revived) { dropped++; continue; }
+    // 5E.4A: a branch origin is kept when well formed; a malformed one means the envelope was changed, so the scenario is dropped.
+    if (item.parent !== undefined && !validParent(item.parent)) { dropped++; continue; }
     const state = migrateToCurrent(revived, item.schemaVersion as LabSchema);
-    scenarios.push({ id: item.id, name: item.name.trim(), module: 'accountingLab', schemaVersion: LAB_SCHEMA_VERSION, savedAt: item.savedAt, state });
+    const parent = item.parent !== undefined ? { parent: { name: (item.parent as ScenarioParent).name, step: (item.parent as ScenarioParent).step } } : {};
+    scenarios.push({ id: item.id, name: item.name.trim(), module: 'accountingLab', schemaVersion: LAB_SCHEMA_VERSION, savedAt: item.savedAt, state, ...parent });
     if (scenarios.length >= MAX_LAB_SCENARIOS) break;
   }
   return { scenarios, dropped };
