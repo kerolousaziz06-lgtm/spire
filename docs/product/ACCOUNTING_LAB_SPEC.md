@@ -1,6 +1,6 @@
 # Accounting Lab proposal
 
-**Status:** Phase 2 proposal, approved. **Phase 5A: the core engine is implemented** (`src/lib/accounting/`, tests `npm run verify:accounting`); the as-built rules are in §10. **Phase 5B: the transaction catalogue (§5) is implemented** with linked asset, loan, prepayment and dividend records, under the approved decisions in §11.2; §11 records what was built and where it amends §§2–9. **Phase 5C: the interactive Lab is implemented** (`src/modules/AccountingLab.tsx`, `src/components/accounting/`, `src/lib/accountingLab/`; tests `npm run verify:accounting-lab`), with the approved C2, C5 and C6 policies recorded as sandbox policies; §12 records what was built. **Phase 5D: optional explanations, optional experiments and browser checks in CI are implemented**; §13 records them. **Phase 5E.1 (proposal, not implemented):** the expansion is specified in separate documents listed in §14; this document stays the record of what is built.
+**Status:** Phase 2 proposal, approved. **Phase 5A: the core engine is implemented** (`src/lib/accounting/`, tests `npm run verify:accounting`); the as-built rules are in §10. **Phase 5B: the transaction catalogue (§5) is implemented** with linked asset, loan, prepayment and dividend records, under the approved decisions in §11.2; §11 records what was built and where it amends §§2–9. **Phase 5C: the interactive Lab is implemented** (`src/modules/AccountingLab.tsx`, `src/components/accounting/`, `src/lib/accountingLab/`; tests `npm run verify:accounting-lab`), with the approved C2, C5 and C6 policies recorded as sandbox policies; §12 records what was built. **Phase 5D: optional explanations, optional experiments and browser checks in CI are implemented**; §13 records them. **Phase 5E.1 (proposal, not implemented):** the expansion is specified in separate documents listed in §14; this document stays the record of what is built. **Phase 5E.2: persistence v2, line-level cash flows and Tier 1 transactions are implemented**; §15 records them. **Phase 5E.3: inventory cost layers, returns and discounts, depreciation methods, land, intangibles and impairment are implemented**; §16 records them.
 
 **Goal.** A playground where a student changes an individual transaction and immediately sees its effect on the income statement, balance sheet and cash flow statement, with the accounting equation visibly holding after every change.
 
@@ -883,3 +883,170 @@ End: assets 75,000 + (1,000 − 1,000) + 6,000 = 81,000; liabilities 4,000; equi
 - In the browser script, typing a scenario name into the prefilled field appends to the suggested name (a pre-existing 5C behaviour of the test's typing helper, not of the Lab).
 - The explanations have still not had the finance review in EDUCATIONAL_CONTENT_SPEC §10.
 - Decisions recorded, not implemented: D13 size limits are provisional pending measured performance (the existing 200-transaction limit is unchanged); D14 hierarchy pass before 5E.4; D17 deferred until the acquisition and goodwill phase is approved; D18 approved as a disclosed educational simplification for 5E.5, not full interim tax accounting; D9 to keep counterfactual comparisons distinct from changes to recorded policies (5E.3–5E.4).
+
+---
+
+## 16. Phase 5E.3 as built (measurement policies, single period)
+
+This section is the source of truth for what Phase 5E.3 built. Sections 1–15 still hold except where this section changes them. ACCOUNTS_SPEC §§4.6–4.10 remain the design; §16.4 lists where the build departs from them and why. Phase 5E.4 (the comparison and slider framework) has not started.
+
+### 16.1 What was built
+
+| Area | Where | Summary |
+|---|---|---|
+| Inventory by units | `accounting/inventory.ts`, `records.ts`, `transactions.ts` | Perpetual cost layers for one inventory item. Purchases and sales may give units; the first purchase by units (or opening layers) puts inventory in units mode, after which the cost of every sale comes from the layers. FIFO, LIFO and moving weighted average |
+| Cost flow policy (D9) | `LedgerSettings.inventoryCostFlow`, `LabPanels.tsx` (Assumptions) | One document setting (default FIFO), applied to every sale of the period by replaying the recorded activity. Changing it never edits a transaction; with sales recorded it asks first, and a change that a recorded transaction cannot satisfy is refused |
+| Write-downs | `writeDownInventory` | Lower of cost and net realizable value under FIFO and moving average; lower of cost or market under LIFO (ASC 330-10-35-1B, 1C). Never reversed |
+| Returns and discounts | `returnSale`; `collectReceivable.discount` | Returns of sales by units at the revenue and cost the units carried, refunded in cash or taken off receivables; prompt-payment discounts on collection. Both go to sales returns and discounts (contra revenue) |
+| Depreciation methods | `accounting/depreciation.ts` | Straight line (unchanged), double-declining balance (factor 1 to 4, default 2, with a switch to straight line) and units of production, chosen per asset at purchase |
+| Changes of estimate | `changeEstimate` | Remaining life (or units) and salvage, prospectively from the carrying amount (ASC 250-10-45-17). No entry |
+| Land | `purchaseLand` | Never depreciated; refused by depreciation, impairment tests and changes of estimate |
+| Intangibles | `purchaseIntangible`, `amortize` | Purchased, finite-lived, straight-line amortization with no residual value |
+| Impairment | `testImpairment` | Recoverability against undiscounted cash flows, loss to fair value (ASC 360-10-35-17), a new basis depreciated over the remaining life (35-20). A recoverable test is recorded with no entry |
+| Accounts | `chart.ts` | Land, intangible assets, accumulated amortization, accumulated impairment, sales returns and discounts, amortization expense, impairment loss. All appear only when used |
+| Cash flow lines | `chart.ts` | Purchase of land and purchase of intangibles (investing); "Cash refunded to customers" (renamed from "Deposits refunded to customers", same key and amounts) carries refunds of both deposits and returns |
+| Invariants | `statements.ts` | 18 (was 15): inventory conservation, long-lived asset bounds, add-back neutrality (§16.6) |
+| Kinds and forms | `forms.ts`, `view.ts`, `TransactionForm.tsx` | 7 new kinds (40 in all); 39 form options in 10 groups (was 32 in 9). Fields follow the business: units only when inventory can be tracked by units, replacement cost and normal profit only under LIFO, units produced only for units-of-production equipment, salvage never for intangibles |
+| Records | `LabPanels.tsx` | Inventory layers (named by cost flow), sales by units, write-downs, equipment methods and impairment, land, intangibles, changes of estimate (with the ASC 250 note) and impairment tests. Each appears only once used |
+| Opening position | `opening.ts`, `OpeningEditor.tsx` | Optional inventory cost layers, land and intangibles under "More accounts"; with layers, the typed inventory figure is replaced by their total |
+| Template | `templates.ts` | Lantern Books now holds its 60,000 of books as 2,500 at 10 and 2,500 at 14 |
+| Persistence schema 3 | `document.ts`, `storage.ts` | New keys; schema 1 and 2 readers kept and never written; `migrateV2toV3` (identity); the stored key order preserved on revival; older readers refuse Tier 2 fields instead of dropping them (§16.7) |
+| Education | `learn/concepts.ts`, `learn/accounting.ts`, `view.ts` | Concepts: inventory costing, returns, depreciation methods, impairment (19 in all). "Why did it change?" for every new kind, including no-entry results (a recoverable test, a change of estimate, a write-down with no loss) explained as results, not errors. New Assumptions entries (§16.5) |
+
+### 16.2 Inventory mechanics
+
+- **Modes.** A business's inventory is either at a stated cost (Phases 5B–5E.2: the student types the cost of goods sold) or by units. Units mode starts with the first purchase by units or with opening layers. Mixing is refused (`INVENTORY_MODE_MIXED`): a stated-cost purchase or a sale with a stated cost once units are tracked, units when inventory is at a stated cost, and a manual journal line on inventory in units mode (`INVENTORY_RAW_ENTRY`). A sale with no goods (stated cost 0) stays allowed beside units, for services. Nothing converts one mode to the other, so the cost reconciliation never mixes them.
+- **Taking cost.** Taking *u* of a layer's *n* units takes round(cost × *u* ÷ *n*), half away from zero, and the rest stays, so a layer emptied of units is emptied of cost and every cent bought is either in a layer or in cost of goods sold. FIFO takes the oldest layers first, LIFO the newest. Moving average keeps one pool; each purchase joins it, opening layers merge into it on first use.
+- **Returns** come back as a new layer (newest) at the cost they left at; under moving average they join the pool. Returned cost and revenue are cumulative shares of the sale (round(cost × returned so far ÷ sold) less what was already returned), so returning every unit reverses the sale exactly.
+- **Write-downs.** The item is tested as a whole: loss = max(0, cost on hand − units on hand × market), with market = NRV under FIFO and moving average, and = min(NRV, max(replacement cost, NRV − normal profit)) under LIFO. The loss is spread over the layers in proportion to each layer's excess over market (cumulative rounding), so no layer goes below market. It is charged to cost of goods sold. A later, higher value changes nothing (ASC 330-10-35-14). With no loss the step is accepted and recorded with no entry.
+- **Cost flow changes** re-measure every recorded sale, return and write-down from the same activity. Units, prices, refunds and every cash flow are unchanged; cost of goods sold, inventory, income and income tax can change. A change is refused when a recorded transaction would no longer be valid, for example LIFO after a write-down entered without the replacement cost and normal profit LIFO needs. Undo restores the previous policy.
+
+### 16.3 Long-lived asset mechanics
+
+- **Schedules.** Each method is a cumulative schedule D(t) from the start of the asset's current schedule; a transaction takes D(t + n) − D(t). Straight line: round(base × months ÷ N). Units of production: round(base × units ÷ U). Declining balance by life-years: in year *i* with carrying amount V at its start, R months left and M = min(12, R) months in it, year *i* = min(max(round(V × factor × M ÷ N), round((V − salvage) × M ÷ R)), V − salvage); months within a year take their cumulative share. The parts add up exactly to the base and never pass it.
+- **Restarts.** A change of estimate and an impairment start a new schedule from the carrying amount then, over the remaining life (or units) with the new salvage. Depreciation already recorded is never recalculated: the change itself posts nothing, and the next depreciation uses the new schedule. A declining-balance restart uses rate = factor ÷ remaining life.
+- **Impairment.** Carrying amount = cost − accumulated depreciation − accumulated impairment. If the undiscounted cash flows are at least the carrying amount, the asset is recoverable: no loss, the test recorded. Otherwise loss = max(0, carrying − fair value), debited to impairment loss and credited to accumulated impairment; salvage is capped at the new carrying amount. Never a negative loss, never a write-up, never reversed. Disposal removes cost, accumulated depreciation and accumulated impairment together; gain or loss = proceeds − carrying amount.
+- **Intangibles** use the same test and restart; amortization is straight line over the remaining months, credited to accumulated amortization. A residual value is refused (`INTANGIBLE_RESIDUAL_ZERO`).
+- **Cash.** Depreciation, amortization and impairment move no cash; each is added back on its own line in the indirect method. Land and intangible purchases are investing outflows on their own lines; land bought with a note is disclosed as noncash investing and financing.
+
+### 16.4 Deviations from ACCOUNTS_SPEC §§4.6–4.10
+
+- **Write-downs take per-unit values** (NRV, plus replacement cost and normal profit under LIFO), not a stated amount, so the Lab can apply LCNRV and LCM correctly (ASC 330 distinguishes them).
+- **A recoverable impairment test is accepted and recorded with no entry**, not refused: "no impairment required" is a result.
+- **Impairment is credited to a separate accumulated impairment account**, not accumulated depreciation, so the records show it apart. Practice varies; the carrying amount is the same either way.
+- **Land uses its own purchase-of-land cash line**, not the equipment line.
+- **No settings-level default depreciation method.** The method is chosen per asset at purchase (the record-level policy of D9), so changing a default could never silently re-measure existing assets. Changing an asset's method later is not modelled.
+- **`returnSale` has an explicit refund**, so partly collected credit sales work: the refund is the cash paid back, and the rest of the returned revenue comes off receivables. A cash sale must be refunded at exactly the returned revenue.
+- **The discount is an optional field on `collectReceivable`**, not a separate kind.
+- **Returned goods come back as a new layer** at the cost they left at (moving average: into the pool).
+- **No per-record cost flow override.** There is one inventory item, so one pool; D9's optional override has nothing to override yet.
+- **No periodic variants.** They belong to the 5E.4 comparison experiment (D6).
+
+### 16.5 Standards verification and disclosures
+
+The Codification was not read directly. As the user approved for this phase, rules were checked against reliable secondary sources (Big Four guides that quote the Codification, IFRS Foundation summaries, the statute for the tax rule); none is claimed as direct Codification verification.
+
+| Rule | Lab treatment | Kind | Sources consulted |
+|---|---|---|---|
+| FIFO and average cost: lower of cost and net realizable value; LIFO and retail: lower of cost or market, market = replacement cost with ceiling NRV and floor NRV − normal profit (ASC 330-10-35-1B, 1C, as amended by ASU 2015-11) | LCNRV for FIFO and moving average; LCM for LIFO | GAAP, one item tested as a whole | [ASU 2015-11 text (PwC Viewpoint)](https://viewpoint.pwc.com/dt/us/en/fasb_financial_accou/asus_fulltext/2015/asu_201511inventory_/asu_201511inventory__US/asu_201511inventory__US.html); [Deloitte Heads Up 2015-26](https://www.iasplus.com/en/publications/us/heads-up/2015/issue-26); [KPMG, inventory: IFRS vs US GAAP](https://kpmg.com/us/en/articles/2026/inventory-accounting-ifrs-accounting-standards-vs-us-gaap.html); [CPA Journal](https://www.cpajournal.com/2018/06/26/net-realizable-value-is-the-new-market/) |
+| A write-down creates a new cost basis, not reversed for later recoveries (ASC 330-10-35-14) | Never reversed | GAAP; interim reversals within a year not modelled (single period) | [PwC inventory guide 3.8](https://viewpoint.pwc.com/dt/us/en/pwc/accounting_guides/inventory/Inventory-Guide/3_chapter_LIFO_inv/38_Low_of_cost1.html) |
+| IFRS permits FIFO or weighted average, not LIFO (IAS 2.25) | LIFO labelled "US GAAP only, prohibited under IFRS" | Disclosure | [IAS Plus, IAS 2](https://www.iasplus.com/standard/ias02.htm) |
+| LIFO conformity: a taxpayer using LIFO for tax must use it in financial reports (IRC §472(c)) | Disclosed beside the cost flow choice; tax is not modelled by method | Disclosure | [26 U.S.C. 472](https://www.govinfo.gov/link/uscode/26/472); [The Tax Adviser](https://www.thetaxadviser.com/issues/2009/mar/mustlifogotomakewayforifrs.html) |
+| Changes in estimate are prospective (ASC 250-10-45-17); a change in depreciation method is a change in estimate effected by a change in principle (45-18, 45-19) | Prospective changes of life and salvage; method changes not modelled | GAAP, narrowed | [Deloitte DART, ASC 250-10-45](https://dart.deloitte.com/USDART/home/codification/presentation/asc250-10/deloitte-guidance/250-10-45-other-presentation-deloitte/change-in-accounting-estimate-effected-by); [PwC 30.5](https://viewpoint.pwc.com/dt/us/en/pwc/accounting_guides/financial_statement_/financial_statement___18_US/chapter_30_accountin_US/305_change_in_accoun_US.html) |
+| Recoverability against undiscounted cash flows; loss = carrying − fair value; tested at the lowest level of identifiable cash flows (the asset group) when indicators exist (ASC 360-10-35-17, 35-21, 35-23) | Individual asset; the student decides when to test | GAAP mechanics, simplified (no asset groups, no indicator assessment) | [Deloitte roadmap 2.3](https://dart.deloitte.com/USDART/home/codification/presentation/asc205-20/roadmap-disposals-long-lived-assets-discontinued-operations/chapter-2-long-lived-assets-classified/2-3-grouping-long-lived-assets), [2.4](https://dart.deloitte.com/USDART/home/codification/presentation/asc205-20/roadmap-disposals-long-lived-assets-discontinued-operations/chapter-2-long-lived-assets-classified/2-4-testing-long-lived-assets), [2.5](https://dart.deloitte.com/USDART/home/codification/presentation/asc205-20/roadmap-disposals-long-lived-assets-discontinued-operations/chapter-2-long-lived-assets-classified/2-5-measurement-an-impairment-loss) |
+| The adjusted carrying amount is the new basis, depreciated over the remaining life; restoration prohibited (ASC 360-10-35-20) | Restart from the new carrying amount; never reversed | GAAP | [Deloitte roadmap 2.6](https://dart.deloitte.com/USDART/home/codification/presentation/asc205-20/roadmap-disposals-long-lived-assets-discontinued-operations/chapter-2-long-lived-assets-classified/2-6-adjusted-carrying-amount-becomes) |
+| Finite-lived intangibles amortized over useful life, residual presumed zero, straight line if the pattern cannot be reliably determined; impairment under ASC 360; indefinite-lived not amortized (ASC 350-30-35) | Purchased finite-lived only, straight line, residual zero | GAAP, narrowed | [Deloitte roadmap 4.3](https://dart.deloitte.com/USDART/home/codification/assets/asc350-20/goodwill/chapter-4-subsequent-accounting-for-intangible/4-3-intangible-assets-subject-amortization), [4.4](https://dart.deloitte.com/USDART/home/codification/assets/asc350-20/goodwill/chapter-4-subsequent-accounting-for-intangible/4-4-intangible-assets-not-subject) |
+| Sales with a right of return: revenue net of expected returns, a refund liability and a returns asset (ASC 606-10-55-22 to 29) | Not modelled: returns are recorded when they happen, and the absence of an estimate is disclosed | Educational simplification | [PwC revenue guide 8.2](https://viewpoint.pwc.com/dt/us/en/pwc/accounting_guides/revenue_from_contrac/revenue_from_contrac_US/chapter_8_practical__US/82rights_of_return_US.html); [Deloitte roadmap 14.3](https://dart.deloitte.com/USDART/home/codification/revenue/asc606-10/roadmap-revenue-recognition/chapter-14-presentation/14-3-refund-liabilities) |
+| Discounts are variable consideration (ASC 606-10-32-5 to 14) | Recorded when taken, not estimated at the sale | Educational simplification | [Deloitte roadmap 6.3](https://dart.deloitte.com/USDART/home/codification/revenue/asc606-10/roadmap-revenue-recognition/chapter-6-step-3-determine-transaction/6-3-variable-consideration) |
+| Land is not depreciated | Refused | General accounting principle; checked against textbook statements only, no Big Four or Codification paragraph found | — |
+| Internally developed intangibles | Not modelled | No claim made; the expensing rule was not verified | — |
+
+User-supplied citations accepted for the 5E.2 rows marked "not separately checked" in §15.5: ASC 230-10-45-15(a) for financing classification of share repurchases, and ASC 230-10-45-17(b) for operating classification of ordinary employee compensation (wages).
+
+New Assumptions entries: Inventory (one item, perpetual, the three flows, LIFO's IFRS and tax conformity status, no mixing of stated cost and units), Write-downs (LCNRV and LIFO's LCM, one test for the item, never reversed), Returns and discounts (recorded when they happen; no estimated return liability), Depreciation and amortization (methods, prospective changes, land not depreciated, intangibles with no residual value), Impairment (each asset tested on its own, though US GAAP tests groups of assets that generate cash together; the student chooses when to test; never reversed). "What is not modelled" now names indefinite-lived and internally developed intangibles, goodwill, asset groups, held-for-sale assets and periodic inventory.
+
+### 16.6 Invariants added
+
+- **inventory-conservation.** Layers non-negative and consistent; each sale's returned units at most its units; on hand = opening + bought + returned − sold (units), and on hand = opening + bought + returned − sold − written down (cost); no layers or unit sales outside units mode.
+- **long-lived-asset-bounds.** Per equipment record: accumulated depreciation and impairment non-negative and carrying amount at least salvage. Per intangible: amortization within cost and months within the schedule. Land cost non-negative.
+- **addback-neutrality.** The indirect-method add-backs for amortization and impairment equal the expense and the loss.
+- **subledger-reconciliation** (existing) now also ties land, intangibles, accumulated amortization and accumulated impairment to their records.
+
+### 16.7 Persistence
+
+- Keys `spire:accounting.lab.v3` and `spire:accounting.scenarios.v3`, envelope `{ labSchema: 3, data }`. Schema 2 and schema 1 data are read, migrated once (`migrateV2toV3` is the identity), backed up once under their `-backup` keys and never written. Unreadable schema 3 data is set aside under `….v3-unreadable`.
+- The schema 1 and 2 readers refuse documents carrying inventory layers, land, intangibles or a cost flow setting, and transactions of the new kinds, rather than dropping fields they cannot know.
+- Revival keeps the stored key order, so a revived Tier 2 document serializes byte-identically.
+
+### 16.8 Hand derivation used by the browser check (Lantern Books)
+
+Opening: cash 40,000, books 60,000 (2,500 at 10 = 25,000 and 2,500 at 14 = 35,000), fittings 30,000 less 12,000 (72 months left, no salvage) = 18,000; payables 15,000 and a 40,000 note; equity 63,000. Assets 118,000 = 55,000 + 63,000.
+
+1. Sell 3,000 books for 90,000 cash. FIFO: 25,000 + 500 × 14 = 32,000. Cash 130,000, books 28,000; assets 176,000 = 55,000 + 121,000.
+2. 100 returned, refunded 90,000 × 100 ÷ 3,000 = 3,000; cost back round(32,000 × 100 ÷ 3,000) = 1,066.67. Cost of goods 30,933.33, gross profit 90,000 − 3,000 − 30,933.33 = 56,066.67. Assets 127,000 + 29,066.67 + 18,000 = 174,066.67; equity 119,066.67.
+3. Change to LIFO: the sale takes 2,500 × 14 + 500 × 10 = 40,000 and the return brings back round(40,000 × 100 ÷ 3,000) = 1,333.33. Books 60,000 − 40,000 + 1,333.33 = 21,333.33; assets 166,333.33; equity 63,000 + 87,000 − 38,666.67 = 111,333.33. Every cash flow is unchanged (90,000 received, 3,000 refunded, closing cash 127,000).
+4. Impairment test with undiscounted flows 20,000 ≥ carrying 18,000: recoverable, nothing changes.
+5. Test with undiscounted 15,000 and fair value 12,000: loss 6,000. Assets 160,333.33; equity 105,333.33.
+6. Twelve months of depreciation on the new basis: 12,000 × 12 ÷ 72 = 2,000. Assets 158,333.33.
+
+### 16.9 Verification
+
+- `verify:accounting`: 609 assertions (minimum 609, was 476).
+  - **Section S** runs 300 seeded sequences × 30 transactions (seed 5303); 200 start from a Tier 2 opening position, and a third run under each cost flow. An independent oracle predicts balances, net revenue, income, every cash flow total and Tier 2 line, inventory layers, sales, assets and intangibles. It does this from the approved rules, with its own rounding, layer taking, write-down, declining-balance, restart and impairment arithmetic, without building journal entries. Results: 5,555 accepted, 2,546 rejected by a rule, and 899 of 899 injected invalid transactions rejected with the state unchanged. Raw entries on land, intangibles, amortization and impairment are among the injected cases. Engine and oracle accept and reject at exactly the same steps, and every Tier 2 rejection rule was exercised. All 18 invariants hold after each accepted step, inventory cost is conserved in the records, and replay reproduces each final state.
+  - **Section T** holds hand benchmarks for ACCOUNTS_SPEC §§4.6–4.10, each with its derivation:
+    - FIFO 1,600 / 600, moving average 1,650 / 550 and LIFO 1,700 / 500, each adding to 2,200 with identical cash (and, with tax on, tax 350 against 325 with identical cash flows).
+    - Partial sales rounding: 3.33, 3.34, 3.33.
+    - The declining-balance schedule 14,400; 8,640; 5,184; 1,776; 0, in the module and through the engine over partial periods. Also the 1.5× switch to straight line, and a one-year asset stopping at salvage.
+    - Units of production: 7,500 (and 3,000 + 4,500).
+    - Straight line restarted after a change of estimate (7,500), with prior entries byte-identical. Also units-of-production and declining-balance restarts.
+    - Impairment of 8,000 followed by 333.33 and 666.67 a month (cumulative). A recoverable test, a fair value above carrying, a fair value below salvage, a later recovery not reversed, and disposal after impairment.
+    - Returns on cash, credit and partly collected sales: duplicate, excessive and over-refunded returns refused, and a full return reversing the sale exactly. A discount, and a collection with no discount posting exactly the old entry.
+    - LCNRV under FIFO, LIFO's LCM at all three positions of market, no reversal, and the loss allocated by layer excess.
+    - Land refusals (depreciation, impairment, estimate, disposal). Intangible amortization, the residual refusal, and impairment followed by amortization.
+    - Mode-mixing refusals, and a deposit applied by units.
+    - Tamper checks for each new invariant and for subledger reconciliation of the new records.
+  - **Phase 5E.2 regression fingerprint** (`scripts/verify/tier1-fingerprint.ts`): 120 seeded schema 2 sequences from a plain and a Tier 1 opening, with and without tax, giving 2,273 accepted states and 1,327 rejections. Each report is projected onto its 5E.2 shape by removing only the fields 5E.3 added and mapping the renamed refund line back to its old label. The same file run on commit 14d8039 gave the pinned SHA-256, and the 5E.3 engine reproduces it. The pre-5E.2 fingerprint of section G also still matches.
+- `verify:accounting-lab`: 342 assertions (minimum 342, was 307).
+  - A 19-transaction Tier 2 fixture covers every new kind through the forms. It round-trips through storage and revival, and both older readers refuse it. Coverage checks span all 40 kinds and the schema 2 kind list. Lantern Books gives FIFO, LIFO and moving average cost of goods of 32,000, 40,000 and 36,000, each adding to 60,000 with identical cash.
+  - **Section S** covers:
+    - Schema 2 to 3 migration of documents and scenarios, with backups and reloads.
+    - A schema 2 migration corpus of 900 seeded corruptions of real schema 2 payloads (the Tier 1 fixture and Ridgeline). Through storage, 102 migrate with identical reports and 798 are refused the same way, with the original and a backup kept. The schema 3 reader agrees with the schema 2 reader on every case.
+    - Fields shown per business, and the form refusing a units business's sale without units.
+    - The cost flow policy: re-measurement with activity and cash unchanged, the LIFO refusal, and income tax changes keeping the flow.
+    - Assumptions markup and disclosures, Records sections shown only when used, descriptions, the recoverable-test explanation, the land refusal message, return suggestions and record choices.
+- `verify:learn`: 504 assertions (was 484): the four new Concepts entries under the content rules.
+- `browser:accounting-lab`: 126 checks (was 104). The schema 2 migration from a real schema 2 key; the v3 keys; Lantern Books by the unit with a return (§16.8); the cost flow change with its confirmation, "Keep FIFO", identical cash flows, undo and redo; two impairment tests and depreciation on the new basis; the Records tab.
+- **Mutation checks.** 18 faults, each applied in the working copy and restored with `git checkout`, each made a suite exit non-zero:
+  1. FIFO and LIFO taking from the wrong end.
+  2. Layer cost rounded down.
+  3. LIFO market without its floor.
+  4. Inventory written up.
+  5. Returned cost not cumulative.
+  6. Returns limited by units sold instead of units left.
+  7. Declining balance not limited at salvage.
+  8. Declining balance never switching to straight line.
+  9. A change of estimate restarting from cost.
+  10. Recoverability tested against fair value.
+  11. A negative impairment loss allowed.
+  12. The land depreciation rule removed.
+  13. An intangible residual allowed.
+  14. The conservation invariant ignoring cost.
+  15. The amortization add-back not checked.
+  16. The schema 2 reader keeping a cost flow.
+  17. A settings change dropping the cost flow.
+  18. The form letting a units business sell without units.
+
+  Faults 1–15 failed `verify:accounting`; 16–18 failed `verify:accounting-lab`; 1, 10 and 12 also failed it.
+
+### 16.10 Remaining limitations
+
+- One inventory item, perpetual records only. No periodic system, LIFO reserve, LIFO liquidation analysis, dollar-value LIFO or retail method. Tax is a flat rate on pre-tax income, so LIFO conformity is disclosed, not modelled.
+- No estimated returns (refund liability and returns asset) and no discount estimate at the sale. Returned goods are assumed resaleable at their original cost.
+- Depreciation is by whole months within one period. Changing an asset's depreciation method later is not modelled.
+- Land cannot be sold, impaired or improved in the Lab.
+- Intangibles are purchased and finite-lived only. No indefinite-lived intangibles, no goodwill (D17 deferred), no internally developed intangibles.
+- Impairment tests one asset at a time, when the student chooses. No asset groups, indicator assessment or held-for-sale classification.
+- Changing the cost flow re-measures the whole period: there is no mid-period change. Counterfactual comparisons of policies are 5E.4 (D9).
+- The kind menu has 39 options in 10 groups, and the Records panel and opening editor keep growing. The mobile layout issues recorded in §15.11 remain in the redesign backlog. These are inputs to the D14 hierarchy pass, which is still required before 5E.4; no redesign was done here.
+- The explanations have still not had the finance review in EDUCATIONAL_CONTENT_SPEC §10.
+- Decisions unchanged: D13 provisional, D14 required before 5E.4, D17 deferred. Disclosed limitations of credit losses and storage accepted in 5E.2 still apply.

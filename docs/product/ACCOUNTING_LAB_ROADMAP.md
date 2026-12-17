@@ -1,6 +1,6 @@
 # Accounting Lab Expansion: Implementation Roadmap and Verification
 
-**Status:** Phase 5E.2 is built (ACCOUNTING_LAB_SPEC §15). No later phase has started. Each phase needs its own approval; approving this roadmap approves the order and the acceptance criteria, not the implementation of every phase. Decisions referred to as D1–D19 are listed in [ACCOUNTING_LAB_EXPANSION_SPEC.md](ACCOUNTING_LAB_EXPANSION_SPEC.md) §8.
+**Status:** Phases 5E.2 and 5E.3 are built (ACCOUNTING_LAB_SPEC §§15–16). No later phase has started. Each phase needs its own approval; approving this roadmap approves the order and the acceptance criteria, not the implementation of every phase. Decisions referred to as D1–D19 are listed in [ACCOUNTING_LAB_EXPANSION_SPEC.md](ACCOUNTING_LAB_EXPANSION_SPEC.md) §8.
 
 ## 1. Initial scope and long-term ambitions
 
@@ -40,6 +40,12 @@ Why this order (D2): Tier 1 and the measurement policies work in one period, so 
 
 ### 5E.3 Measurement policies (single period)
 
+**Status: built.** As-built rules, deviations and verification: ACCOUNTING_LAB_SPEC §16. Every acceptance criterion below was met, with these notes:
+- The Codification check was made against secondary sources only, as approved, and is recorded with its sources in §16.5. ASC 606 variable consideration is disclosed, not modelled.
+- Per-record overrides (D9) exist as the per-asset depreciation method. With one inventory item there is no cost flow override.
+- Write-downs apply lower of cost and net realizable value under FIFO and moving average, and lower of cost or market under LIFO (ASC 330-10-35-1B, 1C), rather than one rule for all flows.
+- Pre-tax cash flows are identical across cost flows in the hand benchmarks, the Lantern Books checks and the browser check. Income tax can differ, because tax is accrued on pre-tax income; tax paid is whatever the student enters.
+
 - **Implements:** policies as document settings with per-record overrides (D9); inventory layers with FIFO, moving average and LIFO, lower of cost and net realizable value, sales returns and discounts (ACCOUNTS_SPEC §§4.6–4.7); declining balance and units-of-production depreciation and prospective changes of estimate (§4.8); land and intangibles (§4.9); impairment (§4.10); the retail template with cost layers.
 - **Depends on:** 5E.2; D6, D7, D9; Codification check of ASC 330, 350, 360 and ASC 606 variable consideration (for the disclosure).
 - **Acceptance criteria:** the inventory, depreciation and impairment benchmarks of ACCOUNTS_SPEC; under each cost flow, cost of goods plus ending inventory equals purchases, and pre-tax cash flows are identical across policies; v1 documents with stated cost of goods unchanged; oracle extended with layers and methods; LIFO's labels present.
@@ -70,18 +76,18 @@ Why this order (D2): Tier 1 and the measurement policies work in one period, so 
 
 The design direction and Financial Motion recorded in EXPANSION_SPEC §7 and REMEDIATION_PLAN Phase 7. Browser checks from every 5E phase must keep passing through the redesign.
 
-### Decision status after Phase 5E.2
+### Decision status after Phase 5E.3
 
 Approving a decision approves a design direction only; it does not authorize a later phase.
 
 | Decision | Status |
 |---|---|
-| D1–D7, D10, D11, D15, D16, D19 | Approved. D1, D2, D15, D16 and D19 are implemented in 5E.2; the others apply to later phases |
+| D1–D7, D10, D11, D15, D16, D19 | Approved. D1, D2, D15, D16 and D19 are implemented in 5E.2; D6 and D7 in 5E.3 (perpetual FIFO, LIFO and moving average; LIFO labelled for IFRS and the tax conformity rule); periodic variants wait for the 5E.4 comparison; the others apply to later phases |
 | D8 Credit losses | Approved with corrections; implemented as corrected (ACCOUNTING_LAB_SPEC §15.4) |
-| D9 Policies vs activity | Approved, provided economic activity is preserved and counterfactual comparisons are kept distinct from changes to recorded policies (5E.3–5E.4) |
+| D9 Policies vs activity | Approved, provided economic activity is preserved and counterfactual comparisons are kept distinct from changes to recorded policies. Implemented for recorded policies in 5E.3 (ACCOUNTING_LAB_SPEC §16.2): the cost flow is a document setting that re-measures recorded activity without editing it, and the depreciation method is chosen per asset. Counterfactual comparisons are 5E.4 |
 | D12 Persistence | Approved with safeguards; implemented (§15.2) |
 | D13 Size limits | Approved as provisional, configurable limits pending measured performance (5E.5); the existing 200-transaction limit is unchanged |
-| D14 Hierarchy | Approved: a narrow hierarchy pass before 5E.4 adds the advanced experiment and analysis controls. Issues recorded for it in §15.11 |
+| D14 Hierarchy | Approved: a narrow hierarchy pass before 5E.4 adds the advanced experiment and analysis controls; still required. Issues recorded for it in §15.11 and §16.10 |
 | D17 Goodwill | Deferred until the acquisition and goodwill phase is approved |
 | D18 Multi-period tax | Approved as a disclosed educational simplification, not full interim US GAAP tax accounting (5E.5) |
 

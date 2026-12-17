@@ -1,6 +1,6 @@
 # Accounting Lab Expansion: Chart of Accounts and Transaction Mechanics
 
-**Status:** Phase 5E.1 proposal for approval. Nothing here is implemented. The as-built chart (21 accounts), catalogue (19 kinds) and rules are in [ACCOUNTING_LAB_SPEC.md](../product/ACCOUNTING_LAB_SPEC.md) §§10–12, and remain the source of truth until a phase is built. Product context and decisions: [ACCOUNTING_LAB_EXPANSION_SPEC.md](../product/ACCOUNTING_LAB_EXPANSION_SPEC.md).
+**Status:** Phase 5E.1 proposal. §§4.1–4.5 were built in Phase 5E.2 (ACCOUNTING_LAB_SPEC §15) and §§4.6–4.10 in Phase 5E.3 (§16, which lists where the build departs from this design); the rest is not implemented. The as-built chart (21 accounts), catalogue (19 kinds) and rules are in [ACCOUNTING_LAB_SPEC.md](../product/ACCOUNTING_LAB_SPEC.md) §§10–12, and remain the source of truth until a phase is built. Product context and decisions: [ACCOUNTING_LAB_EXPANSION_SPEC.md](../product/ACCOUNTING_LAB_EXPANSION_SPEC.md).
 
 ## 1. Conventions
 

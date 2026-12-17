@@ -275,7 +275,7 @@ Browser testing: `scripts/browser-accounting-lab.mjs` (35 checks in 5C) drives t
 
 ### 4.10 Accounting Lab expansion (Phase 5E.1, proposed)
 
-Phase 5E.2 is implemented (§4.11); later phases are not. Verification requirements for the proposed phases 5E.2 onward (independent oracle per new kind, hand benchmarks, mutation checks, a migration corpus for stored shapes, browser checks in CI, a Codification check per GAAP rule) are in [ACCOUNTING_LAB_ROADMAP.md](../product/ACCOUNTING_LAB_ROADMAP.md) §3, with phase-specific criteria in §2 and analysis tests in ACCOUNTING_LAB_ANALYSIS_SPEC §5. Phase 5E.1 changed documentation only.
+Phases 5E.2 and 5E.3 are implemented (§4.11, §4.12); later phases are not. Verification requirements for the proposed phases 5E.2 onward (independent oracle per new kind, hand benchmarks, mutation checks, a migration corpus for stored shapes, browser checks in CI, a Codification check per GAAP rule) are in [ACCOUNTING_LAB_ROADMAP.md](../product/ACCOUNTING_LAB_ROADMAP.md) §3, with phase-specific criteria in §2 and analysis tests in ACCOUNTING_LAB_ANALYSIS_SPEC §5. Phase 5E.1 changed documentation only.
 
 ### 4.11 Accounting Lab Phase 5E.2 (persistence v2, line-level cash flows, Tier 1)
 
@@ -291,6 +291,21 @@ Phase 5E.2 is implemented (§4.11); later phases are not. Verification requireme
 **Regression equivalence.** Two SHA-256 fingerprints of a canonical projection of every pre-5E.2 report field (`scripts/verify/legacy-report.ts`) were pinned before any 5E.2 code and still match: the engine over 5,596 states, and the Lab over its v1 corpus.
 
 **Mutation checks.** Thirteen deliberate faults, each in the working copy and restored with `git checkout`, each made a suite exit non-zero; they are listed in ACCOUNTING_LAB_SPEC §15.9.
+
+### 4.12 Accounting Lab Phase 5E.3 (measurement policies, single period)
+
+**Status: implemented.** Coverage and results are in ACCOUNTING_LAB_SPEC §16.9; the rules followed are ACCOUNTING_LAB_ROADMAP §3. No check was removed or weakened. Where an expected value changed because the chart grew (15 → 18 invariants, 33 → 40 kinds, 32 → 39 form options in 9 → 10 groups, 15 → 19 Concepts entries, storage schema 2 → 3), the old value stays in a "5E.3:" comment beside the new one.
+
+| Suite | 5E.2 | 5E.3 | Added |
+|---|---|---|---|
+| `verify:accounting` | 476 | 609 | S: independent Tier 2 oracle over 300 seeded sequences × 30 transactions under all three cost flows, from plain and Tier 2 openings (seed 5303; 899 injected invalid transactions all rejected; every Tier 2 rejection rule exercised); T: hand benchmarks for ACCOUNTS_SPEC §§4.6–4.10, the Phase 5E.2 regression fingerprint, tamper checks for the three new invariants |
+| `verify:accounting-lab` | 307 | 342 | A 19-transaction Tier 2 fixture through the forms; Lantern Books under each cost flow; S: schema 3 storage and migration, a 900-case migration corpus of corrupted schema 2 payloads, form context, the cost flow policy, records, disclosures and explanations |
+| `verify:learn` | 484 | 504 | The four new Concepts entries held to the content rules |
+| `browser:accounting-lab` | 104 checks | 126 checks | Migration from a real schema 2 key, the schema 3 keys, Lantern Books by the unit with a return, the cost flow change with confirmation, undo and redo, impairment and depreciation on the new basis (hand-derived in ACCOUNTING_LAB_SPEC §16.8) |
+
+**Regression equivalence.** Three fingerprints hold. The pre-5E.2 engine fingerprint (5,596 states) and the v1 Lab corpus fingerprint still match. A new Phase 5E.2 fingerprint (`scripts/verify/tier1-fingerprint.ts`, 2,273 accepted states and 1,327 rejections over schema 2 kinds) was computed by the same file on commit 14d8039 and is reproduced byte for byte by the 5E.3 engine, after removing only the fields 5E.3 added and mapping back the one renamed label.
+
+**Mutation checks.** Eighteen deliberate faults, each in the working copy and restored with `git checkout`, each made a suite exit non-zero; they are listed in ACCOUNTING_LAB_SPEC §16.9.
 
 ## 5. Test catalogue for confirmed findings
 
