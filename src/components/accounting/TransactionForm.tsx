@@ -136,20 +136,35 @@ export function TransactionForm({ doc, report, editing, nextId, onSubmit, onCanc
   return (
     <form className="al-card al-form" onSubmit={submit} aria-labelledby={`${uid}-title`}>
       <div className="al-form-head">
-        <h2 id={`${uid}-title`} className="al-h2">{editing ? `Edit #${editing.index + 1}` : 'New transaction'}</h2>
+        <div>
+          <p className="al-kicker">What to do</p>
+          <h2 id={`${uid}-title`} className="al-h2">{editing ? `Edit #${editing.index + 1}` : 'New transaction'}</h2>
+        </div>
         <label className="al-toggle">
           <input type="checkbox" checked={advanced} onChange={(e) => { onAdvanced(e.target.checked); if (!e.target.checked && kind === 'journal') chooseKind('issueEquity'); }} disabled={!!editing && editing.tx.kind === 'journal'} />
           Advanced
         </label>
       </div>
 
-      <label className="al-field">
-        <span className="al-label">What happens</span>
-        <select value={kind} onChange={(e) => chooseKind(e.target.value as TransactionKind)} disabled={!!editing}>
-          {KIND_GROUPS.map((g) => {
+      <div className="al-area" role="group" aria-label="Area of the business">
+        <span className="al-label" id={`${uid}-area`}>Area</span>
+        <div className="al-chips">
+          {KIND_GROUPS.filter((g) => visibleKinds.some((k) => k.group === g)).map((g) => {
             const ks = visibleKinds.filter((k) => k.group === g);
-            return ks.length ? <optgroup key={g} label={g}>{ks.map((k) => <option key={k.kind} value={k.kind}>{k.label}</option>)}</optgroup> : null;
+            return (
+              <button key={g} type="button" className={`al-chip${spec.group === g ? ' is-active' : ''}`} aria-pressed={spec.group === g}
+                data-kinds={ks.map((k) => k.kind).join(' ')} disabled={!!editing} onClick={() => { if (spec.group !== g) chooseKind(ks[0].kind); }}>
+                {g}
+              </button>
+            );
           })}
+        </div>
+      </div>
+
+      <label className="al-field">
+        <span className="al-label">What happens ({spec.group.toLowerCase()})</span>
+        <select value={kind} onChange={(e) => chooseKind(e.target.value as TransactionKind)} disabled={!!editing}>
+          {visibleKinds.filter((k) => k.group === spec.group).map((k) => <option key={k.kind} value={k.kind}>{k.label}</option>)}
         </select>
       </label>
       <p className="al-summary">{spec.summary}</p>

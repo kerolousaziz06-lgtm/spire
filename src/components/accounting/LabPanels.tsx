@@ -111,6 +111,7 @@ export function ChangeSummary({ doc, step, record, delta, latest, onLatest, repo
   if (!record || !delta) {
     return (
       <section className="al-card al-change" aria-labelledby="al-change-title" aria-live="polite">
+        <p className="al-kicker">Effect of the latest activity</p>
         <h2 id="al-change-title" className="al-h2">Opening position</h2>
         <p className="al-summary">The statements below show where the year starts. {doc.transactions.length > 0 ? 'Select a transaction to see what it changed.' : 'Record a transaction to see what it changes.'}</p>
         {!latest && <button type="button" className="al-btn al-btn--small" onClick={onLatest}>Show the latest position</button>}
@@ -124,6 +125,7 @@ export function ChangeSummary({ doc, step, record, delta, latest, onLatest, repo
   const receivable = delta['bs:incomeTaxReceivable'] ?? 0;
   return (
     <section className="al-card al-change" aria-labelledby="al-change-title" aria-live="polite">
+      <p className="al-kicker">{latest ? 'Effect of the latest activity' : `Effect of activity #${step}`}</p>
       <div className="al-change-head">
         <h2 id="al-change-title" className="al-h2">#{step} {describe(record.transaction as Transaction, doc)}</h2>
         {!latest && <button type="button" className="al-btn al-btn--small" onClick={onLatest}>Show the latest position</button>}
@@ -165,7 +167,7 @@ export function ChangeSummary({ doc, step, record, delta, latest, onLatest, repo
             <Delta label="Total liabilities" c={delta['bs=totalLiabilities'] ?? 0} />
             <Delta label="Total equity" c={delta['bs=totalEquity'] ?? 0} />
           </div>
-          <p className="al-help">Changes caused by #{step}, from the engine&apos;s statements before and after it.</p>
+          <p className="al-help">Changes caused by #{step} alone, from the engine&apos;s statements before and after it. The statements below show the cumulative position, not this change.</p>
         </div>
       </div>
 

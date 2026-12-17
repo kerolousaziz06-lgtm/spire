@@ -275,7 +275,7 @@ Browser testing: `scripts/browser-accounting-lab.mjs` (35 checks in 5C) drives t
 
 ### 4.10 Accounting Lab expansion (Phase 5E.1, proposed)
 
-Phases 5E.2 and 5E.3 are implemented (§4.11, §4.12); later phases are not. Verification requirements for the proposed phases 5E.2 onward (independent oracle per new kind, hand benchmarks, mutation checks, a migration corpus for stored shapes, browser checks in CI, a Codification check per GAAP rule) are in [ACCOUNTING_LAB_ROADMAP.md](../product/ACCOUNTING_LAB_ROADMAP.md) §3, with phase-specific criteria in §2 and analysis tests in ACCOUNTING_LAB_ANALYSIS_SPEC §5. Phase 5E.1 changed documentation only.
+Phases 5E.2 and 5E.3 are implemented (§4.11, §4.12), and the D14 hierarchy pass (§4.13); later phases are not. Verification requirements for the proposed phases 5E.2 onward (independent oracle per new kind, hand benchmarks, mutation checks, a migration corpus for stored shapes, browser checks in CI, a Codification check per GAAP rule) are in [ACCOUNTING_LAB_ROADMAP.md](../product/ACCOUNTING_LAB_ROADMAP.md) §3, with phase-specific criteria in §2 and analysis tests in ACCOUNTING_LAB_ANALYSIS_SPEC §5. Phase 5E.1 changed documentation only.
 
 ### 4.11 Accounting Lab Phase 5E.2 (persistence v2, line-level cash flows, Tier 1)
 
@@ -306,6 +306,10 @@ Phases 5E.2 and 5E.3 are implemented (§4.11, §4.12); later phases are not. Ver
 **Regression equivalence.** Three fingerprints hold. The pre-5E.2 engine fingerprint (5,596 states) and the v1 Lab corpus fingerprint still match. A new Phase 5E.2 fingerprint (`scripts/verify/tier1-fingerprint.ts`, 2,273 accepted states and 1,327 rejections over schema 2 kinds) was computed by the same file on commit 14d8039 and is reproduced byte for byte by the 5E.3 engine, after removing only the fields 5E.3 added and mapping back the one renamed label.
 
 **Mutation checks.** Eighteen deliberate faults, each in the working copy and restored with `git checkout`, each made a suite exit non-zero; they are listed in ACCOUNTING_LAB_SPEC §16.9.
+
+### 4.13 Accounting Lab D14 hierarchy pass
+
+**Status: implemented.** `verify:accounting-lab` 343 (was 342) and `browser:accounting-lab` 157 checks (was 126), listed in ACCOUNTING_LAB_SPEC §17.7. The browser script now covers discoverability of every area and kind, keyboard use of the area buttons, recording and the labelled effect, validation alerts, access to all statements and detail tabs, reading order at wide and 390px widths, and no sideways scroll or clipped opening-editor fields at 1280×800 and 390. No engine or oracle test changed.
 
 ## 5. Test catalogue for confirmed findings
 

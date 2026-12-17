@@ -1050,3 +1050,66 @@ Opening: cash 40,000, books 60,000 (2,500 at 10 = 25,000 and 2,500 at 14 = 35,00
 - The kind menu has 39 options in 10 groups, and the Records panel and opening editor keep growing. The mobile layout issues recorded in §15.11 remain in the redesign backlog. These are inputs to the D14 hierarchy pass, which is still required before 5E.4; no redesign was done here.
 - The explanations have still not had the finance review in EDUCATIONAL_CONTENT_SPEC §10.
 - Decisions unchanged: D13 provisional, D14 required before 5E.4, D17 deferred. Disclosed limitations of credit losses and storage accepted in 5E.2 still apply.
+
+---
+
+## 17. D14 hierarchy and usability pass (as built)
+
+A narrow information-architecture pass between Phases 5E.3 and 5E.4, as approved in decision D14. It changed layout, labels and one input control; no accounting mechanics, formulas, datasets, colours, typography or animation, and no 5E.4 features. Every transaction kind, tab, statement, check, warning and error is still present.
+
+### 17.1 Reading order
+
+The screen now reads in this order, and each block carries a small label saying what it is:
+
+| Order | Block | Label |
+|---|---|---|
+| 1 | Header: business name, undo and reset, explore controls; status bar with the equation and checks | "Accounting Lab · the business you are exploring" |
+| 2 | Activity picker: ten areas as buttons, then the activities of the chosen area | "What to do" |
+| 3 | The selected activity's inputs | (the form) |
+| 4 | Effect of the latest activity (the existing change summary) | "Effect of the latest activity" |
+| 5 | The three statements, cumulative | "Where the business stands · cumulative statements" |
+| 6 | Journal, records, checks, concepts, assumptions, opening position | "Supporting detail" |
+
+On wide screens the activity and history are a sticky left column and the effect, statements and detail the main column. On narrow screens it is one column in the order above, with the history after the effect (it was before the statements and before the effect). The left column is capped to the screen height and scrolls by itself, so a tall form can no longer trap the history below it.
+
+### 17.2 Progressive disclosure of the 40 kinds
+
+The single select of 39 options in 10 groups is replaced by the same ten groups as buttons ("Area", `aria-pressed`, keyboard reachable) and, for the chosen area, a select of just its activities (one to seven). The manual journal entry stays behind Advanced, as an eleventh area. Every kind is reachable in two steps; the form, suggestions, record choices and validation are unchanged. Areas are disabled while editing, as the kind select was.
+
+### 17.3 Primary feedback
+
+The change summary has a stronger border and heading, the label above, and a note that its figures are this activity's change alone while the statements below are the cumulative position. Its wording is unchanged: "up" and "down" with the amount and an arrow, never gain, loss, good or bad. When an earlier step is selected the label names it.
+
+### 17.4 Less competition
+
+- The toolbar is two groups: "Your changes" (undo, redo, reset) and "Explore" (experiments, scenarios).
+- The detail tabs sit under "Supporting detail", with a divider between the tabs that show what happened (Journal, Records, Checks) and those that teach or set up (Concepts, Assumptions, Opening position).
+- Nothing was removed or collapsed behind a new control; the checks badge, warnings and errors keep their places.
+
+### 17.5 Spacing and the 390px issues
+
+At 600px and below, the opening editor's record rows are two fields across with the remove button on its own line (they had three columns of which the last two were squeezed to under 40px, so later fields were clipped, the known 5E.2 issue); cards use tighter padding; the tabs use the full width. The browser check requires every field in a record row to be at least 120px wide and no sideways page scroll at 390.
+
+### 17.6 Reserved place for 5E.4
+
+The "Explore" group of the toolbar is where Experiments (5D) and Scenarios already live, and is the place the 5E.4 comparison and analysis entry points attach, with their panels opening between the status bar and the activity as the experiments panel does now. No placeholder control was added.
+
+### 17.7 Verification
+
+- `verify:accounting-lab`: 343 assertions (minimum 343, was 342). The rendered-form check now asserts ten areas covering exactly the 39 standard kinds, no manual entry unless Advanced, and only the chosen area's activities in the select; the old assertion ("39 options in 10 optgroups") is kept in a comment.
+- `browser:accounting-lab`: 157 checks (was 126), and every earlier check passes unchanged apart from the kind helper (it chooses the area, then the activity) and the explanation selector (`.al-slot-rest`).
+  - Discoverability: ten areas, all 39 kinds reached once, each area's activities and form, one pressed area, all 39 kinds chosen in turn, Advanced adds and removes the journal area.
+  - Keyboard: Tab, Enter and Space on areas, focus kept, and every form control reachable.
+  - A representative transaction records; the effect is labelled, names the cash movement, says the statements are cumulative, and uses no gain or loss wording.
+  - Wide-screen order and 390px order: activity, effect, history, then statements and detail.
+  - An oversold sale is refused in an alert that says nothing changed, with the statements unchanged.
+  - The three statements, the six tabs and each tab's panel; the Explore group holds only Experiments and Scenarios.
+  - 1280×800 and 390 widths with the opening editor: no sideways scroll, nothing clipped, record rows at least 120px wide.
+- Screenshots were inspected at 1440×900, 1280×800 and 390 wide, before and after.
+
+### 17.8 Remaining usability limitations
+
+- The whole screen is still long: statements, then detail, below the form on narrow screens. The statements are not collapsible, so the first screen at 390 shows the header, status bar and the top of the form.
+- The template banner and the opening position editor are still large. The opening editor remains a tab, not a separate view.
+- Area names are the 5E.2 and 5E.3 group names; they were not rewritten or reordered by frequency of use.
+- The finance review of the explanations (EDUCATIONAL_CONTENT_SPEC §10), the Phase 7 redesign, D13 limits and D17 are unchanged.

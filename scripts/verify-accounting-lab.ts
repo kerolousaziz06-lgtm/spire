@@ -66,7 +66,8 @@ import { BalanceSheet, CashFlowStatement, IncomeStatement } from '../src/compone
 
 // 5D: 241. 5E.2: + legacy fingerprint (1) + section Q persistence v2 (28, then + 2 for the migration corpus) + Tier 1 fixture (3) + section R templates and Tier 1 experience (32).
 // 5E.3: + Tier 2 fixture, coverage and Lantern cost flows (7) + section S Tier 2 experience and schema 3 (26, then + 2 for the schema 2 migration corpus). Was 307.
-const MIN_ASSERTIONS = 342;
+// D14: + 1 (the form check split into areas and their activities; the old check kept in a comment).
+const MIN_ASSERTIONS = 343;
 const LAB_LEGACY_DIGEST = 'dc2e8ee2f67a8d7bb3bfaabbb495ceefd6fbb1c56e6f4966ceb068b6f8088fc9';
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
@@ -821,9 +822,15 @@ h.section('M  rendered screen');
   say('each transaction has labelled edit, move and delete buttons; the ends cannot move further', hist.includes('aria-label="Edit #1"') && hist.includes('aria-label="Delete #16"') && /disabled="" aria-label="Move #1 earlier"/.test(hist) && /disabled="" aria-label="Move #16 later"/.test(hist));
 
   const formHtml = renderToStaticMarkup(createElement(TransactionForm, { doc: SIMPLE_DOCUMENT, report: runOf(SIMPLE_DOCUMENT).final.report, editing: null, nextId: 't1', onSubmit: () => null, onCancelEdit: () => {}, advanced: false, onAdvanced: () => {} }));
-  say('the form groups every non-advanced kind, without the manual entry unless Advanced is on', (formHtml.match(/<option value=/g) ?? []).length === 39 && !formHtml.includes('value="journal"') && (formHtml.match(/<optgroup/g) ?? []).length === 10); // 5E.2: was 18 options, 6 groups; 5E.3: was 32 options, 9 groups
+  // D14: the form offers areas (buttons) and, for the chosen one, its activities. 5E.3 was: 39 options in 10 optgroups in one select.
+  const chipKinds = [...formHtml.matchAll(/class="al-chip[^"]*"[^>]*data-kinds="([^"]*)"/g)].map((m) => m[1].split(' '));
+  const optionCount = (formHtml.match(/<option value=/g) ?? []).length;
+  say('the form groups every non-advanced kind into ten areas, without the manual entry unless Advanced is on',
+    chipKinds.length === 10 && chipKinds.flat().length === 39 && new Set(chipKinds.flat()).size === 39 && !formHtml.includes('journal')
+    && chipKinds.flat().every((k) => KIND_SPECS.some((s) => s.kind === k && !s.advanced)) && KIND_SPECS.filter((s) => !s.advanced).length === 39);
+  say('only the chosen area\'s activities are in the select (the first area: six), not all 39 at once', optionCount === chipKinds[0].length && optionCount === 6 && !formHtml.includes('optgroup'));
   const formAdv = renderToStaticMarkup(createElement(TransactionForm, { doc: SIMPLE_DOCUMENT, report: runOf(SIMPLE_DOCUMENT).final.report, editing: null, nextId: 't1', onSubmit: () => null, onCancelEdit: () => {}, advanced: true, onAdvanced: () => {} }));
-  say('with Advanced on, the manual journal entry is offered', formAdv.includes('value="journal"'));
+  say('with Advanced on, the manual journal entry is offered as an area of its own', formAdv.includes('data-kinds="journal"')); // 5E.3: formAdv.includes('value="journal"')
   say('every input and select in the form sits inside a label', !/<(input|select)(?![^>]*aria-label)[^>]*>/.test(formHtml.replace(/<label[\s\S]*?<\/label>/g, '')));
   const editHtml = renderToStaticMarkup(createElement(TransactionForm, { doc: JOURNEY, report: stateAt(run, 7).report, editing: { index: 7, tx: JOURNEY.transactions[7] }, nextId: 't17', onSubmit: () => null, onCancelEdit: () => {}, advanced: false, onAdvanced: () => {} }));
   say('editing shows "Edit #8" with Save and Cancel, and the kind cannot change', editHtml.includes('Edit #8') && editHtml.includes('Save changes') && editHtml.includes('Cancel') && /<select[^>]*disabled=""/.test(editHtml));

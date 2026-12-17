@@ -195,15 +195,20 @@ export function AccountingLab({ session, onSession, scenarios, onScenarios, drop
     <div className="al" onKeyDown={onKey}>
       <header className="al-header">
         <div>
-          <div className="al-kicker">Accounting Lab</div>
+          <div className="al-kicker">Accounting Lab · the business you are exploring</div>
           <h1 className="al-title">{doc.name}</h1>
         </div>
         <div className="al-toolbar" role="toolbar" aria-label="Lab controls">
+          <div className="al-toolgroup" role="group" aria-label="Your changes">
           <button type="button" className="al-btn" onClick={() => travel(undo(session))} disabled={session.past.length === 0} title="Undo (Ctrl or ⌘ Z)">Undo</button>
           <button type="button" className="al-btn" onClick={() => travel(redo(session))} disabled={session.future.length === 0} title="Redo (Shift Ctrl or ⌘ Z)">Redo</button>
           <button type="button" className="al-btn" onClick={reset} disabled={n === 0}>Reset to opening</button>
+          </div>
+          {/* The explore group is where later phases attach experiments and analysis; it holds only working controls. */}
+          <div className="al-toolgroup" role="group" aria-label="Explore">
           <button type="button" className="al-btn" aria-expanded={experimentsOpen} aria-controls="al-experiments" onClick={() => setExperimentsOpen((o) => !o)}>Experiments</button>
           <button type="button" className="al-btn" aria-expanded={scenariosOpen} aria-controls="al-scenarios" onClick={() => setScenariosOpen((o) => !o)}>Scenarios{scenarios.length ? ` (${scenarios.length})` : ''}</button>
+          </div>
         </div>
       </header>
 
@@ -272,16 +277,24 @@ export function AccountingLab({ session, onSession, scenarios, onScenarios, drop
 
       <div className="al-layout">
         <aside className="al-side">
+          <div className="al-slot-form">
           <TransactionForm
             doc={doc} report={formReport} editing={editingTx} nextId={nextTransactionId(doc)}
             onSubmit={submit} onCancelEdit={() => setEditing(null)} advanced={advanced} onAdvanced={setAdvanced} prefill={prefill}
           />
+          </div>
+          <div className="al-slot-history">
           <History doc={doc} step={step} onSelect={(k) => setSelected(k === n ? null : k)} onEdit={(i) => { setEditing(i); setSelected(i + 1); }}
             onDelete={remove} onMove={move} editingIndex={editingTx?.index ?? null} />
+          </div>
         </aside>
 
         <div className="al-main">
+          <div className="al-slot-impact">
           <ChangeSummary doc={doc} step={step} record={record} delta={delta} latest={step === n} onLatest={() => setSelected(null)} report={after} />
+          </div>
+          <div className="al-slot-rest">
+          <h2 className="al-section-title">Where the business stands <span className="al-section-sub">cumulative statements{step === n ? '' : ` after #${step}`}</span></h2>
 
           <div className="al-viewbar" role="group" aria-label="Statement view">
             <div className="al-seg" role="radiogroup" aria-label="Cash flow method">
@@ -305,10 +318,11 @@ export function AccountingLab({ session, onSession, scenarios, onScenarios, drop
           </div>
 
           <section className="al-card al-details" aria-label="Details">
+            <p className="al-kicker">Supporting detail</p>
             <div className="al-tabs" role="tablist" aria-label="Details">
               {TABS.map((t, i) => (
                 <button key={t.id} id={`al-tab-${t.id}`} type="button" role="tab" aria-selected={tab === t.id} aria-controls="al-tabpanel"
-                  tabIndex={tab === t.id ? 0 : -1} className={`al-tab ${tab === t.id ? 'is-active' : ''}`} onClick={() => setTab(t.id)} onKeyDown={(e) => tabKey(e, i)}>
+                  tabIndex={tab === t.id ? 0 : -1} className={`al-tab ${tab === t.id ? 'is-active' : ''}${i === 3 ? ' has-gap' : ''}`} onClick={() => setTab(t.id)} onKeyDown={(e) => tabKey(e, i)}>
                   {t.label}{t.id === 'checks' && failing > 0 ? ' ✗' : ''}
                 </button>
               ))}
@@ -322,6 +336,7 @@ export function AccountingLab({ session, onSession, scenarios, onScenarios, drop
               {tab === 'opening' && <OpeningEditor doc={doc} onApply={applyOpening} onLoadSample={loadSample} />}
             </div>
           </section>
+          </div>
         </div>
       </div>
     </div>

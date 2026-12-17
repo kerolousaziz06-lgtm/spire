@@ -93,7 +93,13 @@ async function choose(optionText) {
   for (const r of radios) if ((await r.evaluate((e) => e.textContent.trim())).startsWith(optionText)) { await r.click(); return; }
   throw new Error(`no option "${optionText}"`);
 }
-async function kind(value) { await page.select('.al-form > label.al-field select', value); }
+// D14: the kind menu is an area (chips) and then what happens in it; choose the area that holds the kind first.
+async function kind(value) {
+  const chip = await page.evaluateHandle((v) => [...document.querySelectorAll('.al-chip')].find((c) => c.dataset.kinds.split(' ').includes(v)) ?? null, value);
+  const el = chip.asElement();
+  if (el && (await el.evaluate((e) => e.getAttribute('aria-pressed'))) !== 'true') await el.click();
+  await page.select('.al-form > label.al-field select', value);
+}
 async function record(label, id) { const sel = await (await field(label)).$('select'); await sel.select(id); }
 async function submit() {
   const before = await historyCount();
@@ -373,7 +379,8 @@ try {
   check('arrow keys move between detail tabs', await page.evaluate(() => document.activeElement?.getAttribute('role') === 'tab' && document.activeElement.textContent === 'Records'));
   await page.setViewport({ width: 390, height: 844 });
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-  check('on a 390px-wide screen the page does not scroll sideways', overflow <= 1, `overflow ${overflow}px`);
+  const offenders = overflow > 1 ? await page.evaluate(() => [...document.querySelectorAll('.al *')].filter((e) => e.getBoundingClientRect().right > document.documentElement.clientWidth + 1 && e.getBoundingClientRect().width > 0).slice(0, 6).map((e) => `${e.tagName.toLowerCase()}.${String(e.className).slice(0, 30)}`).join(', ')) : '';
+  check('on a 390px-wide screen the page does not scroll sideways', overflow <= 1, `overflow ${overflow}px: ${offenders}`);
   await shot('06-mobile');
 
   // ---- optional explanations (ACCOUNTING_LAB_SPEC §13)
@@ -400,7 +407,7 @@ try {
   await page.keyboard.press('Escape');
   check('Escape closes it and keeps focus on the button', (await openCount()) === 0 && (await page.evaluate(() => document.activeElement?.classList.contains('lx-trigger'))));
   await (await trigger('Direct and indirect cash flow')).click();
-  const methods = await text('.al-main > .lx .lx-body');
+  const methods = await text('.al-slot-rest > .lx .lx-body');
   check('the cash-method explanation quotes the engine: 0.00 by both views', methods.includes('$0.00 by the indirect view and $0.00 by the direct'), methods.slice(0, 200));
   for (const t of await page.$$('[role=tab]')) if ((await t.evaluate((e) => e.textContent)) === 'Concepts') await t.click();
   check('the Concepts tab offers nineteen ideas, all closed (5E.2: was eleven; 5E.3: was fifteen)', (await page.$$('.al-concepts .lx-trigger')).length === 19 && !(await page.$('.al-concepts .lx-body')));
@@ -548,6 +555,125 @@ try {
   check('the records show the LIFO layers, the sale and return, and both impairment tests',
     ['Inventory by units (cost layers, LIFO)', 'Sales by units', 'Impairment tests', 'Recoverable: no impairment'].every((x) => t2rec.includes(x)), t2rec.slice(0, 400));
   await shot('10-tier2');
+
+  // ---- Phase D14: the visual hierarchy and usability pass. Discoverability, reading order, impact, detail access,
+  // validation, keyboard and narrow layouts, on Lantern Books after the Tier 2 steps above.
+  log('D14 hierarchy and usability');
+  await page.setViewport({ width: 1440, height: 900 });
+  await tabTo('Journal');
+  // Discoverability: every area is a visible button; together they reach every kind, each through the select of its area.
+  const areas = await page.$$eval('.al-chip', (xs) => xs.map((x) => ({ name: x.textContent.trim(), kinds: x.dataset.kinds.split(' ') })));
+  const allKinds = areas.flatMap((a) => a.kinds);
+  check('the activity picker shows ten areas as buttons, none empty', areas.length === 10 && areas.every((a) => a.kinds.length > 0), areas.map((a) => a.name).join(' | '));
+  check('the areas reach all 39 standard kinds exactly once', allKinds.length === 39 && new Set(allKinds).size === 39, String(allKinds.length));
+  let reachable = true, detail = '';
+  for (const a of areas) {
+    await clickButton(a.name);
+    const opts = await page.$$eval('.al-form > label.al-field select option', (os) => os.map((o) => o.value));
+    if (JSON.stringify(opts) !== JSON.stringify(a.kinds)) { reachable = false; detail += `${a.name}: ${opts.join(',')}; `; }
+    if (!(await page.$('.al-form button[type=submit]')) || !(await page.$('.al-summary'))) { reachable = false; detail += `${a.name}: no form; `; }
+    if ((await page.$eval('.al-chip.is-active', (e) => e.textContent.trim())) !== a.name || (await page.$$('.al-chip[aria-pressed="true"]')).length !== 1) { reachable = false; detail += `${a.name}: pressed state; `; }
+  }
+  check('choosing each area lists exactly its activities, each with its form, and one area is marked pressed', reachable, detail);
+  let kindsOk = true;
+  for (const k of allKinds) {
+    await kind(k);
+    if ((await page.$eval('.al-form > label.al-field select', (e) => e.value)) !== k) kindsOk = false;
+  }
+  check('all 39 kinds can be chosen one after another', kindsOk);
+  await page.click('.al-form-head input[type=checkbox]');
+  check('turning Advanced on adds the manual journal entry as an eleventh area', (await page.$$('.al-chip')).length === 11 && (await page.$$eval('.al-chip', (xs) => xs.some((x) => x.dataset.kinds === 'journal'))));
+  await page.click('.al-form-head input[type=checkbox]');
+  check('…and turning it off removes it', (await page.$$('.al-chip')).length === 10);
+
+  // Keyboard: an area is a button reached by Tab, changed by Enter or Space, and keeps focus.
+  await page.focus('.al-chip');
+  await page.keyboard.press('Tab');
+  const focused = await page.evaluate(() => document.activeElement?.className ?? '');
+  await page.keyboard.press('Enter');
+  const afterEnter = await page.evaluate(() => ({ cls: document.activeElement?.className ?? '', pressed: document.activeElement?.getAttribute('aria-pressed') }));
+  check('Tab moves between areas; Enter chooses one and focus stays on it', focused.includes('al-chip') && afterEnter.cls.includes('al-chip') && afterEnter.pressed === 'true', `${focused} / ${JSON.stringify(afterEnter)}`);
+  await page.keyboard.press('Tab'); await page.keyboard.press('Space');
+  check('Space chooses an area too', (await page.evaluate(() => document.activeElement?.getAttribute('aria-pressed'))) === 'true');
+  const tabbables = await page.evaluate(() => { const f = document.querySelector('.al-form'); return [...f.querySelectorAll('button, select, input')].filter((e) => !e.disabled && e.tabIndex >= 0).length; });
+  check('every control in the form can be reached by keyboard', tabbables > 12, String(tabbables));
+
+  // Recording and impact: the latest activity's effect is the first thing after the form, and is separate from the statements.
+  await kind('purchaseInventory');
+  await type('Cost of the goods', 1500); await type('Units bought', 100); await choose('Cash now');
+  const rec = await submit();
+  check('a representative transaction records (bought 100 books for 1,500 cash)', rec.ok, rec.text);
+  const kicker = await text('.al-change .al-kicker');
+  const chg = await text('.al-change');
+  check('the effect of the latest activity is labelled as such and names what moved', kicker === 'Effect of the latest activity' && chg.includes('Cash moved') && /Cash\s*▼ down \$1,500\.00/.test(chg) || /down \$1,500\.00/.test(chg), chg.slice(0, 220));
+  check('the effect is stated apart from the cumulative statements: it says the statements below are cumulative', chg.includes('alone') && chg.includes('cumulative position, not this change'));
+  check('the statements have their own cumulative heading', (await text('.al-section-title')).startsWith('Where the business stands'));
+  check('changes carry no gain or loss wording: only up and down with the real amount', !/gain|loss|good|bad/i.test(await text('.al-effects')), await text('.al-effects'));
+  const order = await page.evaluate(() => {
+    const y = (s) => document.querySelector(s)?.getBoundingClientRect().top ?? -1;
+    return { form: y('.al-form'), change: y('.al-change'), stmts: y('.al-statements'), details: y('.al-details'), history: y('.al-slot-history') };
+  });
+  check('on a wide screen the effect comes first in the main column, above the statements and then the detail', order.change < order.stmts && order.stmts < order.details, JSON.stringify(order));
+
+  // Validation: a refusal is shown beside the form, in an alert, and nothing changes.
+  const beforeBad = await status();
+  await kind('sale');
+  await type('Selling price', 100); await type('Units sold', 999999);
+  const bad = await submit();
+  check('selling more books than are on hand is refused in an alert, saying nothing changed', !bad.ok && bad.text.includes('Not recorded') && bad.text.includes('Nothing in the business has changed.'), bad.text);
+  check('…and the alert is announced (role alert) while the statements are unchanged', !!(await page.$('.al-form [role=alert]')) && (await status()) === beforeBad);
+
+  // Full statements and supporting detail remain reachable.
+  const names = ['Income statement', 'Balance sheet', 'Cash flow statement'];
+  check('the three full statements are present, each as its own labelled section', (await Promise.all(names.map((a) => page.$(`section[aria-label="${a}"]`)))).every(Boolean));
+  const tabsFound = await page.$$eval('[role=tab]', (xs) => xs.map((x) => x.textContent.replace(/ ✗$/, '')));
+  check('all six detail tabs are present', JSON.stringify(tabsFound) === JSON.stringify(['Journal', 'Records', 'Checks', 'Concepts', 'Assumptions', 'Opening position']), tabsFound.join(' | '));
+  let panels = true;
+  for (const name of tabsFound) { await tabTo(name); const p = await text('#al-tabpanel'); if (p.length < 20) panels = false; if ((await page.$eval('[role=tab][aria-selected=true]', (e) => e.textContent)) !== name) panels = false; }
+  check('each detail tab opens a panel with content', panels);
+  await tabTo('Checks');
+  check('the checks stay one click away from the status bar badge', (await text('#al-tabpanel')).includes('inventory-conservation') || (await text('#al-tabpanel')).toLowerCase().includes('inventory'));
+  await tabTo('Journal');
+  check('the detail area is labelled as supporting detail', (await text('.al-details > .al-kicker')) === 'Supporting detail');
+
+  // Explore controls: the Explore group holds only the working Experiments and Scenarios buttons.
+  const explore = await page.$$eval('[role=group][aria-label="Explore"] button', (xs) => xs.map((x) => x.textContent.replace(/\s*\(\d+\)/, '').trim()));
+  check('the Explore group holds only working controls (Experiments, Scenarios)', JSON.stringify(explore) === JSON.stringify(['Experiments', 'Scenarios']), explore.join(' | '));
+  check('no control in the header is disabled-looking placeholder text', !(await text('.al-header')).toLowerCase().includes('coming soon'));
+
+  // Layouts: 1280×800 and 390 wide, with the opening editor open.
+  const noSideways = async () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  const clipped = async () => page.evaluate(() => {
+    const card = document.querySelector('.al-details')?.getBoundingClientRect(); if (!card) return 'no card';
+    return [...document.querySelectorAll('.al-details input, .al-details select, .al-details button')].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && (r.right > card.right + 1 || r.left < card.left - 1); }).length;
+  });
+  await page.setViewport({ width: 1280, height: 800 });
+  await tabTo('Opening position');
+  check('at 1280×800 there is no sideways scroll and nothing in the opening editor is clipped', (await noSideways()) <= 1 && (await clipped()) === 0, `${await noSideways()} / ${await clipped()}`);
+  await shot('11-d14-1280');
+  await page.setViewport({ width: 390, height: 844 });
+  check('at 390 the opening editor does not scroll the page sideways', (await noSideways()) <= 1, String(await noSideways()));
+  check('at 390 no field or button of the opening editor spills past its card (record rows included)', (await clipped()) === 0, String(await clipped()));
+  // The known 5E.2 issue: record rows with several fields clipped their later fields at 390. Load a business that has them.
+  const startsWith = async (prefix) => { for (const bt of await page.$$('button')) if ((await bt.evaluate((e) => e.textContent.trim())).startsWith(prefix)) { await bt.click(); return; } throw new Error(`no button ${prefix}`); };
+  await startsWith('Harbor Street');
+  await startsWith('Start from Harbor');
+  await page.waitForFunction(() => document.querySelector('.al-statusbar')?.textContent.includes('Assets'));
+  await tabTo('Opening position');
+  const rowWidths = await page.$$eval('.al-recordrow .al-input', (xs) => xs.map((x) => Math.round(x.getBoundingClientRect().width)));
+  check('at 390 every field in an opening record row is at least 120px wide (none squeezed or clipped)', rowWidths.length >= 8 && rowWidths.every((w) => w >= 120), rowWidths.join(','));
+  check('…and the record rows do not scroll the page sideways', (await noSideways()) <= 1 && (await clipped()) === 0, `${await noSideways()} / ${await clipped()}`);
+  await shot('12-d14-390-opening');
+  await tabTo('Journal');
+  const order390 = await page.evaluate(() => {
+    const y = (s) => document.querySelector(s)?.getBoundingClientRect().top + window.scrollY * 0 ?? -1;
+    const q = (s) => document.querySelector(s).getBoundingClientRect().top;
+    return { form: q('.al-slot-form'), change: q('.al-slot-impact'), history: q('.al-slot-history'), rest: q('.al-slot-rest') };
+  });
+  check('at 390 the order is activity, effect, history, then the statements and detail', order390.form < order390.change && order390.change < order390.history && order390.history < order390.rest, JSON.stringify(order390));
+  check('at 390 the journal and statements do not scroll the page sideways', (await noSideways()) <= 1, String(await noSideways()));
+  await shot('13-d14-390');
+  await page.setViewport({ width: 1440, height: 900 });
 
   log('Isolation and errors');
   check('nothing was requested from outside the server under test', external.length === 0, external.slice(0, 3).join(' '));

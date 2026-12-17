@@ -15,7 +15,9 @@
   font-family: var(--font-mono); font-size: var(--fs-xs); letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-muted);
 }
 .al-title { font-size: var(--fs-2xl); font-weight: 600; letter-spacing: -0.01em; margin-top: 2px; }
-.al-toolbar { display: flex; gap: var(--s2); flex-wrap: wrap; }
+.al-toolbar { display: flex; gap: var(--s3); flex-wrap: wrap; }
+.al-toolgroup { display: flex; gap: var(--s2); flex-wrap: wrap; }
+.al-toolgroup + .al-toolgroup { padding-left: var(--s3); border-left: 1px solid var(--border); }
 
 .al-btn {
   font-family: var(--font-mono); font-size: var(--fs-xs); letter-spacing: 0.1em; text-transform: uppercase;
@@ -59,7 +61,8 @@
 
 /* ---- layout ---- */
 .al-layout { display: grid; grid-template-columns: minmax(300px, 360px) minmax(0, 1fr); gap: var(--s4); align-items: start; }
-.al-side { display: flex; flex-direction: column; gap: var(--s3); position: sticky; top: 0; }
+/* Sticky so the activity stays beside the statements; capped to the screen and scrolling by itself, so a tall form never traps the history below it. */
+.al-side { display: flex; flex-direction: column; gap: var(--s3); position: sticky; top: 0; max-height: calc(100vh - var(--s6)); overflow-y: auto; padding: 2px; margin: -2px; overscroll-behavior: contain; }
 .al-main { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; }
 .al-card { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--r-lg); padding: var(--s3) var(--s4); min-width: 0; }
 .al-h2 { font-size: var(--fs-base); font-weight: 600; letter-spacing: -0.005em; }
@@ -112,7 +115,25 @@
 .al-history-actions { display: flex; flex-shrink: 0; }
 
 /* ---- change summary ---- */
-.al-change { display: flex; flex-direction: column; gap: var(--s2); }
+.al-change { display: flex; flex-direction: column; gap: var(--s2); border-color: var(--border-strong); border-left: 3px solid var(--accent); }
+.al-change .al-h2 { font-size: var(--fs-lg); }
+.al-kicker { margin: 0; }
+.al-section-title { font-size: var(--fs-base); font-weight: 600; margin: var(--s2) 0 0; }
+.al-section-sub { font-family: var(--font-mono); font-size: var(--fs-xs); letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-muted); font-weight: 400; margin-left: 8px; }
+.al-slot-rest { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; }
+.al-slot-form, .al-slot-history, .al-slot-impact { min-width: 0; }
+.al-details > .al-kicker { margin-bottom: var(--s2); }
+.al-tab.has-gap { margin-left: var(--s2); position: relative; }
+.al-tab.has-gap::before { content: ''; position: absolute; left: -6px; top: 6px; bottom: 6px; border-left: 1px solid var(--border-strong); }
+
+/* ---- activity picker: an area, then what happens in it ---- */
+.al-area { display: flex; flex-direction: column; gap: 4px; }
+.al-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.al-chip { font-size: var(--fs-xs); background: transparent; color: var(--text-secondary); border: 1px solid var(--border-strong); border-radius: 999px; padding: 3px 10px; cursor: pointer; }
+.al-chip:hover:not(:disabled) { border-color: var(--accent); color: var(--text-primary); }
+.al-chip.is-active { background: var(--accent); color: var(--bg-base); border-color: var(--accent); }
+.al-chip:disabled { opacity: 0.45; cursor: default; }
+.al button.al-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .al-change-head { display: flex; justify-content: space-between; gap: var(--s3); align-items: flex-start; }
 .al-change-body { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: var(--s4); }
 .al-effects { list-style: none; display: flex; flex-direction: column; gap: 4px; }
@@ -218,13 +239,31 @@
 
 /* ---- small screens ---- */
 @media (max-width: 1000px) {
-  .al-layout { grid-template-columns: minmax(0, 1fr); }
-  .al-side { position: static; }
+  /* One column, in reading order: the activity, its effect, the history, then the statements and detail. */
+  .al-layout { grid-template-columns: minmax(0, 1fr); gap: var(--s3); }
+  .al-side, .al-main { display: contents; }
+  .al-side { max-height: none; overflow: visible; }
+  .al-slot-form { order: 1; }
+  .al-slot-impact { order: 2; }
+  .al-slot-history { order: 3; }
+  .al-slot-rest { order: 4; }
+  .al-toolgroup + .al-toolgroup { padding-left: 0; border-left: none; }
   .al-change-body { grid-template-columns: minmax(0, 1fr); }
   .al-tax { margin-left: 0; }
 }
 @media (max-width: 600px) {
   .al-gap-form { grid-template-columns: minmax(0, 1fr); }
+  /* The opening editor's record rows: two fields across, the remove button on its own line, never wider than the card. */
+  .al-recordrow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .al-recordrow > .al-icon-btn { grid-column: 1 / -1; justify-self: end; }
+  .al-recordrow .al-field, .al-recordrow .al-input { min-width: 0; }
+  .al-card { padding: var(--s3); }
+  .al-statusbar { gap: var(--s2) var(--s3); }
+  .al-tabs { width: 100%; }
+  .al-tab { padding: 6px 8px; }
+  .al-tab.has-gap { margin-left: 0; }
+  .al-tab.has-gap::before { display: none; }
+  .al-section-sub { display: block; margin-left: 0; }
   .al-equation { font-size: var(--fs-base); }
 }
 
