@@ -44,18 +44,24 @@ import {
 import { entryFlows, lineActivityOf, signedDebit, validateEntry, type JournalEntry } from './journal';
 import { applyRatePpm, isCents, type Cents } from './money';
 import { applyEntries, asDebit, type Balances } from './balances';
-import { reconcileRecords, type InterestAccrual, type Records } from './records';
+import { carryingAmount, inventoryOnHand, reconcileRecords, type CostFlow, type InterestAccrual, type Records } from './records';
 export type { Balances } from './balances';
 
 
 export interface LedgerSettings {
   incomeTax: { enabled: boolean; rate: number };
+  /**
+   * Phase 5E.3: the inventory cost flow, a policy for the whole period (decision D9). Absent: FIFO. Changing it
+   * re-measures the period's sales; the business activity (what was bought and sold) does not change.
+   */
+  inventoryCostFlow?: CostFlow;
 }
 
 /** Settings after validation: the rate held in parts per million. */
 export interface ResolvedSettings {
   incomeTaxEnabled: boolean;
   incomeTaxRatePpm: number;
+  inventoryCostFlow: CostFlow;
 }
 
 export interface AmountLine<K extends string = string> {
@@ -198,7 +204,11 @@ export type InvariantId =
   // Phase 5E.2 (ACCOUNTS_SPEC §5).
   | 'allowance-bounds'
   | 'treasury-bounds'
-  | 'gain-loss-neutrality';
+  | 'gain-loss-neutrality'
+  // Phase 5E.3 (ACCOUNTS_SPEC §5).
+  | 'inventory-conservation'
+  | 'long-lived-asset-bounds'
+  | 'addback-neutrality';
 
 export interface Report {
   /** Accepted transaction entries, then the engine's income tax entry if any. */
@@ -250,7 +260,9 @@ const ALL_USED: Usage = { accounts: new Set(ACCOUNTS.map((a) => a.id)), cashFlow
 const shownAccount = (u: Usage) => (a: (typeof ACCOUNTS)[number]) => !a.optional || u.accounts.has(a.id);
 
 function isLines(b: Balances, group: IsGroup, u: Usage): AmountLine<AccountId>[] {
-  return ACCOUNTS.filter((a) => a.statement === 'IS' && a.isGroup === group && shownAccount(u)(a)).map((a) => ({ key: a.id, label: a.name, amount: b[a.id] }));
+  // A contra revenue account (5E.3) is a deduction from revenue: total revenue is then net revenue.
+  return ACCOUNTS.filter((a) => a.statement === 'IS' && a.isGroup === group && shownAccount(u)(a))
+    .map((a) => ({ key: a.id, label: a.name, amount: a.classification === 'contraRevenue' ? -b[a.id] : b[a.id] }));
 }
 
 const sum = (xs: readonly { amount: Cents }[]) => xs.reduce((s, x) => s + x.amount, 0);
@@ -575,6 +587,43 @@ export function checkInvariants(r: Report, s: ResolvedSettings): InvariantResult
   const dep = r.balances.depreciationExpense;
   add('gain-loss-neutrality', lineOf('gainLossOnDisposal') === -gl && lineOf('accumulatedDepreciation') === dep,
     `indirect adjustment ${lineOf('gainLossOnDisposal')} = −(gain or loss ${gl}); depreciation add-back ${lineOf('accumulatedDepreciation')} = depreciation expense ${dep}`);
+
+  // Phase 5E.3. Inventory tracked by units is neither created nor destroyed: what is on hand is the opening
+  // layers, plus purchases and returns, less sales (and, in cost, less write-downs). Every layer is a real
+  // quantity: whole units, cost never negative, and no cost left in a layer without units.
+  const inv = r.subledgers.inventory;
+  const onHand = inventoryOnHand(inv);
+  const sold = inv.sales.reduce((t, x) => ({ units: t.units + x.units, cost: t.cost + x.cost, retUnits: t.retUnits + x.returnedUnits, retCost: t.retCost + x.returnedCost }), { units: 0, cost: 0, retUnits: 0, retCost: 0 });
+  const writtenDown = inv.writeDowns.reduce((t, w) => t + w.loss, 0);
+  const layersOk = inv.layers.every((l) => Number.isInteger(l.units) && l.units >= 0 && isCents(l.cost) && l.cost >= 0 && (l.units > 0 || l.cost === 0));
+  const salesOk = inv.sales.every((x) => x.returnedUnits >= 0 && x.returnedUnits <= x.units && x.returnedCost >= 0 && x.returnedCost <= x.cost
+    && x.returnedRevenue >= 0 && x.returnedRevenue <= x.price && (x.returnedUnits < x.units || (x.returnedCost === x.cost && x.returnedRevenue === x.price)));
+  const unitsOk = onHand.units === inv.opening.units + inv.purchased.units + sold.retUnits - sold.units;
+  const costOk = onHand.cost === inv.opening.cost + inv.purchased.cost + sold.retCost - sold.cost - writtenDown;
+  const modeOk = inv.mode === 'units' || (inv.layers.length === 0 && inv.sales.length === 0);
+  add('inventory-conservation', layersOk && salesOk && unitsOk && costOk && modeOk,
+    inv.mode === 'units'
+      ? `on hand ${onHand.units} units, ${onHand.cost} = opening ${inv.opening.units} units, ${inv.opening.cost} + bought ${inv.purchased.units}, ${inv.purchased.cost} + returned ${sold.retUnits}, ${sold.retCost} − sold ${sold.units}, ${sold.cost} − written down ${writtenDown}`
+      : 'inventory is not tracked by units: no layers');
+
+  // Equipment and intangibles: nothing negative; the carrying amount never falls below salvage (depreciation and
+  // amortization stop there, and an impairment lowers salvage with the carrying amount); schedules never overrun.
+  const longLived = [...r.subledgers.assets, ...r.subledgers.intangibles];
+  const badAssets = longLived.filter((a) => {
+    const imp = a.accumulatedImpairment ?? 0;
+    if (a.disposal) return a.cost !== 0 || a.accumulatedDepreciation !== 0 || imp !== 0;
+    return a.cost < 0 || a.accumulatedDepreciation < 0 || imp < 0 || a.salvage < 0 || carryingAmount(a) < a.salvage
+      || a.monthsTaken > a.scheduleMonths || (a.unitsTaken ?? 0) > (a.scheduleUnits ?? 0);
+  }).map((a) => a.id);
+  const badLand = r.subledgers.land.filter((l) => l.cost < 0).map((l) => l.id);
+  add('long-lived-asset-bounds', badAssets.length === 0 && badLand.length === 0,
+    badAssets.length + badLand.length === 0 ? `${longLived.length} depreciable or amortizable assets within cost and salvage; ${r.subledgers.land.length} land records, not depreciated` : `out of bounds: ${[...badAssets, ...badLand].join(', ')}`);
+
+  // Amortization and impairment move no cash: each add-back equals its expense.
+  const am = r.balances.amortizationExpense;
+  const imp = r.balances.impairmentLoss;
+  add('addback-neutrality', lineOf('accumulatedAmortization') === am && lineOf('accumulatedImpairment') === imp,
+    `amortization add-back ${lineOf('accumulatedAmortization')} = amortization expense ${am}; impairment add-back ${lineOf('accumulatedImpairment')} = impairment loss ${imp}`);
 
   return out;
 }

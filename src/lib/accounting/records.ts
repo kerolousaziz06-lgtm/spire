@@ -26,6 +26,15 @@
 // disposals. Contracts, deposits and accrued natures reconcile line by
 // line like the others; treasury stock and its paid-in capital reconcile in
 // total and to the retained earnings charges in the journal.
+//
+// Phase 5E.3 (Tier 2) adds inventory cost layers, depreciation methods and
+// changes of estimate on asset records, land, intangible assets and
+// impairment tests. Every new field of an asset record is optional and
+// absent until used, so a business that uses none of them has records
+// identical to Phase 5E.2's. Inventory layers reconcile to the inventory
+// account in total (the inventory account has no per-line records, so that
+// stated-cost inventory keeps working as before); land and intangibles
+// reconcile line by line like equipment.
 // ============================================================
 import { account, type AccountId } from './chart';
 import { normalDelta } from './balances';
@@ -41,6 +50,33 @@ export interface InterestAccrual {
   months: number;
   /** round(principal × rate × months ÷ 12). */
   amount: Cents;
+}
+
+/** Phase 5E.3: how an asset is depreciated (ASC 360-10-35-4). Absent on a record means straight line. */
+export type DepreciationMethod = 'straightLine' | 'decliningBalance' | 'unitsOfProduction';
+export const DEPRECIATION_METHODS: readonly DepreciationMethod[] = Object.freeze(['straightLine', 'decliningBalance', 'unitsOfProduction'] as DepreciationMethod[]);
+
+/** A prospective change of estimate (ASC 250-10-45-17): nothing recorded before it changes. */
+export interface EstimateChange {
+  transactionId: string;
+  before: { salvage: Cents; remainingMonths: number; remainingUnits?: number };
+  after: { salvage: Cents; remainingMonths: number; remainingUnits?: number };
+  /** Carrying amount when the change was made: the new schedule starts from it. */
+  carryingAmount: Cents;
+}
+
+/** An impairment test (ASC 360-10-35-17), whatever its result. A recoverable asset is a result, not an error. */
+export interface ImpairmentTest {
+  transactionId: string;
+  carryingAmount: Cents;
+  undiscountedCashFlows: Cents;
+  fairValue: Cents;
+  /** carrying amount ≤ undiscounted cash flows: no loss is recognized. */
+  recoverable: boolean;
+  /** max(0, carrying amount − fair value) when not recoverable; otherwise 0. */
+  loss: Cents;
+  /** Salvage after the test (capped at the new carrying amount). */
+  salvageAfter: Cents;
 }
 
 export interface AssetRecord {
@@ -60,6 +96,80 @@ export interface AssetRecord {
   opening: { cost: Cents; accumulatedDepreciation: Cents };
   /** Phase 5E.2: set when the asset is disposed of; cost and accumulated depreciation are then 0. */
   disposal?: AssetDisposal;
+  // Phase 5E.3, all optional (absent: straight line, no impairment, no changes).
+  method?: Exclude<DepreciationMethod, 'straightLine'>;
+  /** Declining balance: the factor (2 for double-declining) in parts per million. */
+  factorPpm?: number;
+  /** Declining balance: carrying amount when the current schedule started. */
+  scheduleStartCarrying?: Cents;
+  /** Units of production: units the current schedule spreads its base over, and units used so far on it. */
+  scheduleUnits?: number;
+  unitsTaken?: number;
+  /** Impairment losses recognized (ASC 360-10-35-20: the reduced carrying amount is the new basis; never reversed). */
+  accumulatedImpairment?: Cents;
+  estimateChanges?: EstimateChange[];
+  impairmentTests?: ImpairmentTest[];
+}
+
+/** Land: never depreciated (its useful life is not limited). */
+export interface LandRecord {
+  id: string;
+  origin: 'opening' | 'purchase';
+  cost: Cents;
+  opening: { cost: Cents };
+}
+
+/**
+ * Phase 5E.3: one cost layer of the single inventory item (ACCOUNTS_SPEC §4.6). `cost` is what is left of the
+ * layer's cost for its `units`; a partial sale takes round(cost × units sold ÷ units), so the remainder stays
+ * in the layer and an empty layer has cost 0.
+ */
+export interface InventoryLayer {
+  id: string;
+  origin: 'opening' | 'purchase' | 'return';
+  units: number;
+  cost: Cents;
+}
+
+/** A sale tracked by units: what it took from inventory, so a return can reverse exactly that. */
+export interface SaleRecord {
+  id: string;
+  units: number;
+  price: Cents;
+  payment: 'cash' | 'credit';
+  /** Cost of goods sold, by the cost flow in force (the layers it came from are listed). */
+  cost: Cents;
+  fromLayers: { layerId: string; units: number; cost: Cents }[];
+  returnedUnits: number;
+  returnedRevenue: Cents;
+  returnedCost: Cents;
+}
+
+export interface InventoryWriteDown {
+  transactionId: string;
+  basis: 'lowerOfCostAndNrv' | 'lowerOfCostOrMarket';
+  /** Per unit: the measure the cost was compared with (NRV, or market under LIFO). */
+  marketPerUnit: Cents;
+  units: number;
+  costBefore: Cents;
+  loss: Cents;
+}
+
+/**
+ * The inventory record. `mode` is how the business tracks inventory: by stated cost (Phases 5A–5E.2: the cost
+ * of each sale is typed in), or by units in cost layers (Phase 5E.3). It is fixed by the first use and the two
+ * are never mixed, so the layers always reconcile to the inventory account.
+ */
+export type CostFlow = 'fifo' | 'lifo' | 'movingAverage';
+export const COST_FLOWS: readonly CostFlow[] = Object.freeze(['fifo', 'lifo', 'movingAverage'] as CostFlow[]);
+export interface InventoryRecord {
+  mode: 'cost' | 'units' | null;
+  layers: InventoryLayer[];
+  sales: SaleRecord[];
+  writeDowns: InventoryWriteDown[];
+  opening: { units: number; cost: Cents };
+  /** Units and cost bought this period (for the conservation check: nothing is created or destroyed). */
+  purchased: { units: number; cost: Cents };
 }
 
 /** What a disposal removed and what it was sold for (ASC 360-10-40: gain or loss = proceeds − carrying amount). */
@@ -71,11 +181,13 @@ export interface AssetDisposal {
   carryingAmount: Cents;
   /** Positive for a gain, negative for a loss. */
   gainLoss: Cents;
+  /** Phase 5E.3: present only for an asset that was impaired; removed with the asset. */
+  accumulatedImpairment?: Cents;
 }
 
 export interface LoanRecord {
   id: string;
-  origin: 'opening' | 'borrowing' | 'equipmentPurchase';
+  origin: 'opening' | 'borrowing' | 'equipmentPurchase' | 'landPurchase';
   annualRatePpm: number;
   current: Cents;
   noncurrent: Cents;
@@ -171,10 +283,17 @@ export interface Records {
   accrued: AccruedRecord;
   creditLosses: CreditLossRecord;
   treasury: TreasuryRecord;
+  /** Phase 5E.3. */
+  inventory: InventoryRecord;
+  land: LandRecord[];
+  /** Purchased finite-lived intangibles: straight line, no salvage (ASC 350-30-35-8). */
+  intangibles: AssetRecord[];
 }
 
 export const emptyRecords = (): Records => ({
   assets: [], loans: [], prepaids: [], dividends: [], contracts: [], deposits: [],
+  inventory: { mode: null, layers: [], sales: [], writeDowns: [], opening: { units: 0, cost: 0 }, purchased: { units: 0, cost: 0 } },
+  land: [], intangibles: [],
   accrued: { wages: 0, other: 0, opening: { wages: 0, other: 0 } },
   creditLosses: { writtenOff: 0, recovered: 0 },
   treasury: { cost: 0, gains: 0, retainedEarningsCharged: 0, opening: { cost: 0, gains: 0 } },
@@ -196,7 +315,17 @@ export function interestFor(principal: Cents, annualRatePpm: number, months: num
 }
 
 export function allRecordIds(r: Records): string[] {
-  return [...r.assets, ...r.loans, ...r.prepaids, ...r.dividends, ...r.contracts, ...r.deposits].map((x) => x.id);
+  return [...r.assets, ...r.loans, ...r.prepaids, ...r.dividends, ...r.contracts, ...r.deposits, ...r.land, ...r.intangibles].map((x) => x.id);
+}
+
+/** Phase 5E.3: units and cost of the inventory on hand (units mode). */
+export function inventoryOnHand(inv: InventoryRecord): { units: number; cost: Cents } {
+  return inv.layers.reduce((t, l) => ({ units: t.units + l.units, cost: t.cost + l.cost }), { units: 0, cost: 0 });
+}
+
+/** The asset's carrying amount: cost − accumulated depreciation (or amortization) − accumulated impairment. */
+export function carryingAmount(a: AssetRecord): Cents {
+  return a.cost - a.accumulatedDepreciation - (a.accumulatedImpairment ?? 0);
 }
 
 // ---- opening records ---------------------------------------------------------------------
@@ -255,7 +384,21 @@ export interface OpeningRecords {
   deposits?: OpeningDeposit[];
   /** Opening accrued liabilities by nature; together they must equal the opening balance. */
   accrued?: { wages: Cents; other: Cents };
+  /** Phase 5E.3: inventory tracked by units, oldest layer first; together they must equal the opening inventory. */
+  inventoryLayers?: OpeningInventoryLayer[];
+  land?: { id: string; cost: Cents }[];
+  /** Purchased finite-lived intangibles: straight line, no salvage. */
+  intangibles?: { id: string; cost: Cents; accumulatedAmortization: Cents; remainingLifeMonths: number }[];
 }
+
+export interface OpeningInventoryLayer {
+  id: string;
+  units: number;
+  cost: Cents;
+}
+
+/** Most units an inventory layer or a transaction may hold. */
+export const MAX_UNITS = 1_000_000_000;
 
 const nonNegCents = (v: unknown): v is Cents => isCents(v) && v >= 0 && v <= MAX_LINE_CENTS;
 const intIn = (v: unknown, lo: number, hi: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi;
@@ -328,6 +471,33 @@ export function openingRecords(o: OpeningRecords | undefined): { records: Record
     if (!nonNegCents(d.unapplied) || d.unapplied === 0) { bad(d.id, 'unapplied deposit must be positive whole cents'); continue; }
     records.deposits.push({ id: d.id, origin: 'opening', received: 0, applied: 0, refunded: 0, unapplied: d.unapplied, opening: { unapplied: d.unapplied } });
   }
+  for (const l of o.inventoryLayers ?? []) {
+    if (!idOk(l?.id, 'inventory layer')) continue;
+    if (!intIn(l.units, 1, MAX_UNITS) || !nonNegCents(l.cost)) { bad(l.id, `units must be a whole number from 1 to ${MAX_UNITS} and cost whole, non-negative cents`); continue; }
+    records.inventory.layers.push({ id: l.id, origin: 'opening', units: l.units, cost: l.cost });
+  }
+  for (const l of o.land ?? []) {
+    if (!idOk(l?.id, 'land')) continue;
+    if (!nonNegCents(l.cost)) { bad(l.id, 'cost must be whole, non-negative cents'); continue; }
+    records.land.push({ id: l.id, origin: 'opening', cost: l.cost, opening: { cost: l.cost } });
+  }
+  for (const a of o.intangibles ?? []) {
+    if (!idOk(a?.id, 'intangible asset')) continue;
+    if (!nonNegCents(a.cost) || !nonNegCents(a.accumulatedAmortization)) { bad(a.id, 'cost and accumulated amortization must be whole, non-negative cents'); continue; }
+    if (!intIn(a.remainingLifeMonths, 0, MAX_USEFUL_LIFE_YEARS * 12)) { bad(a.id, `remaining life must be 0 to ${MAX_USEFUL_LIFE_YEARS * 12} months`); continue; }
+    const base = a.cost - a.accumulatedAmortization;
+    if (base < 0) { bad(a.id, 'accumulated amortization cannot exceed cost'); continue; }
+    if (base > 0 && a.remainingLifeMonths === 0) { bad(a.id, 'an intangible with cost left to amortize needs remaining life'); continue; }
+    records.intangibles.push({
+      id: a.id, origin: 'opening', cost: a.cost, salvage: 0, scheduleBase: base, scheduleMonths: a.remainingLifeMonths,
+      monthsTaken: 0, periodMonths: 0, accumulatedDepreciation: a.accumulatedAmortization,
+      opening: { cost: a.cost, accumulatedDepreciation: a.accumulatedAmortization },
+    });
+  }
+  if (records.inventory.layers.length) {
+    records.inventory.mode = 'units';
+    records.inventory.opening = inventoryOnHand(records.inventory);
+  }
   if (o.accrued !== undefined) {
     const a = o.accrued;
     if (!a || typeof a !== 'object' || !nonNegCents(a.wages) || !nonNegCents(a.other)) {
@@ -357,6 +527,12 @@ export function recordTotals(r: Records): Partial<Record<AccountId, Cents>> {
     accruedLiabilities: r.accrued.wages + r.accrued.other,
     treasuryStock: r.treasury.cost,
     paidInCapitalTreasury: r.treasury.gains,
+    land: s(r.land, (l) => l.cost),
+    intangibleAssets: s(r.intangibles, (a) => a.cost),
+    accumulatedAmortization: s(r.intangibles, (a) => a.accumulatedDepreciation),
+    accumulatedImpairment: s([...r.assets, ...r.intangibles], (a) => a.accumulatedImpairment ?? 0),
+    // Inventory is detailed by layers only when the business tracks units.
+    ...(r.inventory.mode === 'units' ? { inventory: inventoryOnHand(r.inventory).cost } : {}),
   };
 }
 
@@ -365,6 +541,9 @@ function recordBalances(r: Records): Map<string, Cents> {
   const m = new Map<string, Cents>();
   const put = (account: AccountId, id: string, v: Cents) => m.set(`${account}|${id}`, v);
   for (const a of r.assets) { put('propertyPlantEquipment', a.id, a.cost); put('accumulatedDepreciation', a.id, a.accumulatedDepreciation); }
+  for (const a of [...r.assets, ...r.intangibles]) if (a.accumulatedImpairment !== undefined) put('accumulatedImpairment', a.id, a.accumulatedImpairment);
+  for (const l of r.land) put('land', l.id, l.cost);
+  for (const a of r.intangibles) { put('intangibleAssets', a.id, a.cost); put('accumulatedAmortization', a.id, a.accumulatedDepreciation); }
   for (const l of r.loans) { put('notesPayableCurrent', l.id, l.current); put('notesPayableNoncurrent', l.id, l.noncurrent); put('interestPayable', l.id, l.accruedInterest); }
   for (const p of r.prepaids) put('prepaidExpenses', p.id, p.remaining);
   for (const d of r.dividends) put('dividendsPayable', d.id, d.unpaid);
@@ -378,6 +557,9 @@ function recordOpenings(r: Records): Map<string, Cents> {
   const m = new Map<string, Cents>();
   const put = (account: AccountId, id: string, v: Cents) => m.set(`${account}|${id}`, v);
   for (const a of r.assets) { put('propertyPlantEquipment', a.id, a.opening.cost); put('accumulatedDepreciation', a.id, a.opening.accumulatedDepreciation); }
+  for (const a of [...r.assets, ...r.intangibles]) if (a.accumulatedImpairment !== undefined) put('accumulatedImpairment', a.id, 0);
+  for (const l of r.land) put('land', l.id, l.opening.cost);
+  for (const a of r.intangibles) { put('intangibleAssets', a.id, a.opening.cost); put('accumulatedAmortization', a.id, a.opening.accumulatedDepreciation); }
   for (const l of r.loans) { put('notesPayableCurrent', l.id, l.opening.current); put('notesPayableNoncurrent', l.id, l.opening.noncurrent); put('interestPayable', l.id, l.opening.accruedInterest); }
   for (const p of r.prepaids) put('prepaidExpenses', p.id, p.opening.remaining);
   for (const d of r.dividends) put('dividendsPayable', d.id, d.opening.unpaid);

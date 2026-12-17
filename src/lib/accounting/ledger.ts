@@ -33,7 +33,7 @@ import { ACCOUNTS, account, isAccountId, type AccountId } from './chart';
 import { validateEntry, type Issue, type JournalEntry } from './journal';
 import { formatCents, isCents, MAX_LINE_CENTS, rateToPpm, type Cents } from './money';
 import { applyEntries, zeroBalances, type Balances } from './balances';
-import { allRecordIds, openingRecords, recordTotals, type OpeningRecords, type Records } from './records';
+import { allRecordIds, openingRecords, recordTotals, COST_FLOWS, type OpeningRecords, type Records } from './records';
 import {
   buildReport,
   type LedgerSettings, type OpeningEquityAdjustment, type Report, type ResolvedSettings,
@@ -158,8 +158,11 @@ export function resolveSettings(settings: LedgerSettings): { ok: true; settings:
   if (!tax || typeof tax.enabled !== 'boolean') errors.push({ code: 'INVALID_SETTINGS', message: 'Income tax setting must say whether tax is on' });
   const ppm = tax ? rateToPpm(tax.rate) : null;
   if (ppm === null || ppm < 0 || ppm > 1_000_000) errors.push({ code: 'INVALID_TAX_RATE', message: 'Income tax rate must be between 0% and 100%' });
+  // Phase 5E.3: the inventory cost flow, FIFO when absent.
+  const flow = settings?.inventoryCostFlow;
+  if (flow !== undefined && !(COST_FLOWS as readonly unknown[]).includes(flow)) errors.push({ code: 'INVALID_SETTINGS', message: `Inventory cost flow must be one of: ${COST_FLOWS.join(', ')}` });
   if (errors.length) return { ok: false, errors };
-  return { ok: true, settings: { incomeTaxEnabled: tax.enabled, incomeTaxRatePpm: ppm as number } };
+  return { ok: true, settings: { incomeTaxEnabled: tax.enabled, incomeTaxRatePpm: ppm as number, inventoryCostFlow: flow ?? 'fifo' } };
 }
 
 /**
@@ -245,6 +248,8 @@ export function validateOpening(input: OpeningPosition | OpeningBalances): {
   }
   // Treasury stock and its paid-in capital have no records to enter: they are taken from the opening balances.
   rec.records.treasury = { cost: b.treasuryStock, gains: b.paidInCapitalTreasury, retainedEarningsCharged: 0, opening: { cost: b.treasuryStock, gains: b.paidInCapitalTreasury } };
+  // Phase 5E.3: opening inventory without layers is held at a stated cost; it can never be tracked by units.
+  if (rec.records.inventory.mode === null && b.inventory !== 0) rec.records.inventory.mode = 'cost';
   const recon: Issue[] = [];
   if (b.allowanceForCreditLosses > b.accountsReceivable) {
     recon.push({ code: 'OPENING_ALLOWANCE_EXCEEDS_RECEIVABLES', message: `The opening allowance for credit losses (${formatCents(b.allowanceForCreditLosses)}) cannot exceed gross receivables (${formatCents(b.accountsReceivable)})` });
@@ -282,7 +287,7 @@ export function postTransaction(state: LedgerState, tx: Transaction): PostResult
     return reject([{ code: 'DUPLICATE_ID', message: `The id "${tx.id}" is already used by a transaction or record` }]);
   }
 
-  const built = buildEntries(tx, { balances: state.report.balances, records: state.records });
+  const built = buildEntries(tx, { balances: state.report.balances, records: state.records, costFlow: state.settings.inventoryCostFlow });
   if (built.errors.length) return reject(built.errors);
 
   const structural = built.entries.flatMap((e) => validateEntry(e));

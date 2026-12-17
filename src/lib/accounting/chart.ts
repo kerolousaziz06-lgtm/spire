@@ -55,6 +55,14 @@
 //
 // Classification follows US GAAP (§4.1, §4.2): interest paid and income
 // taxes paid are operating; dividends paid are financing.
+//
+// Phase 5E.3 (Tier 2, ACCOUNTS_SPEC §§4.6–4.10): land (never depreciated),
+// purchased finite-lived intangible assets and their amortization, an
+// accumulated impairment account for long-lived assets (kept apart from
+// accumulated depreciation so the cash flow reconciliation shows the
+// impairment loss on its own line), sales returns and discounts (a contra
+// revenue account: revenue less returns and discounts is net revenue), and
+// amortization and impairment expense. All optional, like the Tier 1 accounts.
 // ============================================================
 
 export type AccountId =
@@ -88,16 +96,24 @@ export type AccountId =
   | 'treasuryStock'
   | 'wagesExpense'
   | 'creditLossExpense'
-  | 'gainLossOnDisposal';
+  | 'gainLossOnDisposal'
+  // Phase 5E.3 (Tier 2, ACCOUNTS_SPEC §3): shown only once used.
+  | 'land'
+  | 'intangibleAssets'
+  | 'accumulatedAmortization'
+  | 'accumulatedImpairment'
+  | 'salesReturnsAndDiscounts'
+  | 'amortizationExpense'
+  | 'impairmentLoss';
 
-export type Classification = 'asset' | 'contraAsset' | 'liability' | 'equity' | 'contraEquity' | 'revenue' | 'expense';
+export type Classification = 'asset' | 'contraAsset' | 'liability' | 'equity' | 'contraEquity' | 'revenue' | 'contraRevenue' | 'expense';
 export type Side = 'debit' | 'credit';
 export type StatementKind = 'BS' | 'IS';
 export type CashFlowRole = 'cash' | 'netIncome' | 'noncashAdjustment' | 'workingCapital' | 'investing' | 'financing';
 export type IsGroup = 'revenue' | 'costOfSales' | 'operatingExpense' | 'otherOperating' | 'nonOperatingExpense' | 'incomeTax';
 export type Activity = 'operating' | 'investing' | 'financing';
 export type BsSection = 'currentAsset' | 'noncurrentAsset' | 'currentLiability' | 'noncurrentLiability' | 'equity';
-export type Subledger = 'asset' | 'loan' | 'prepaid' | 'dividend' | 'contract' | 'deposit' | 'accrued';
+export type Subledger = 'asset' | 'loan' | 'prepaid' | 'dividend' | 'contract' | 'deposit' | 'accrued' | 'land' | 'intangible';
 
 export interface AccountDef {
   id: AccountId;
@@ -129,8 +145,13 @@ export const ACCOUNTS: readonly AccountDef[] = Object.freeze([
   { id: 'inventory', name: 'Inventory', classification: 'asset', normal: 'debit', statement: 'BS', cashFlowRole: 'workingCapital', indirectLabel: '(Increase) decrease in inventory', section: 'currentAsset', raw: true },
   { id: 'prepaidExpenses', name: 'Prepaid expenses', classification: 'asset', normal: 'debit', statement: 'BS', cashFlowRole: 'workingCapital', indirectLabel: '(Increase) decrease in prepaid expenses', section: 'currentAsset', subledger: 'prepaid' },
   { id: 'incomeTaxReceivable', name: 'Income tax receivable', classification: 'asset', normal: 'debit', statement: 'BS', cashFlowRole: 'workingCapital', indirectLabel: '(Increase) decrease in income tax receivable', section: 'currentAsset', systemOnly: true },
+  { id: 'land', name: 'Land', classification: 'asset', normal: 'debit', statement: 'BS', cashFlowRole: 'investing', section: 'noncurrentAsset', subledger: 'land', optional: true },
   { id: 'propertyPlantEquipment', name: 'Property, plant and equipment (gross)', classification: 'asset', normal: 'debit', statement: 'BS', cashFlowRole: 'investing', section: 'noncurrentAsset', subledger: 'asset' },
   { id: 'accumulatedDepreciation', name: 'Accumulated depreciation', classification: 'contraAsset', normal: 'credit', statement: 'BS', cashFlowRole: 'noncashAdjustment', indirectLabel: 'Depreciation', section: 'noncurrentAsset', subledger: 'asset', activityOverrides: ['investing'] },
+  { id: 'intangibleAssets', name: 'Intangible assets (gross)', classification: 'asset', normal: 'debit', statement: 'BS', cashFlowRole: 'investing', section: 'noncurrentAsset', subledger: 'intangible', optional: true },
+  { id: 'accumulatedAmortization', name: 'Accumulated amortization', classification: 'contraAsset', normal: 'credit', statement: 'BS', cashFlowRole: 'noncashAdjustment', indirectLabel: 'Amortization', section: 'noncurrentAsset', subledger: 'intangible', optional: true },
+  // Impairment of equipment and intangibles (ASC 360-10-35-17). Lines name the asset or intangible record.
+  { id: 'accumulatedImpairment', name: 'Accumulated impairment', classification: 'contraAsset', normal: 'credit', statement: 'BS', cashFlowRole: 'noncashAdjustment', indirectLabel: 'Impairment loss', section: 'noncurrentAsset', subledger: 'asset', activityOverrides: ['investing'], optional: true },
   { id: 'accountsPayable', name: 'Accounts payable', classification: 'liability', normal: 'credit', statement: 'BS', cashFlowRole: 'workingCapital', indirectLabel: 'Increase (decrease) in accounts payable', section: 'currentLiability', raw: true },
   { id: 'accruedLiabilities', name: 'Accrued wages and other expenses', classification: 'liability', normal: 'credit', statement: 'BS', cashFlowRole: 'workingCapital', indirectLabel: 'Increase (decrease) in accrued liabilities', section: 'currentLiability', subledger: 'accrued', optional: true },
   { id: 'interestPayable', name: 'Interest payable', classification: 'liability', normal: 'credit', statement: 'BS', cashFlowRole: 'workingCapital', indirectLabel: 'Increase (decrease) in interest payable', section: 'currentLiability', subledger: 'loan' },
@@ -145,9 +166,13 @@ export const ACCOUNTS: readonly AccountDef[] = Object.freeze([
   { id: 'retainedEarnings', name: 'Retained earnings', classification: 'equity', normal: 'credit', statement: 'BS', cashFlowRole: 'financing', section: 'equity' },
   { id: 'treasuryStock', name: 'Treasury stock, at cost', classification: 'contraEquity', normal: 'debit', statement: 'BS', cashFlowRole: 'financing', section: 'equity', optional: true },
   { id: 'revenue', name: 'Revenue', classification: 'revenue', normal: 'credit', statement: 'IS', cashFlowRole: 'netIncome', isGroup: 'revenue', raw: true },
+  // Contra revenue: a debit balance shown as a deduction from revenue (net revenue = revenue − returns and discounts).
+  { id: 'salesReturnsAndDiscounts', name: 'Sales returns and discounts', classification: 'contraRevenue', normal: 'debit', statement: 'IS', cashFlowRole: 'netIncome', isGroup: 'revenue', optional: true },
   { id: 'costOfGoodsSold', name: 'Cost of goods sold', classification: 'expense', normal: 'debit', statement: 'IS', cashFlowRole: 'netIncome', isGroup: 'costOfSales', raw: true },
   { id: 'wagesExpense', name: 'Wages and salaries', classification: 'expense', normal: 'debit', statement: 'IS', cashFlowRole: 'netIncome', isGroup: 'operatingExpense', optional: true },
   { id: 'depreciationExpense', name: 'Depreciation expense', classification: 'expense', normal: 'debit', statement: 'IS', cashFlowRole: 'netIncome', isGroup: 'operatingExpense' },
+  { id: 'amortizationExpense', name: 'Amortization expense', classification: 'expense', normal: 'debit', statement: 'IS', cashFlowRole: 'netIncome', isGroup: 'operatingExpense', optional: true },
+  { id: 'impairmentLoss', name: 'Impairment loss', classification: 'expense', normal: 'debit', statement: 'IS', cashFlowRole: 'netIncome', isGroup: 'operatingExpense', optional: true },
   { id: 'operatingExpense', name: 'Insurance and other operating expense', classification: 'expense', normal: 'debit', statement: 'IS', cashFlowRole: 'netIncome', isGroup: 'operatingExpense', raw: true },
   // Either sign: a reversal of earlier estimates can make the period's expense negative (ASC 326 re-measurement).
   { id: 'creditLossExpense', name: 'Credit loss expense', classification: 'expense', normal: 'debit', statement: 'IS', cashFlowRole: 'netIncome', isGroup: 'operatingExpense', optional: true },
@@ -186,9 +211,9 @@ export function activityOfRole(role: CashFlowRole): Activity | null {
   }
 }
 
-/** Assets, expenses and contra-equity are debit-normal; everything else credit-normal. */
+/** Assets, expenses, contra-equity and contra-revenue are debit-normal; everything else credit-normal. */
 export function normalSideOf(c: Classification): Side {
-  return c === 'asset' || c === 'expense' || c === 'contraEquity' ? 'debit' : 'credit';
+  return c === 'asset' || c === 'expense' || c === 'contraEquity' || c === 'contraRevenue' ? 'debit' : 'credit';
 }
 
 /** Accounts whose balance may have either sign (ACCOUNTS_SPEC §3), besides cash and retained earnings. */
@@ -218,7 +243,10 @@ export type CashFlowLineId =
   | 'refundsToCustomers'
   | 'proceedsFromSaleOfAssets'
   | 'repurchaseOfShares'
-  | 'proceedsFromReissuingShares';
+  | 'proceedsFromReissuingShares'
+  // Phase 5E.3: listed only once used.
+  | 'purchaseOfLand'
+  | 'purchaseOfIntangibles';
 
 export interface CashFlowLineDef {
   id: CashFlowLineId;
@@ -241,8 +269,12 @@ export const CASH_FLOW_LINES: readonly CashFlowLineDef[] = Object.freeze([
   { id: 'paymentsForOperatingExpenses', activity: 'operating', label: 'Cash paid for operating expenses', direction: 'outflow', counterparts: ['operatingExpense', 'prepaidExpenses', 'accruedLiabilities'] },
   { id: 'interestPaid', activity: 'operating', label: 'Interest paid', direction: 'outflow', counterparts: ['interestPayable', 'interestExpense'] },
   { id: 'incomeTaxesPaid', activity: 'operating', label: 'Income taxes paid', direction: 'outflow', counterparts: ['incomeTaxPayable'] },
-  { id: 'refundsToCustomers', activity: 'operating', label: 'Deposits refunded to customers', direction: 'outflow', counterparts: ['customerDeposits'], optional: true },
+  // 5E.3: label was "Deposits refunded to customers"; counterparts + salesReturnsAndDiscounts (refunds for returned goods).
+  // Neither is a raw account, so no raw entry that was refused before is accepted now.
+  { id: 'refundsToCustomers', activity: 'operating', label: 'Cash refunded to customers', direction: 'outflow', counterparts: ['customerDeposits', 'salesReturnsAndDiscounts'], optional: true },
   { id: 'purchaseOfEquipment', activity: 'investing', label: 'Purchase of equipment', direction: 'outflow', counterparts: ['propertyPlantEquipment'] },
+  { id: 'purchaseOfLand', activity: 'investing', label: 'Purchase of land', direction: 'outflow', counterparts: ['land'], optional: true },
+  { id: 'purchaseOfIntangibles', activity: 'investing', label: 'Purchase of intangible assets', direction: 'outflow', counterparts: ['intangibleAssets'], optional: true },
   { id: 'proceedsFromSaleOfAssets', activity: 'investing', label: 'Proceeds from sale of equipment', direction: 'inflow', counterparts: ['propertyPlantEquipment'], optional: true },
   { id: 'proceedsFromBorrowing', activity: 'financing', label: 'Proceeds from borrowing', direction: 'inflow', counterparts: ['notesPayableCurrent', 'notesPayableNoncurrent'] },
   { id: 'repaymentOfDebt', activity: 'financing', label: 'Repayment of debt', direction: 'outflow', counterparts: ['notesPayableCurrent', 'notesPayableNoncurrent'] },

@@ -12,6 +12,8 @@
 //   journal.ts       journal entries and their structural rules
 //   records.ts       subledger records (assets, loans, prepayments, dividends)
 //   transactions.ts  the transaction catalogue (Phase 5B)
+//   inventory.ts     inventory cost layers and cost flows (Phase 5E.3)
+//   depreciation.ts  depreciation methods (Phase 5E.3)
 //   statements.ts    statements and invariants derived from the ledger
 //   ledger.ts        opening position, posting, rejection, replay
 // ============================================================
@@ -21,5 +23,7 @@ export * from './balances';
 export * from './journal';
 export * from './records';
 export * from './transactions';
+export * from './inventory';
+export * from './depreciation';
 export * from './statements';
 export * from './ledger';

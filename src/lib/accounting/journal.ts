@@ -235,9 +235,10 @@ export function validateEntry(entry: JournalEntry): Issue[] {
       const allowed = origin !== 'raw' && def.cashFlowRole !== 'cash' && (def.activityOverrides ?? []).includes(line.activity);
       if (!allowed) {
         issues.push({ code: 'ACTIVITY_OVERRIDE_NOT_ALLOWED', message: `${at}: a line on ${def.name} cannot be classified as ${String(line.activity)}${origin === 'raw' ? ' in a manual entry' : ''}` });
-      } else if (def.id === 'accumulatedDepreciation' && !(line.side === 'debit'
+      } else if ((def.id === 'accumulatedDepreciation' || def.id === 'accumulatedImpairment') && !(line.side === 'debit'
         && entry.lines.some((l) => l.account === 'propertyPlantEquipment' && l.side === 'credit' && l.ref === line.ref))) {
-        issues.push({ code: 'ACTIVITY_OVERRIDE_CONTEXT', message: `${at}: accumulated depreciation is investing only when it is removed together with the cost of the same asset (a disposal)` });
+        // 5E.3: the same rule for accumulated impairment, which a disposal removes with the asset.
+        issues.push({ code: 'ACTIVITY_OVERRIDE_CONTEXT', message: `${at}: ${def.name.toLowerCase()} is investing only when it is removed together with the cost of the same asset (a disposal)` });
       }
     }
     if (def.systemOnly && origin !== 'system') {

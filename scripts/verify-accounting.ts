@@ -98,7 +98,8 @@ const wc = (r: Report, k: AccountId) => {
 };
 // 5A: 11 invariants. 5B adds the twelfth, subledger-reconciliation.
 // 5E.2: was length === 12; + allowance-bounds, treasury-bounds, gain-loss-neutrality.
-const allOk = (r: Report) => r.invariants.every((i) => i.ok) && r.invariants.length === 15;
+// 5E.3: was 15 (three Tier 2 invariants added: inventory-conservation, long-lived-asset-bounds, addback-neutrality).
+const allOk = (r: Report) => r.invariants.every((i) => i.ok) && r.invariants.length === 18;
 const codes = (r: PostResult) => (r.status === 'rejected' ? r.errors.map((e) => e.code) : []);
 const warns = (r: PostResult) => (r.status === 'accepted' ? r.warnings.map((w) => w.code) : []);
 
@@ -173,19 +174,23 @@ console.log('B. chart of accounts and cash flow lines');
   say('account ids are unique', new Set(ACCOUNTS.map((a) => a.id)).size === ACCOUNTS.length);
   say('assets and expenses are debit-normal; contra-assets, liabilities, equity and revenue credit-normal',
     CORE.every((a) => a.normal === (a.classification === 'asset' || a.classification === 'expense' ? 'debit' : 'credit')));
-  say('5E.2: the same rule over the whole chart, with treasury stock (contra-equity) debit-normal',
-    ACCOUNTS.every((a) => a.normal === (a.classification === 'asset' || a.classification === 'expense' || a.classification === 'contraEquity' ? 'debit' : 'credit')));
-  say('balance sheet: assets, contra-assets, liabilities, equity; income statement: revenue and expenses',
-    ACCOUNTS.every((a) => a.statement === (a.classification === 'revenue' || a.classification === 'expense' ? 'IS' : 'BS')));
+  // 5E.3: was asset | expense | contraEquity debit-normal; sales returns and discounts (contra revenue) is debit-normal too.
+  say('5E.2: the same rule over the whole chart, with treasury stock (contra-equity) and 5E.3 sales returns (contra revenue) debit-normal',
+    ACCOUNTS.every((a) => a.normal === (a.classification === 'asset' || a.classification === 'expense' || a.classification === 'contraEquity' || a.classification === 'contraRevenue' ? 'debit' : 'credit')));
+  // 5E.3: was revenue | expense on the income statement; contra revenue is on it too.
+  say('balance sheet: assets, contra-assets, liabilities, equity; income statement: revenue, contra revenue and expenses',
+    ACCOUNTS.every((a) => a.statement === (a.classification === 'revenue' || a.classification === 'contraRevenue' || a.classification === 'expense' ? 'IS' : 'BS')));
   say('every income statement account has a group; no balance sheet account has one',
     ACCOUNTS.every((a) => (a.statement === 'IS') === (a.isGroup !== undefined)));
   say('accumulated depreciation is the only contra-asset and the only noncash add-back',
     CORE.filter((a) => a.classification === 'contraAsset').map((a) => a.id).join() === 'accumulatedDepreciation'
     && CORE.filter((a) => a.cashFlowRole === 'noncashAdjustment').map((a) => a.id).join() === 'accumulatedDepreciation');
-  say('5E.2: contra accounts are accumulated depreciation, the allowance (with receivables in the indirect method) and treasury stock',
-    ACCOUNTS.filter((a) => a.classification.startsWith('contra')).map((a) => a.id).join() === 'allowanceForCreditLosses,accumulatedDepreciation,treasuryStock'
+  // 5E.3: contra accounts were 'allowanceForCreditLosses,accumulatedDepreciation,treasuryStock' and the only noncash add-back
+  // 'accumulatedDepreciation'; Tier 2 adds accumulated amortization and impairment (add-backs) and sales returns (contra revenue).
+  say('5E.2: contra accounts are accumulated depreciation, the allowance (with receivables in the indirect method) and treasury stock; 5E.3 adds accumulated amortization, accumulated impairment and sales returns and discounts',
+    ACCOUNTS.filter((a) => a.classification.startsWith('contra')).map((a) => a.id).join() === 'allowanceForCreditLosses,accumulatedDepreciation,accumulatedAmortization,accumulatedImpairment,treasuryStock,salesReturnsAndDiscounts'
     && ACCOUNTS.filter((a) => a.indirectGroup).map((a) => `${a.id}>${a.indirectGroup}`).join() === 'allowanceForCreditLosses>accountsReceivable'
-    && ACCOUNTS.filter((a) => a.cashFlowRole === 'noncashAdjustment').map((a) => a.id).join() === 'accumulatedDepreciation');
+    && ACCOUNTS.filter((a) => a.cashFlowRole === 'noncashAdjustment').map((a) => a.id).join() === 'accumulatedDepreciation,accumulatedAmortization,accumulatedImpairment');
   // 5A: …prepaidExpenses,accountsPayable… — 5B inserts the income tax receivable (an operating tax balance).
   say('operating working capital: receivables, inventory, prepaid, tax receivable, payables, interest and tax payable',
     CORE.filter((a) => a.cashFlowRole === 'workingCapital').map((a) => a.id).join() === 'accountsReceivable,inventory,prepaidExpenses,incomeTaxReceivable,accountsPayable,interestPayable,incomeTaxPayable');
@@ -198,7 +203,8 @@ console.log('B. chart of accounts and cash flow lines');
   say('5E.2: financing adds treasury stock and its paid-in capital; the disposal gain or loss is the only line-level investing default',
     ACCOUNTS.filter((a) => a.cashFlowRole === 'financing').map((a) => a.id).join() === 'dividendsPayable,notesPayableCurrent,notesPayableNoncurrent,commonStockAndApic,paidInCapitalTreasury,retainedEarnings,treasuryStock'
     && ACCOUNTS.filter((a) => a.lineActivity).map((a) => `${a.id}:${a.lineActivity}`).join() === 'gainLossOnDisposal:investing'
-    && ACCOUNTS.filter((a) => a.activityOverrides).map((a) => `${a.id}:${a.activityOverrides?.join('|')}`).join() === 'accumulatedDepreciation:investing');
+    // 5E.3: was 'accumulatedDepreciation:investing'; a disposal also removes accumulated impairment.
+    && ACCOUNTS.filter((a) => a.activityOverrides).map((a) => `${a.id}:${a.activityOverrides?.join('|')}`).join() === 'accumulatedDepreciation:investing,accumulatedImpairment:investing');
   say('balance sheet sections: 5 current assets, 2 noncurrent, 5 current liabilities, 1 noncurrent, 2 equity',
     ['currentAsset', 'noncurrentAsset', 'currentLiability', 'noncurrentLiability', 'equity'].map((x) => CORE.filter((a) => a.section === x).length).join() === '5,2,5,1,2'
     && ACCOUNTS.filter((a) => a.statement === 'BS').every((a) => a.section !== undefined));
@@ -207,18 +213,23 @@ console.log('B. chart of accounts and cash flow lines');
       'prepaidExpenses:prepaid,propertyPlantEquipment:asset,accumulatedDepreciation:asset,interestPayable:loan,dividendsPayable:dividend,notesPayableCurrent:loan,notesPayableNoncurrent:loan');
   say('raw journal entries may post only to cash, receivables, inventory, payables, paid-in capital, revenue, COGS and other expense',
     ACCOUNTS.filter((a) => a.raw).map((a) => a.id).join() === 'cash,accountsReceivable,inventory,accountsPayable,commonStockAndApic,revenue,costOfGoodsSold,operatingExpense');
-  say('5E.2: sections 6,2,8,1,4 over the whole chart; contracts, deposits and accrued natures have records; no Tier 1 account is raw or system-only',
-    ['currentAsset', 'noncurrentAsset', 'currentLiability', 'noncurrentLiability', 'equity'].map((x) => ACCOUNTS.filter((a) => a.section === x).length).join() === '6,2,8,1,4'
-    && ACCOUNTS.filter((a) => a.optional && a.subledger).map((a) => `${a.id}:${a.subledger}`).join() === 'accruedLiabilities:accrued,deferredRevenue:contract,customerDeposits:deposit'
-    && ACCOUNTS.filter((a) => a.optional).every((a) => !a.raw && !a.systemOnly) && ACCOUNTS.filter((a) => a.optional).length === 9);
+  // 5E.3: sections were 6,2,8,1,4, optional subledgers 'accruedLiabilities:accrued,deferredRevenue:contract,customerDeposits:deposit'
+  // and 9 optional accounts. Tier 2 adds land, intangibles, accumulated amortization and impairment (noncurrent, with records),
+  // sales returns and discounts, amortization expense and impairment loss: 16.
+  say('5E.2: sections 6,6,8,1,4 over the whole chart (5E.3: was 6,2,8,1,4); Tier 1 and Tier 2 subledger accounts have records; no optional account is raw or system-only',
+    ['currentAsset', 'noncurrentAsset', 'currentLiability', 'noncurrentLiability', 'equity'].map((x) => ACCOUNTS.filter((a) => a.section === x).length).join() === '6,6,8,1,4'
+    && ACCOUNTS.filter((a) => a.optional && a.subledger).map((a) => `${a.id}:${a.subledger}`).join() === 'land:land,intangibleAssets:intangible,accumulatedAmortization:intangible,accumulatedImpairment:asset,accruedLiabilities:accrued,deferredRevenue:contract,customerDeposits:deposit'
+    && ACCOUNTS.filter((a) => a.optional).every((a) => !a.raw && !a.systemOnly) && ACCOUNTS.filter((a) => a.optional).length === 16);
   say('every cash flow line has a direction and at least one counterpart account; dividends paid only against dividends payable',
     CASH_FLOW_LINES.every((l) => (l.direction === 'inflow' || l.direction === 'outflow') && l.counterparts.length > 0)
     && CASH_FLOW_LINES.find((l) => l.id === 'dividendsPaid')?.counterparts.join() === 'dividendsPayable');
   const lineAct = (id: string) => { const l = CASH_FLOW_LINES.find((x) => x.id === id); return l ? `${l.activity}/${l.direction}/${l.counterparts.join('|')}` : ''; };
-  say('5E.2: five new cash flow lines (ACCOUNTS_SPEC §3.1), each optional, each against only its own accounts',
-    json(['paymentsToEmployees', 'refundsToCustomers', 'proceedsFromSaleOfAssets', 'repurchaseOfShares', 'proceedsFromReissuingShares'].map(lineAct))
-      === json(['operating/outflow/wagesExpense|accruedLiabilities', 'operating/outflow/customerDeposits', 'investing/inflow/propertyPlantEquipment', 'financing/outflow/treasuryStock', 'financing/inflow/treasuryStock'])
-    && CASH_FLOW_LINES.filter((l) => l.optional).length === 5 && CASH_FLOW_LINES.filter((l) => !l.optional).length === 10);
+  // 5E.3: refunds were 'operating/outflow/customerDeposits' (refunds of returned goods also count) and 5 lines were optional
+  // (purchase of land and of intangibles added).
+  say('5E.2: five new cash flow lines (ACCOUNTS_SPEC §3.1), each optional, each against only its own accounts; 5E.3 adds two investing lines',
+    json(['paymentsToEmployees', 'refundsToCustomers', 'proceedsFromSaleOfAssets', 'repurchaseOfShares', 'proceedsFromReissuingShares', 'purchaseOfLand', 'purchaseOfIntangibles'].map(lineAct))
+      === json(['operating/outflow/wagesExpense|accruedLiabilities', 'operating/outflow/customerDeposits|salesReturnsAndDiscounts', 'investing/inflow/propertyPlantEquipment', 'financing/outflow/treasuryStock', 'financing/inflow/treasuryStock', 'investing/outflow/land', 'investing/outflow/intangibleAssets'])
+    && CASH_FLOW_LINES.filter((l) => l.optional).length === 7 && CASH_FLOW_LINES.filter((l) => !l.optional).length === 10);
   say('5E.2: customer receipts may also settle deferred revenue or deposits; operating expense payments may settle accruals',
     lineAct('receiptsFromCustomers') === 'operating/inflow/revenue|accountsReceivable|deferredRevenue|customerDeposits'
     && lineAct('paymentsForOperatingExpenses') === 'operating/outflow/operatingExpense|prepaidExpenses|accruedLiabilities');
@@ -916,7 +927,7 @@ console.log('G. seeded random sequences against the independent oracle');
   if (mismatchExamples.length) console.log('    examples:', mismatchExamples.join(' | '));
   console.log(`    ${SEQUENCES} sequences × ${LENGTH} (${richSeqs} from an opening position with records): ${accepted} accepted, ${rejectedValid} rejected by rule, ${invalidRejected}/${invalidTried} invalid rejected, ${warningsSeen} negative-cash warnings`);
   console.log(`    rule rejections seen: ${[...ruleCodes].sort().join(', ')}`);
-  say(`property: every invariant (15; 5E.2: was 12) holds in all ${states} accepted states`, states > 5000 && invariantFailures === 0);
+  say(`property: every invariant (18; 5E.3: was 15; 5E.2: was 12) holds in all ${states} accepted states`, states > 5000 && invariantFailures === 0);
   say('property: all 21 balances, statement subtotals, cash flows, dividend disclosure and every record equal the oracle', oracleMismatch === 0);
   say('property: the engine accepts and rejects exactly where the oracle does (available balances, linked records, period limits)', oracleDisagreeOnRejection === 0 && rejectedValid > 500);
   const EXPECTED_RULES = ['DEPRECIATION_EXCEEDS_DEPRECIABLE_COST', 'DEPRECIATION_PERIOD_EXCEEDED', 'DIVIDEND_PAYMENT_EXCEEDS_UNPAID', 'INSUFFICIENT_BALANCE',
@@ -1144,7 +1155,8 @@ console.log('M. statement reconciliation; the invariant checker detects tamperin
   say('ending cash on the cash flow statement = cash on the balance sheet = cash in the trial balance',
     r.cashFlow.closingCash === bs(r, 'cash') && r.trialBalance.rows[0].debit === r.cashFlow.closingCash);
   // 5E.2: was 12.
-  say('the untampered report passes all 15 invariants', checkInvariants(r, s).length === 15 && checkInvariants(r, s).every((i) => i.ok));
+  // 5E.3: was 15.
+  say('the untampered report passes all 18 invariants', checkInvariants(r, s).length === 18 && checkInvariants(r, s).every((i) => i.ok));
 
   const tamper = (f: (x: Report) => void) => { const c = JSON.parse(json(r)) as Report; f(c); return checkInvariants(c, s).filter((i) => !i.ok).map((i) => i.id); };
   say('a changed total assets breaks statement arithmetic and the accounting equation',
@@ -1180,7 +1192,8 @@ console.log('N. engine purity (source checks)');
   const src = files.map((f) => readFileSync(`${dir}/${f}`, 'utf8')).join('\n');
   const code = src.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
   // 5A: six modules. 5B adds balances.ts (balances from lines) and records.ts (subledger records).
-  say('the engine is eight modules plus an index', files.sort().join() === 'balances.ts,chart.ts,index.ts,journal.ts,ledger.ts,money.ts,records.ts,statements.ts,transactions.ts');
+  // 5E.3: was eight modules (no depreciation.ts or inventory.ts).
+  say('the engine is ten modules plus an index', files.sort().join() === 'balances.ts,chart.ts,depreciation.ts,index.ts,inventory.ts,journal.ts,ledger.ts,money.ts,records.ts,statements.ts,transactions.ts');
   say('no React, DOM or storage in the engine', !/from ['"]react/.test(code) && !/\b(document|window|localStorage|sessionStorage)\b/.test(code));
   say('no clock and no randomness in the engine', !/\bDate\b/.test(code) && !/Math\.random/.test(code) && !/performance\.now/.test(code));
   say('the engine imports nothing outside its own folder', !/from ['"]\.\.\//.test(code));
@@ -1822,7 +1835,7 @@ console.log('Q. Tier 1 seeded random sequences against an independent oracle');
   console.log(`    rule rejections seen: ${[...ruleCodes].sort().join(', ')}`);
   const TIER1_KINDS = ['accrueExpense', 'payAccrued', 'payWages', 'receiveAdvance', 'recognizeDeferred', 'receiveDeposit', 'applyDeposit', 'refundDeposit',
     'estimateCreditLosses', 'writeOffReceivable', 'recoverReceivable', 'disposeAsset', 'repurchaseShares', 'reissueTreasuryShares'];
-  say(`Tier 1 property: every invariant (15) holds in all ${states} accepted states`, states > 4000 && invariantFailures === 0);
+  say(`Tier 1 property: every invariant (18; 5E.3: was 15) holds in all ${states} accepted states`, states > 4000 && invariantFailures === 0);
   say('Tier 1 property: all 30 balances, income statement and equity subtotals, every cash flow total and Tier 1 line, and every record equal the oracle', oracleMismatch === 0);
   say('Tier 1 property: the engine accepts and rejects exactly where the oracle does', disagree === 0 && rejectedValid > 500);
   say('Tier 1 property: each of the 14 Tier 1 kinds was accepted in the sequences', TIER1_KINDS.every((k) => kindsAccepted.has(k)));
@@ -1964,7 +1977,7 @@ console.log('R. Tier 1 hand-calculated benchmarks and tamper detection');
     if (!run.ok) throw new Error('R: tamper run failed');
     const r = run.final.report; const s = run.final.settings;
     const tamper = (f: (x: Report) => void) => { const c = JSON.parse(json(r)) as Report; f(c); return checkInvariants(c, s).filter((i) => !i.ok).map((i) => i.id); };
-    say('the untampered Tier 1 report passes all 15 invariants', checkInvariants(r, s).every((i) => i.ok));
+    say('the untampered Tier 1 report passes all 18 invariants (5E.3: was 15)', checkInvariants(r, s).every((i) => i.ok));
     say('an allowance above gross receivables breaks allowance-bounds', tamper((x) => { x.balances.allowanceForCreditLosses = x.balances.accountsReceivable + 1; }).includes('allowance-bounds'));
     say('a negative allowance breaks allowance-bounds', tamper((x) => { x.balances.allowanceForCreditLosses = -1; }).includes('allowance-bounds'));
     say('negative treasury stock or treasury paid-in capital breaks treasury-bounds', tamper((x) => { x.balances.treasuryStock = -1; }).includes('treasury-bounds') && tamper((x) => { x.balances.paidInCapitalTreasury = -1; }).includes('treasury-bounds'));
