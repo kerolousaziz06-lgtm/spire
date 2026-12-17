@@ -25,6 +25,8 @@ export const LAB_CONCEPTS: readonly LabConceptId[] = [
   'labPrepaid', 'labEquity', 'labIncomeTax', 'labCashMethods',
   // Phase 5E.2.
   'labDeferredRevenue', 'labCreditLosses', 'labDisposals', 'labTreasury',
+  // Phase 5E.3.
+  'labInventoryCosting', 'labReturns', 'labDepreciationMethods', 'labImpairment',
   'labReconciliation',
 ];
 
@@ -40,6 +42,9 @@ const KIND_CONCEPT: Record<TransactionKind, LabConceptId> = {
   applyDeposit: 'labDeferredRevenue', refundDeposit: 'labDeferredRevenue',
   estimateCreditLosses: 'labCreditLosses', writeOffReceivable: 'labCreditLosses', recoverReceivable: 'labCreditLosses',
   disposeAsset: 'labDisposals', repurchaseShares: 'labTreasury', reissueTreasuryShares: 'labTreasury',
+  returnSale: 'labReturns', writeDownInventory: 'labInventoryCosting', changeEstimate: 'labDepreciationMethods',
+  purchaseLand: 'labDepreciationMethods', purchaseIntangible: 'labDepreciationMethods', amortize: 'labDepreciationMethods',
+  testImpairment: 'labImpairment',
 };
 
 export const conceptFor = (kind: TransactionKind): LabConceptId => KIND_CONCEPT[kind];
@@ -53,6 +58,7 @@ const INCOME_LINES: [string, string][] = [
   ['is:revenue', 'revenue'], ['is:costOfGoodsSold', 'cost of goods sold'], ['is:depreciationExpense', 'depreciation expense'],
   ['is:operatingExpense', 'operating expense'], ['is:interestExpense', 'interest expense'], ['is:incomeTaxExpense', 'income tax expense'],
   ['is:wagesExpense', 'wages'], ['is:creditLossExpense', 'credit loss expense'], ['is:gainLossOnDisposal', 'gain (loss) on disposal'],
+  ['is:salesReturnsAndDiscounts', 'sales returns and discounts'], ['is:amortizationExpense', 'amortization expense'], ['is:impairmentLoss', 'impairment loss'],
 ];
 
 /** The change in each noncash add-back and working-capital line of the indirect view. */
@@ -61,7 +67,8 @@ function bridge(delta: Figures): string[] {
     .filter((k) => (k.startsWith('cf-adj:') || k.startsWith('cf-wc:')) && delta[k] !== 0)
     .map((k) => {
       const id = k.slice(k.indexOf(':') + 1);
-      const name = id === 'accumulatedDepreciation' ? 'depreciation added back' : account(id as Parameters<typeof account>[0]).name.toLowerCase();
+      const name = id === 'accumulatedDepreciation' ? 'depreciation added back' : id === 'accumulatedAmortization' ? 'amortization added back'
+        : id === 'accumulatedImpairment' ? 'impairment loss added back' : account(id as Parameters<typeof account>[0]).name.toLowerCase();
       return `${name} ${signed(delta[k])}`;
     });
 }
@@ -112,11 +119,36 @@ function why(tx: Transaction): string {
     case 'disposeAsset': return 'A gain or loss on a sale compares the price with the carrying amount. The cash belongs to investing, so operating cash flow removes the gain or adds back the loss.';
     case 'repurchaseShares': return 'Buying back shares returns cash to shareholders. It reduces equity and is financing cash flow; it is neither an asset nor an expense.';
     case 'reissueTreasuryShares': return 'Transactions with the company’s own shareholders never create income: any difference from cost stays in equity.';
+    case 'returnSale': return 'A return undoes part of a sale: the revenue the goods carried is reversed and the goods come back at the cost they left at, so no inventory is created or lost.';
+    case 'writeDownInventory': return 'Inventory is not carried above what it can bring in. The loss is recognized now, in cost of goods sold, and is not reversed if values recover.';
+    case 'changeEstimate': return 'A better estimate changes the future, not the past: depreciation already recorded stays as it was.';
+    case 'purchaseLand': return 'Land is capitalised and kept at cost: it is not used up, so it is never depreciated.';
+    case 'purchaseIntangible': return 'A purchased right with a limited life is an asset, charged to profit over that life through amortization.';
+    case 'amortize': return 'Amortization does for an intangible what depreciation does for equipment: it spreads a past purchase over the periods that use it, with no cash.';
+    case 'testImpairment': return 'An asset is written down only when the cash it is expected to bring in no longer covers its carrying amount; then the loss is measured against fair value. No cash moves.';
   }
 }
 
+/** Phase 5E.3: transactions that can be accepted without a journal entry, explained as such (not as an error). */
+function noEntryExplanation(tx: Transaction): ContextualExplanation | null {
+  const none = part('result', 'No journal entry was recorded, so no statement line changed. No cash moved.');
+  if (tx.kind === 'changeEstimate') return { status: 'explained', parts: [none,
+    part('driver', 'The asset’s record now carries the new estimate: later depreciation or amortization spreads the carrying amount, less salvage, over the new remaining life or units.'),
+    part('matters', why(tx)),
+  ] };
+  if (tx.kind === 'testImpairment') return { status: 'explained', parts: [none,
+    part('driver', 'The test found no impairment: the undiscounted future cash flows cover the carrying amount (or fair value is not below it). This is a result of the test, not an error, and it is kept in the asset’s record.'),
+    part('matters', why(tx)),
+  ] };
+  if (tx.kind === 'writeDownInventory') return { status: 'explained', parts: [none,
+    part('driver', 'No write-down was needed: the goods on hand are not worth less than they cost by the measure the policy uses.'),
+    part('matters', why(tx)),
+  ] };
+  return null;
+}
+
 export function explainTransaction(tx: Transaction, delta: Figures, entries: readonly JournalEntry[], after: Report): ContextualExplanation {
-  if (entries.length === 0) return { status: 'withheld', parts: [part('state', 'This transaction’s amount is zero, so no journal entry was recorded and nothing changed.')] };
+  if (entries.length === 0) return noEntryExplanation(tx) ?? { status: 'withheld', parts: [part('state', 'This transaction’s amount is zero, so no journal entry was recorded and nothing changed.')] };
   const parts: ExplanationPart[] = [];
   const ni = delta['is=netIncome'] ?? 0;
   const cash = delta['bs:cash'] ?? 0;

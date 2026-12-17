@@ -82,6 +82,13 @@ export const STORAGE_KEYS = {
   accountingScenariosV1Backup: `${PREFIX}:accounting.scenarios.v1-backup`,
   accountingLabUnreadable: `${PREFIX}:accounting.lab.v2-unreadable`,
   accountingScenariosUnreadable: `${PREFIX}:accounting.scenarios.v2-unreadable`,
+  // Schema 3 (Phase 5E.3) and its safeguards, by the same rule.
+  accountingLabV3: `${PREFIX}:accounting.lab.v3`,
+  accountingScenariosV3: `${PREFIX}:accounting.scenarios.v3`,
+  accountingLabV2Backup: `${PREFIX}:accounting.lab.v2-backup`,
+  accountingScenariosV2Backup: `${PREFIX}:accounting.scenarios.v2-backup`,
+  accountingLabV3Unreadable: `${PREFIX}:accounting.lab.v3-unreadable`,
+  accountingScenariosV3Unreadable: `${PREFIX}:accounting.scenarios.v3-unreadable`,
 } as const;
 
 type Envelope = { version: number; data: unknown };

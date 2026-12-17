@@ -9,11 +9,11 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { NumericInput } from '../NumericInput';
 import { fractionBetween, nonNegative, type Validator } from '../../lib/numberInput';
-import { cashFlowLine, type Report, type Transaction, type TransactionKind } from '../../lib/accounting';
+import { cashFlowLine, MAX_UNITS, type Report, type Transaction, type TransactionKind } from '../../lib/accounting';
 import {
   KIND_GROUPS, KIND_SPECS, MANUAL_ACCOUNTS, RECORD_NOUN, INTEREST_BASIS_NOTE,
-  availability, blankManualLines, cashFlowOptions, fmtCents, fromTransaction, isShown, kindSpec,
-  manualFromTransaction, manualToTransaction, manualTotals, recordChoices, suggestionsFor, toTransaction,
+  availability, blankManualLines, cashFlowOptions, fmtCents, formContext, fromTransaction, isShown, kindSpec,
+  manualFromTransaction, manualToTransaction, manualTotals, recordChoices, recordCount, suggestionsFor, toTransaction,
   type FieldSpec, type FormValues, type LabDocument, type ManualLine, type RecordType,
 } from '../../lib/accountingLab';
 
@@ -27,6 +27,9 @@ const NO_RECORD_HINT: Record<RecordType, string> = {
   dividend: 'Declare a dividend to be paid later first, or start from the sample business.',
   contract: 'Receive a payment for future service first, or start from the Tidepool Software template.',
   deposit: 'Receive a customer deposit first.',
+  sale: 'Sell goods with units first (buy inventory with units to track it in cost layers), or start from the Lantern Books template.',
+  longLived: 'Buy equipment or an intangible asset first, or start from the sample business.',
+  intangible: 'Buy an intangible asset first.',
 };
 
 type Props = {
@@ -97,14 +100,15 @@ export function TransactionForm({ doc, report, editing, nextId, onSubmit, onCanc
   const choices = useMemo(() => (recordField ? recordChoices(recordField.record as RecordType, report, doc) : []), [recordField, report, doc]);
   const missingRecord = !!recordField && choices.length === 0;
   // Phase 5E.2: a record can exist and still not be choosable (equipment disposed of, a deposit used up).
-  const SUBLEDGER = { asset: 'assets', loan: 'loans', prepaid: 'prepaids', dividend: 'dividends', contract: 'contracts', deposit: 'deposits' } as const;
-  const hadRecord = !!recordField && report.subledgers[SUBLEDGER[recordField.record as RecordType]].length > 0;
+  const hadRecord = !!recordField && recordCount(recordField.record as RecordType, report) > 0;
   const hint = availability(kind, report);
+  // Phase 5E.3: which fields apply depends on the business (units or stated cost, the cost flow, the asset's method).
+  const ctx = useMemo(() => formContext(report, doc.settings.inventoryCostFlow), [report, doc.settings.inventoryCostFlow]);
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
     const id = editing ? editing.tx.id : nextId;
-    const converted = kind === 'journal' ? manualToTransaction(id, memo, lines) : toTransaction(kind, values, id);
+    const converted = kind === 'journal' ? manualToTransaction(id, memo, lines) : toTransaction(kind, values, id, ctx);
     if (!converted.ok) { setMessages(converted.errors.map((x) => x.message)); return; }
     // On acceptance the kind and typed amounts stay, so a similar
     // transaction is one click away; suggested figures refresh below.
@@ -152,8 +156,8 @@ export function TransactionForm({ doc, report, editing, nextId, onSubmit, onCanc
 
       {kind === 'journal'
         ? <ManualEntry memo={memo} onMemo={setMemo} lines={lines} onLines={setLines} totals={totals!} />
-        : spec.fields.filter((f) => isShown(f, values) && (f.onlyWith !== 'allowance' || report.balances.allowanceForCreditLosses > 0 || values[f.key] != null)).map((f) => (
-          <Field key={f.key} f={f} uid={uid} value={values[f.key]} onChange={(v) => set(f.key, v, f.kind === 'record' || (kind === 'repayDebt' && f.key === 'portion'))}
+        : spec.fields.filter((f) => isShown(f, values, ctx) && (f.onlyWith !== 'allowance' || report.balances.allowanceForCreditLosses > 0 || values[f.key] != null)).map((f) => (
+          <Field key={f.key} f={f} uid={uid} value={values[f.key]} onChange={(v) => set(f.key, v, f.kind === 'record' || (kind === 'repayDebt' && f.key === 'portion') || (kind === 'returnSale' && f.key === 'units'))}
             choices={f.kind === 'record' ? choices : []} />
         ))}
 
@@ -210,7 +214,7 @@ function Field({ f, uid, value, onChange, choices }: {
       </label>
     );
   }
-  const numeric = f.kind === 'months' || f.kind === 'years';
+  const numeric = f.kind === 'months' || f.kind === 'years' || f.kind === 'units';
   return (
     <label className="al-field">
       <span className="al-label">{f.label}{f.kind === 'rate' ? ' (%)' : ''}</span>
@@ -220,7 +224,7 @@ function Field({ f, uid, value, onChange, choices }: {
         onCommit={(v) => onChange(v)}
         allowEmpty
         percent={f.kind === 'rate'}
-        validate={f.kind === 'money' ? nonNegative : f.kind === 'rate' ? fractionBetween(0, 1) : wholeBetween(f.min ?? 0, f.max ?? 12)}
+        validate={f.kind === 'money' ? nonNegative : f.kind === 'rate' ? fractionBetween(0, 1) : wholeBetween(f.min ?? 0, f.max ?? (f.kind === 'units' ? MAX_UNITS : 12))}
         inputMode={numeric ? 'numeric' : 'decimal'}
         ariaDescribedBy={helpId}
       />

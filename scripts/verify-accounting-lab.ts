@@ -47,7 +47,7 @@ import {
   type ActionResult, type FormValues, type LabDocument, type LabScenario, type LabSession,
 } from '../src/lib/accountingLab';
 import { EXPERIMENTS, fillStep, replacesBusiness, type Experiment } from '../src/lib/accountingLab';
-import { BUSINESS_TEMPLATES, TEMPLATE_NOTE, V1_TRANSACTION_KINDS, experimentComparison } from '../src/lib/accountingLab';
+import { BUSINESS_TEMPLATES, TEMPLATE_NOTE, V1_TRANSACTION_KINDS, V2_TRANSACTION_KINDS, experimentComparison, formContext, migrateV2toV3 } from '../src/lib/accountingLab';
 import { OpeningEditor } from '../src/components/accounting/OpeningEditor';
 import { ReplaceConfirm } from '../src/components/accounting/ReplaceConfirm';
 import { ScenarioPanel } from '../src/components/accounting/ScenarioPanel';
@@ -73,14 +73,18 @@ const json = (x: unknown) => JSON.stringify(x);
 const usd = (d: number) => Math.round(d * 100);
 const bs = (r: Report, k: string) => r.balanceSheet.assets.concat(r.balanceSheet.liabilities, r.balanceSheet.equity).find((l) => l.key === k)?.amount;
 // 5E.2: was length === 12 (three invariants added: allowance-bounds, treasury-bounds, gain-loss-neutrality).
-const allOk = (r: Report) => r.invariants.length === 15 && r.invariants.every((i) => i.ok);
+// 5E.3: was 15.
+const allOk = (r: Report) => r.invariants.length === 18 && r.invariants.every((i) => i.ok);
 const ok = (r: ActionResult): r is Extract<ActionResult, { ok: true }> => r.ok;
 const codes = (r: ActionResult) => (r.ok ? [] : r.errors.map((e) => e.code));
 const withTax = (doc: LabDocument, rate = 0.25): LabDocument => ({ ...doc, settings: { incomeTax: { enabled: true, rate } } });
 
 /** Builds a transaction through the form layer (dollars typed, converted once). */
+// 5E.3: the form now sees the business (formContext), as the Lab screen does; for every pre-5E.3 fixture the
+// context gives exactly the fields it gave before (stated-cost or undecided inventory, straight-line equipment).
 function form(doc: LabDocument, kind: TransactionKind, values: FormValues): Transaction {
-  const r = toTransaction(kind, { ...kindSpec(kind).defaults, ...values }, nextTransactionId(doc));
+  const ctx = formContext(runOf(doc).final.report, doc.settings.inventoryCostFlow);
+  const r = toTransaction(kind, { ...kindSpec(kind).defaults, ...values }, nextTransactionId(doc), ctx);
   if (!r.ok) throw new Error(`form ${kind}: ${r.errors.map((e) => e.message).join('; ')}`);
   return r.tx;
 }
@@ -362,6 +366,31 @@ let TIER1: LabDocument = withTax(SAMPLE_BUSINESS_DOCUMENT);
   TIER1 = add(TIER1, 'reissueTreasuryShares', { cost: 4000, proceeds: 2500 });
 }
 
+// Phase 5E.3: a document that uses every Tier 2 kind and every new optional field, built through the form layer
+// on the taxed simple company (no opening inventory, so it may track inventory by units).
+let TIER2: LabDocument = withTax(SIMPLE_DOCUMENT);
+{
+  TIER2 = add(TIER2, 'purchaseInventory', { cost: 1000, units: 100, payment: 'cash' });                   // t1
+  TIER2 = add(TIER2, 'purchaseInventory', { cost: 1200, units: 100, payment: 'account' });                // t2
+  TIER2 = add(TIER2, 'sale', { price: 3000, units: 150, payment: 'credit' });                             // t3
+  TIER2 = add(TIER2, 'returnSale', { saleId: 't3', units: 10, refund: 0 });                               // t4
+  TIER2 = add(TIER2, 'collectReceivable', { amount: 2000, discount: 40 });                                // t5
+  TIER2 = add(TIER2, 'sale', { price: 600, units: 20, payment: 'cash' });                                 // t6
+  TIER2 = add(TIER2, 'returnSale', { saleId: 't6', units: 5, refund: 150 });                              // t7
+  TIER2 = add(TIER2, 'writeDownInventory', { netRealizableValuePerUnit: 5 });                             // t8
+  TIER2 = add(TIER2, 'purchaseEquipment', { cost: 36000, salvage: 6000, usefulLifeYears: 5, method: 'decliningBalance', payment: 'cash' }); // t9
+  TIER2 = add(TIER2, 'depreciate', { assetId: 't9', months: 12 });                                        // t10
+  TIER2 = add(TIER2, 'purchaseEquipment', { cost: 10000, salvage: 1000, usefulLifeYears: 3, method: 'unitsOfProduction', totalUnits: 30000, payment: 'cash' }); // t11
+  TIER2 = add(TIER2, 'depreciate', { assetId: 't11', months: 12, units: 6000 });                          // t12
+  TIER2 = add(TIER2, 'changeEstimate', { assetId: 't11', remainingUnits: 20000, salvage: 500 });          // t13
+  TIER2 = add(TIER2, 'testImpairment', { assetId: 't9', undiscountedCashFlows: 40000, fairValue: 20000 }); // t14: recoverable
+  TIER2 = add(TIER2, 'testImpairment', { assetId: 't9', undiscountedCashFlows: 15000, fairValue: 12000 }); // t15: loss 9,600
+  TIER2 = add(TIER2, 'purchaseLand', { cost: 20000, payment: 'credit', loanClassification: 'noncurrent', loanRate: 0.06 }); // t16
+  TIER2 = add(TIER2, 'purchaseIntangible', { cost: 12000, usefulLifeYears: 4 });                         // t17
+  TIER2 = add(TIER2, 'amortize', { intangibleId: 't17', months: 6 });                                    // t18
+  TIER2 = add(TIER2, 'changeEstimate', { assetId: 't17', remainingLifeMonths: 24 });                     // t19
+}
+
 // ------------------------------------------------------------------
 console.log('G  persistence');
 h.section('G  persistence');
@@ -408,7 +437,13 @@ let RICH: LabDocument = withTax(SAMPLE_BUSINESS_DOCUMENT);
   }
   // 5E.2: was TRANSACTION_KINDS (19 kinds then); the 14 Tier 1 kinds are covered by the TIER1 fixture below.
   say('the persistence fixture uses all 19 version 1 transaction kinds', V1_TRANSACTION_KINDS.every((k) => kindsUsed.has(k)) && RICH.transactions.length === 20);
-  say('the Tier 1 fixture uses all 14 Tier 1 kinds, and the two fixtures cover all 33', TRANSACTION_KINDS.every((k) => kindsUsed.has(k) || TIER1.transactions.some((t) => t.kind === k)) && TRANSACTION_KINDS.length === 33);
+  // 5E.3: was TRANSACTION_KINDS (33 kinds then) and TRANSACTION_KINDS.length === 33; the 7 Tier 2 kinds are covered by TIER2.
+  say('the Tier 1 fixture uses all 14 Tier 1 kinds, and the two fixtures cover all 33 schema 2 kinds', V2_TRANSACTION_KINDS.every((k) => kindsUsed.has(k) || TIER1.transactions.some((t) => t.kind === k)) && V2_TRANSACTION_KINDS.length === 33);
+  say('the Tier 2 fixture uses all 7 Tier 2 kinds, so the three fixtures cover all 40', TRANSACTION_KINDS.length === 40 && TRANSACTION_KINDS.every((k) => kindsUsed.has(k) || [...TIER1.transactions, ...TIER2.transactions].some((t) => t.kind === k)));
+  const round3 = reviveLabDocument(JSON.parse(JSON.stringify(TIER2)));
+  say('the Tier 2 document survives JSON and strict revival exactly, and replays to the identical report', !!round3 && json(round3) === json(TIER2) && json(runOf(round3).final.report) === json(runOf(TIER2).final.report));
+  say('schema 1 and schema 2 readers refuse the Tier 2 document rather than misreading it', reviveLabDocument(JSON.parse(JSON.stringify(TIER2)), 1) === null && reviveLabDocument(JSON.parse(JSON.stringify(TIER2)), 2) === null);
+  say('a schema 2 reader still accepts the Tier 1 document unchanged', json(reviveLabDocument(JSON.parse(JSON.stringify(TIER1)), 2)) === json(TIER1));
   const round1 = reviveLabDocument(JSON.parse(JSON.stringify(TIER1)));
   say('the Tier 1 document survives JSON and strict revival exactly, and replays to the identical report', !!round1 && json(round1) === json(TIER1) && json(runOf(round1).final.report) === json(runOf(TIER1).final.report));
   say('a version 1 reader refuses the Tier 1 document rather than misreading it', reviveLabDocument(JSON.parse(JSON.stringify(TIER1)), 1) === null);
@@ -548,7 +583,15 @@ h.section('I  forms');
   }
   // 5E.2: was RICH only, 19 of 19; TIER1 adds 17.
   say('every non-manual transaction in both fixtures survives form values and back exactly (36 of 36)', roundTrips === 36);
-  say('every engine kind has a form, with a label and a plain-language summary', TRANSACTION_KINDS.every((k) => { const s = kindSpec(k); return s.label.length > 0 && s.summary.length > 10; }) && KIND_SPECS.length === 33); // 5E.2: was 19
+  // 5E.3: the Tier 2 fixture, converted back with the business as it stood before each transaction.
+  let roundTrips2 = 0;
+  TIER2.transactions.forEach((t, k) => {
+    const prev = { ...TIER2, transactions: TIER2.transactions.slice(0, k) };
+    const back = toTransaction(t.kind, fromTransaction(t), t.id, formContext(runOf(prev).final.report, prev.settings.inventoryCostFlow));
+    if (back.ok && json(back.tx) === json(t)) roundTrips2++;
+  });
+  say('every Tier 2 transaction survives form values and back exactly (19 of 19)', roundTrips2 === 19 && TIER2.transactions.length === 19);
+  say('every engine kind has a form, with a label and a plain-language summary', TRANSACTION_KINDS.every((k) => { const s = kindSpec(k); return s.label.length > 0 && s.summary.length > 10; }) && KIND_SPECS.length === 40); // 5E.2: was 19; 5E.3: was 33
   say('only the manual journal entry is marked advanced', KIND_SPECS.filter((k) => k.advanced).map((k) => k.kind).join() === 'journal');
 
   const m1 = manualToTransaction('j', '', [{ account: 'cash', side: 'debit', amount: 10, cashFlow: '' }, { account: 'revenue', side: 'credit', amount: 10, cashFlow: '' }]);
@@ -739,7 +782,8 @@ h.section('M  rendered screen');
   say('statement figures come straight from the report: NI 6,000.00, cash now 109,800.00, gross profit 30,000.00',
     html.includes('>6,000.00<') && html.includes('109,800.00') && html.includes('>30,000.00<'));
   // 5E.2: was "12 of 12 checks hold".
-  say('"15 of 15 checks hold" is shown, from the engine\'s invariants', html.includes('15 of 15 checks hold'));
+  // 5E.3: was "15 of 15 checks hold".
+  say('"18 of 18 checks hold" is shown, from the engine\'s invariants', html.includes('18 of 18 checks hold'));
   say('the latest transaction is selected with its change column', html.includes('Change<br/>from #16') && html.includes('#16 Pay income tax: $1,200.00'));
   say('the cash flow ties are shown as checks that hold', html.includes('equals cash on the balance sheet') && html.includes('is the same by the indirect'));
   say('unpaid dividends are disclosed apart from financing cash flows', html.includes('Dividends declared this year 4,000.00: paid in cash 2,500.00, still owed 1,500.00'));
@@ -775,7 +819,7 @@ h.section('M  rendered screen');
   say('each transaction has labelled edit, move and delete buttons; the ends cannot move further', hist.includes('aria-label="Edit #1"') && hist.includes('aria-label="Delete #16"') && /disabled="" aria-label="Move #1 earlier"/.test(hist) && /disabled="" aria-label="Move #16 later"/.test(hist));
 
   const formHtml = renderToStaticMarkup(createElement(TransactionForm, { doc: SIMPLE_DOCUMENT, report: runOf(SIMPLE_DOCUMENT).final.report, editing: null, nextId: 't1', onSubmit: () => null, onCancelEdit: () => {}, advanced: false, onAdvanced: () => {} }));
-  say('the form groups every non-advanced kind, without the manual entry unless Advanced is on', (formHtml.match(/<option value=/g) ?? []).length === 32 && !formHtml.includes('value="journal"') && (formHtml.match(/<optgroup/g) ?? []).length === 9); // 5E.2: was 18 options, 6 groups
+  say('the form groups every non-advanced kind, without the manual entry unless Advanced is on', (formHtml.match(/<option value=/g) ?? []).length === 39 && !formHtml.includes('value="journal"') && (formHtml.match(/<optgroup/g) ?? []).length === 10); // 5E.2: was 18 options, 6 groups; 5E.3: was 32 options, 9 groups
   const formAdv = renderToStaticMarkup(createElement(TransactionForm, { doc: SIMPLE_DOCUMENT, report: runOf(SIMPLE_DOCUMENT).final.report, editing: null, nextId: 't1', onSubmit: () => null, onCancelEdit: () => {}, advanced: true, onAdvanced: () => {} }));
   say('with Advanced on, the manual journal entry is offered', formAdv.includes('value="journal"'));
   say('every input and select in the form sits inside a label', !/<(input|select)(?![^>]*aria-label)[^>]*>/.test(formHtml.replace(/<label[\s\S]*?<\/label>/g, '')));
@@ -811,13 +855,14 @@ h.section('O  explanations');
   };
   say('every transaction kind maps to one of the Lab ideas', TRANSACTION_KINDS.every((k) => (LAB_CONCEPTS as readonly string[]).includes(conceptFor(k))));
   // 5E.2: was eleven (11); deferred revenue, credit losses, disposals and treasury stock added.
-  say('the fifteen topics each have their own idea, with the six fields filled in',
-    LAB_CONCEPTS.length === 15 && new Set(LAB_CONCEPTS.map((i) => CONCEPTS[i].label)).size === 15
+  // 5E.3: was fifteen (15); inventory costing, returns, depreciation methods and impairment added.
+  say('the nineteen topics each have their own idea, with the six fields filled in',
+    LAB_CONCEPTS.length === 19 && new Set(LAB_CONCEPTS.map((i) => CONCEPTS[i].label)).size === 19
     && LAB_CONCEPTS.every((i) => ['measures', 'calculation', 'highLow', 'limitations', 'assumptions', 'notNormalWhen'].every((f) => (CONCEPTS[i] as unknown as Record<string, string>)[f].length > 20)));
 
   let allKinds = true, cashTruth = true, noncashWords = true, niTruth = true, clean = true, taxNote = true;
   const seen = new Set<string>();
-  for (const doc of [RICH, JOURNEY, TIER1]) {
+  for (const doc of [RICH, JOURNEY, TIER1, TIER2]) { // 5E.3: TIER2 added
     for (let k = 1; k <= doc.transactions.length; k++) {
       const { delta, rec, e } = explainStep(doc, k);
       const all = textOf(e);
@@ -834,7 +879,7 @@ h.section('O  explanations');
       if (e.status !== 'explained' || !e.parts.some((p) => p.kind === 'matters') || !e.parts.some((p) => p.kind === 'driver')) allKinds = false;
     }
   }
-  say('all 33 kinds are explained with what changed, what drove it and why it matters', allKinds && TRANSACTION_KINDS.every((k) => seen.has(k)), [...TRANSACTION_KINDS].filter((k) => !seen.has(k)).join());
+  say('all 40 kinds are explained with what changed, what drove it and why it matters (5E.3: was 33)', allKinds && TRANSACTION_KINDS.every((k) => seen.has(k)), [...TRANSACTION_KINDS].filter((k) => !seen.has(k)).join());
   say('the cash figure quoted equals the step’s own journal cash lines', cashTruth);
   say('no noncash step is described as bringing in cash', noncashWords);
   say('the net income change quoted is the engine’s', niTruth);
@@ -849,8 +894,8 @@ h.section('O  explanations');
 
   const broke = add(SIMPLE_DOCUMENT, 'payOperatingExpense', { amount: 150000 });
   const br = textOf(explainStep(broke, 1).e);
-  say('distress is named apart from inconsistency: negative cash, equity and loss, all 15 checks hold (5E.2: was 12)',
-    br.includes('Financial distress is not an accounting error') && br.includes('cash is −$50,000.00') && br.includes('a loss of $150,000.00') && br.includes('all 15 checks still hold'));
+  say('distress is named apart from inconsistency: negative cash, equity and loss, all 18 checks hold (5E.2: was 12; 5E.3: was 15)',
+    br.includes('Financial distress is not an accounting error') && br.includes('cash is −$50,000.00') && br.includes('a loss of $150,000.00') && br.includes('all 18 checks still hold'));
   const real = runOf(SIMPLE_DOCUMENT).final.report;
   const faked = { ...real, invariants: real.invariants.map((i, k) => (k === 0 ? { ...i, ok: false } : i)) };
   say('a failing check is called an inconsistency in the books', textOf(explainReconciliation(faked)).includes('inconsistency in the books'));
@@ -863,7 +908,7 @@ h.section('O  explanations');
   say('the Lab explainers post, replay and total nothing', !/\b(postTransaction|replay|buildReport|applyEntries)\b/.test(src) && !/\.reduce\(/.test(src));
 
   const panel = renderToStaticMarkup(createElement(ConceptsPanel));
-  say('the Concepts tab offers fifteen ideas, all closed (5E.2: was eleven)', (panel.match(/aria-expanded="false"/g) ?? []).length === 15 && !panel.includes('aria-expanded="true"') && !panel.includes(CONCEPTS.labCapex.limitations));
+  say('the Concepts tab offers nineteen ideas, all closed (5E.2: was eleven; 5E.3: was fifteen)', (panel.match(/aria-expanded="false"/g) ?? []).length === 19 && !panel.includes('aria-expanded="true"') && !panel.includes(CONCEPTS.labCapex.limitations));
   const run = runOf(JOURNEY);
   const change = renderToStaticMarkup(createElement(ChangeSummary, { doc: JOURNEY, step: 8, record: run.history[7], delta: changes(stateAt(run, 7).report, stateAt(run, 8).report), latest: false, onLatest: () => {}, report: stateAt(run, 8).report }));
   say('the change summary offers "Why did it change?" closed, with no explanation shown unasked', change.includes('Why did it change?') && !change.includes('Why it matters'));
@@ -948,8 +993,10 @@ h.section('Q  persistence v2 and migration');
   const rich = JSON.parse(JSON.stringify(RICH)) as LabDocument;
   const same = (a: LabDocument, b: LabDocument) => json(a) === json(b) && json(legacyProjection(runOf(a).final.report)) === json(legacyProjection(runOf(b).final.report));
 
-  say('schema 2 has its own keys; the schema 1 keys are the ones Phases 5C–5E.1 wrote',
-    K.document === 'spire:accounting.lab.v2' && K.scenarios === 'spire:accounting.scenarios.v2' && K.v1Document === STORAGE_KEYS.accountingLab && K.v1Scenarios === STORAGE_KEYS.accountingScenarios && LAB_SCHEMA_VERSION === 2);
+  // 5E.3: was "schema 2 has its own keys": K.document === 'spire:accounting.lab.v2', K.scenarios === '…scenarios.v2', LAB_SCHEMA_VERSION === 2.
+  say('schema 3 has its own keys; the schema 2 keys are the ones Phase 5E.2 wrote; the schema 1 keys the ones Phases 5C–5E.1 wrote',
+    K.document === 'spire:accounting.lab.v3' && K.scenarios === 'spire:accounting.scenarios.v3' && K.v2Document === 'spire:accounting.lab.v2' && K.v2Scenarios === 'spire:accounting.scenarios.v2'
+    && K.v1Document === STORAGE_KEYS.accountingLab && K.v1Scenarios === STORAGE_KEYS.accountingScenarios && LAB_SCHEMA_VERSION === 3);
 
   const empty = new Mem();
   const e0 = loadLabDocument(empty, DEFAULT_LAB_DOCUMENT);
@@ -964,9 +1011,10 @@ h.section('Q  persistence v2 and migration');
   say('migration keeps the original schema 1 text untouched and copies it once to the backup key',
     st.getItem(K.v1Document) === original && st.getItem(K.v1DocumentBackup) === original);
   const written = JSON.parse(st.getItem(K.document) ?? 'null');
-  say('the migrated document is written once under the schema 2 key, labelled schema 2', written?.labSchema === 2 && json(written.data) === json(m1.doc));
+  // 5E.3: was "…under the schema 2 key, labelled schema 2" (labSchema === 2) and "reloading reads schema 2" (source 'v2').
+  say('the migrated document is written once under the current (schema 3) key, labelled schema 3', written?.labSchema === 3 && json(written.data) === json(m1.doc));
   const m2 = loadLabDocument(st, DEFAULT_LAB_DOCUMENT);
-  say('reloading reads schema 2 directly and gives the identical document', m2.source === 'v2' && same(m2.doc, RICH));
+  say('reloading reads schema 3 directly and gives the identical document', m2.source === 'v3' && same(m2.doc, RICH));
   // Repeated migration: the v2 copy lost, and the v1 key since rewritten by an older version.
   st.removeItem(K.document);
   st.m.set(K.v1Document, v1Text(SAMPLE_BUSINESS_DOCUMENT));
@@ -1044,7 +1092,7 @@ h.section('Q  persistence v2 and migration');
   const u3 = loadLabDocument(twice, DEFAULT_LAB_DOCUMENT);
   say('an earlier set-aside copy is never replaced: saving pauses instead', !u3.canSave && twice.getItem(K.unreadableDocument) === 'an earlier unreadable copy' && twice.getItem(K.document) === '{"labSchema":2,"data":42}');
   const wrongSchema = new Mem();
-  wrongSchema.m.set(K.document, JSON.stringify({ labSchema: 3, data: rich }));
+  wrongSchema.m.set(K.document, JSON.stringify({ labSchema: 4, data: rich })); // 5E.3: was labSchema 3, now the current schema
   say('a payload labelled with a schema this version does not know is set aside, not guessed at', loadLabDocument(wrongSchema, DEFAULT_LAB_DOCUMENT).source === 'unreadable');
   const oldBad = new Mem();
   const tamperedV1 = v1Text({ ...rich, transactions: [{ id: 'a', kind: 'collectReceivable', amount: 99999999 }] });
@@ -1082,12 +1130,13 @@ h.section('Q  persistence v2 and migration');
   const scText = v1Text([v1Scenario('a', 'Year one', rich), v1Scenario('b', 'Broken', tamperedState), v1Scenario('c', 'Simple', SIMPLE_DOCUMENT)]);
   sc.m.set(K.v1Scenarios, scText);
   const s1 = loadLabScenarios(sc);
-  say('schema 1 scenarios are migrated: valid ones kept as schema 2 with identical states, the broken one counted',
-    s1.source === 'migrated' && s1.scenarios.map((x) => x.id).join() === 'a,c' && s1.dropped === 1 && s1.scenarios.every((x) => x.schemaVersion === 2) && same(s1.scenarios[0].state, RICH));
-  say('the scenario list is backed up once and written under its schema 2 key; the schema 1 key is untouched',
-    sc.getItem(K.v1ScenariosBackup) === scText && sc.getItem(K.v1Scenarios) === scText && JSON.parse(sc.getItem(K.scenarios) ?? '{}').labSchema === 2);
+  // 5E.3: were "…kept as schema 2" (schemaVersion === 2), "…its schema 2 key" (labSchema === 2), "reloading … reads schema 2" (source 'v2').
+  say('schema 1 scenarios are migrated: valid ones kept as schema 3 with identical states, the broken one counted',
+    s1.source === 'migrated' && s1.scenarios.map((x) => x.id).join() === 'a,c' && s1.dropped === 1 && s1.scenarios.every((x) => x.schemaVersion === 3) && same(s1.scenarios[0].state, RICH));
+  say('the scenario list is backed up once and written under its schema 3 key; the schema 1 key is untouched',
+    sc.getItem(K.v1ScenariosBackup) === scText && sc.getItem(K.v1Scenarios) === scText && JSON.parse(sc.getItem(K.scenarios) ?? '{}').labSchema === 3);
   const s2 = loadLabScenarios(sc);
-  say('reloading the scenarios reads schema 2 and gives the same list', s2.source === 'v2' && json(s2.scenarios) === json(s1.scenarios));
+  say('reloading the scenarios reads schema 3 and gives the same list', s2.source === 'v3' && json(s2.scenarios) === json(s1.scenarios));
   const mixed = reviveScenarios([{ ...v1Scenario('x', 'Old', rich) }, { id: 'y', name: 'New', module: 'accountingLab', schemaVersion: 2, savedAt: 1, state: rich }]);
   say('a schema 2 list may hold scenarios saved as schema 1; both load', mixed.scenarios.length === 2 && mixed.dropped === 0);
   say('a schema 1 list cannot hold a schema 2 scenario', reviveScenarios([{ id: 'y', name: 'New', module: 'accountingLab', schemaVersion: 2, savedAt: 1, state: rich }], 1).dropped === 1);
@@ -1140,8 +1189,27 @@ h.section('R  templates and Tier 1 experience (5E.2)');
   const tp2 = runOf(add(add(tpl('tidepoolSoftware'), 'recognizeDeferred', { contractId: 'Annual plans', months: 8 }), 'recognizeDeferred', { contractId: 'Team plan', months: 3 })).final.report;
   say('Tidepool: providing all the prepaid service recognises 60,000 of revenue with no cash, leaving no deferred revenue', tp2.balances.revenue === usd(60000) && tp2.balances.deferredRevenue === 0 && tp2.cashFlow.netChange === 0 && allOk(tp2));
   say('templates hold no transactions of a later phase and need nothing the Lab lacks (they revive under schema 2)', BUSINESS_TEMPLATES.every((t) => !!reviveLabDocument(JSON.parse(JSON.stringify(t.document)))));
-  say('a version 1 reader takes Lantern Books (version 1 accounts only) and refuses the two that use Tier 1 accounts',
-    !!reviveLabDocument(JSON.parse(JSON.stringify(tpl('lanternBooks'))), 1) && reviveLabDocument(JSON.parse(JSON.stringify(tpl('ridgelineConsulting'))), 1) === null && reviveLabDocument(JSON.parse(JSON.stringify(tpl('tidepoolSoftware'))), 1) === null);
+  // 5E.3: was "a version 1 reader takes Lantern Books (version 1 accounts only) and refuses the two that use Tier 1
+  // accounts" (!!reviveLabDocument(lanternBooks, 1)); Lantern Books now holds cost layers, which only schema 3 can hold.
+  say('version 1 and 2 readers refuse Lantern Books (cost layers) rather than misread it as stated cost; a version 1 reader refuses the two that use Tier 1 accounts',
+    reviveLabDocument(JSON.parse(JSON.stringify(tpl('lanternBooks'))), 1) === null && reviveLabDocument(JSON.parse(JSON.stringify(tpl('lanternBooks'))), 2) === null
+    && reviveLabDocument(JSON.parse(JSON.stringify(tpl('ridgelineConsulting'))), 1) === null && reviveLabDocument(JSON.parse(JSON.stringify(tpl('tidepoolSoftware'))), 1) === null);
+  {
+    // Phase 5E.3: Lantern Books by units. Selling 3,000 books for 60,000 on credit takes 2,500 at 10 and 500 at 14 under
+    // FIFO (25,000 + 7,000 = 32,000), 2,500 at 14 and 500 at 10 under LIFO (35,000 + 5,000 = 40,000), and 3,000 at 12 under
+    // moving average (36,000). Cost of goods + ending inventory = 60,000 under each; cash is the same under each.
+    const sold = (flow: 'fifo' | 'lifo' | 'movingAverage') => {
+      const d0 = tpl('lanternBooks');
+      return runOf(add({ ...d0, settings: { ...d0.settings, inventoryCostFlow: flow } }, 'sale', { price: 60000, units: 3000, payment: 'credit' })).final.report;
+    };
+    const [f, l, m] = [sold('fifo'), sold('lifo'), sold('movingAverage')];
+    say('Lantern Books by units: cost of goods 32,000 (FIFO), 40,000 (LIFO), 36,000 (moving average); each plus ending inventory is 60,000',
+      f.balances.costOfGoodsSold === usd(32000) && l.balances.costOfGoodsSold === usd(40000) && m.balances.costOfGoodsSold === usd(36000)
+      && [f, l, m].every((r) => r.balances.costOfGoodsSold + r.balances.inventory === usd(60000) && allOk(r)));
+    // Tax is off in Lantern Books, so these are pre-tax cash flows (ROADMAP 5E.3 acceptance).
+    const cashView = (r: Report) => json([r.cashFlow.operatingDirect, r.cashFlow.investing, r.cashFlow.financing, r.cashFlow.operatingIndirect.total, r.cashFlow.netChange, r.balances.cash]);
+    say('…and the direct cash flow lines, investing, financing, operating total, net change and cash are identical under the three', cashView(f) === cashView(l) && cashView(f) === cashView(m));
+  }
   say('the templates are described as illustrative, not benchmarks, with no score, level or progress', TEMPLATE_NOTE.includes('not industry benchmarks')
     && BUSINESS_TEMPLATES.every((t) => ![t.kind, t.invites, ...t.assumptions].some((x) => /\b(score|level|progress|lesson|unlock|complete)\b/i.test(x))));
   say('the ratable recognition assumption is tied to the modelled plans, not stated as a universal rule', tpl('tidepoolSoftware') && BUSINESS_TEMPLATES[2].assumptions.some((a) => a.includes('not a rule for every contract')));

@@ -14,7 +14,7 @@ import { NumericInput } from '../NumericInput';
 import { fractionBetween, nonNegative, anySign, type Validator } from '../../lib/numberInput';
 import { account, openingImbalance, validateOpening, withBalancingEquity, type AccountId, type OpeningPosition } from '../../lib/accounting';
 import {
-  BUSINESS_TEMPLATES, MORE_TYPED_ACCOUNTS, SAMPLE_BUSINESS_DOCUMENT, SIMPLE_DOCUMENT, TEMPLATE_NOTE, TYPED_ACCOUNTS, draftFromOpening, draftUsesMoreAccounts,
+  BUSINESS_TEMPLATES, MORE_TYPED_ACCOUNTS, SAMPLE_BUSINESS_DOCUMENT, SIMPLE_DOCUMENT, TEMPLATE_NOTE, TYPED_ACCOUNTS, draftFromOpening, draftUsesLayers, draftUsesMoreAccounts,
   fmtCents, fmtMoney, openingFromDraft, replacesBusiness,
   type LabDocument, type OpeningDraft,
 } from '../../lib/accountingLab';
@@ -116,7 +116,7 @@ export function OpeningEditor({ doc, onApply, onLoadSample }: Props) {
 
       <h3 className="al-h3">Balances</h3>
       <div className="al-opening-grid">
-        {TYPED_ACCOUNTS.map((a) => (
+        {TYPED_ACCOUNTS.filter((a) => a !== 'inventory' || !draftUsesLayers(draft)).map((a) => (
           <label key={a} className="al-field">
             <span className="al-label">{account(a).name}</span>
             <NumericInput className="al-input tabular" value={draft.balances[a] ?? null} onCommit={(v) => setBal(a, v)} allowEmpty
@@ -124,7 +124,7 @@ export function OpeningEditor({ doc, onApply, onLoadSample }: Props) {
           </label>
         ))}
       </div>
-      <p className="al-help">Equipment, notes payable, interest payable, prepaid expenses and dividends payable come from the records below, so their balances always have something behind them.</p>
+      <p className="al-help">Equipment, notes payable, interest payable, prepaid expenses and dividends payable come from the records below, so their balances always have something behind them.{draftUsesLayers(draft) ? ' Inventory is the total of its cost layers, under More accounts.' : ''}</p>
 
       <RecordList title="Equipment" add={() => patch({ assets: [...draft.assets, { id: `Equipment ${draft.assets.length + 1}`, cost: 0, accumulatedDepreciation: 0, salvage: 0, remainingLifeMonths: 60 }] })}
         rows={draft.assets} remove={(i) => patch({ assets: draft.assets.filter((_, j) => j !== i) })}
@@ -175,7 +175,7 @@ export function OpeningEditor({ doc, onApply, onLoadSample }: Props) {
           <h3 className="al-h3">More accounts</h3>
           <button type="button" className="al-btn al-btn--small" aria-expanded={moreOpen} aria-controls="al-opening-more" onClick={() => setMoreOpen((o) => !o)}>{moreOpen ? 'Hide' : 'Show'}</button>
         </div>
-        {!moreOpen && <p className="al-help">Credit losses, wages owed, service paid for in advance, customer deposits and treasury stock.</p>}
+        {!moreOpen && <p className="al-help">Credit losses, wages owed, service paid for in advance, customer deposits, treasury stock, inventory cost layers, land and intangible assets.</p>}
         {moreOpen && (
           <div id="al-opening-more" className="al-opening-more">
             <div className="al-opening-grid">
@@ -206,6 +206,38 @@ export function OpeningEditor({ doc, onApply, onLoadSample }: Props) {
                 return <>
                   <Txt label="Name" value={x.id} onChange={(id) => up({ id })} />
                   <Num label="Held" value={x.unapplied} onCommit={(unapplied) => up({ unapplied })} />
+                </>;
+              }} />
+            {/* Phase 5E.3. */}
+            <RecordList title="Inventory by units (cost layers)" add={() => patch({ inventoryLayers: [...(draft.inventoryLayers ?? []), { id: `Layer ${(draft.inventoryLayers ?? []).length + 1}`, units: 1, cost: 0 }] })}
+              rows={draft.inventoryLayers ?? []} remove={(i) => patch({ inventoryLayers: (draft.inventoryLayers ?? []).filter((_, j) => j !== i) })}
+              render={(x, i) => {
+                const up = (q: Partial<typeof x>) => patch({ inventoryLayers: (draft.inventoryLayers ?? []).map((y, j) => (j === i ? { ...y, ...q } : y)) });
+                return <>
+                  <Txt label="Name" value={x.id} onChange={(id) => up({ id })} />
+                  <Num label="Units" value={x.units} onCommit={(units) => up({ units })} validate={whole(1, 1_000_000_000)} numeric />
+                  <Num label="Total cost" value={x.cost} onCommit={(cost) => up({ cost })} />
+                </>;
+              }} />
+            {draftUsesLayers(draft) && <p className="al-help">With cost layers, inventory is tracked by units: each sale must give units, and its cost comes from the layers by the cost flow policy. List the oldest layer first.</p>}
+            <RecordList title="Land" add={() => patch({ land: [...(draft.land ?? []), { id: `Land ${(draft.land ?? []).length + 1}`, cost: 0 }] })}
+              rows={draft.land ?? []} remove={(i) => patch({ land: (draft.land ?? []).filter((_, j) => j !== i) })}
+              render={(x, i) => {
+                const up = (q: Partial<typeof x>) => patch({ land: (draft.land ?? []).map((y, j) => (j === i ? { ...y, ...q } : y)) });
+                return <>
+                  <Txt label="Name" value={x.id} onChange={(id) => up({ id })} />
+                  <Num label="Cost" value={x.cost} onCommit={(cost) => up({ cost })} />
+                </>;
+              }} />
+            <RecordList title="Intangible assets (purchased, limited life)" add={() => patch({ intangibles: [...(draft.intangibles ?? []), { id: `Intangible ${(draft.intangibles ?? []).length + 1}`, cost: 0, accumulatedAmortization: 0, remainingLifeMonths: 36 }] })}
+              rows={draft.intangibles ?? []} remove={(i) => patch({ intangibles: (draft.intangibles ?? []).filter((_, j) => j !== i) })}
+              render={(x, i) => {
+                const up = (q: Partial<typeof x>) => patch({ intangibles: (draft.intangibles ?? []).map((y, j) => (j === i ? { ...y, ...q } : y)) });
+                return <>
+                  <Txt label="Name" value={x.id} onChange={(id) => up({ id })} />
+                  <Num label="Cost" value={x.cost} onCommit={(cost) => up({ cost })} />
+                  <Num label="Accumulated amortization" value={x.accumulatedAmortization} onCommit={(accumulatedAmortization) => up({ accumulatedAmortization })} />
+                  <Num label="Life left (months)" value={x.remainingLifeMonths} onCommit={(remainingLifeMonths) => up({ remainingLifeMonths })} validate={whole(0, 1200)} numeric />
                 </>;
               }} />
           </div>

@@ -19,7 +19,7 @@
 // and redo history lives there too, in memory.
 // ============================================================
 import { useMemo, useState, type KeyboardEvent } from 'react';
-import { stateAt, type OpeningPosition, type Transaction, type TransactionKind } from '../lib/accounting';
+import { stateAt, type CostFlow, type OpeningPosition, type Transaction, type TransactionKind } from '../lib/accounting';
 import {
   addTransaction, changeOpening, changeSettings, changes, commit, fmtCents, loadScenario, moveTransaction,
   nextTransactionId, redo, refusalMessages, removeTransaction, replaceTransaction, resetTransactions, runOf,
@@ -120,7 +120,15 @@ export function AccountingLab({ session, onSession, scenarios, onScenarios, drop
   const move = (from: number, to: number) => act(moveTransaction(doc, from, to), null, `#${from + 1} cannot move there`, () => { setSelected(to + 1); setEditing(null); });
 
   function setTax(enabled: boolean, rate: number) {
-    act(changeSettings(doc, { incomeTax: { enabled, rate } }), null, enabled === tax.enabled ? 'The tax rate cannot change' : `Income tax cannot be turned ${enabled ? 'on' : 'off'}`);
+    // 5E.3: the other settings (the cost flow) are kept; was changeSettings(doc, { incomeTax: { enabled, rate } }).
+    act(changeSettings(doc, { ...doc.settings, incomeTax: { enabled, rate } }), null, enabled === tax.enabled ? 'The tax rate cannot change' : `Income tax cannot be turned ${enabled ? 'on' : 'off'}`);
+  }
+
+  /** Phase 5E.3: the inventory cost flow, a policy of the whole document. */
+  function setCostFlow(flow: CostFlow): boolean {
+    const res = changeSettings(doc, { ...doc.settings, inventoryCostFlow: flow });
+    act(res, null, 'The cost flow cannot change');
+    return res.ok;
   }
 
   function reset() {
@@ -310,7 +318,7 @@ export function AccountingLab({ session, onSession, scenarios, onScenarios, drop
               {tab === 'records' && <RecordsPanel report={after} doc={doc} />}
               {tab === 'checks' && <ChecksPanel report={after} />}
               {tab === 'concepts' && <ConceptsPanel />}
-              {tab === 'assumptions' && <AssumptionsPanel doc={doc} />}
+              {tab === 'assumptions' && <AssumptionsPanel doc={doc} report={run.final.report} onCostFlow={setCostFlow} />}
               {tab === 'opening' && <OpeningEditor doc={doc} onApply={applyOpening} onLoadSample={loadSample} />}
             </div>
           </section>

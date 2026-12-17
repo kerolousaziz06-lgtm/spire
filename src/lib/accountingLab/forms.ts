@@ -11,16 +11,47 @@
 // This file only checks that each field has been filled with the right
 // kind of value. Whether the transaction is allowed (enough inventory,
 // a loan that exists, months left) is the engine's decision alone.
+//
+// Phase 5E.3: some fields depend on the business (FormContext): units
+// appear when the business tracks inventory by units (or has not decided
+// yet), a stated cost of goods when it does not; units produced for
+// equipment depreciated by units of production; replacement cost and
+// normal profit only under LIFO.
 // ============================================================
 import {
-  ACCOUNTS, CASH_FLOW_LINES, fromCents, toCents,
-  type AccountId, type CashFlowLineId, type JournalLine, type Side, type Transaction, type TransactionKind,
+  ACCOUNTS, CASH_FLOW_LINES, fromCents, toCents, MAX_UNITS,
+  type AccountId, type CashFlowLineId, type CostFlow, type JournalLine, type Report, type Side, type Transaction, type TransactionKind,
 } from '../accounting';
 
 export type FieldValue = number | string | null;
 export type FormValues = Record<string, FieldValue>;
-export type RecordType = 'asset' | 'loan' | 'prepaid' | 'dividend' | 'contract' | 'deposit';
-export type FieldKind = 'money' | 'months' | 'years' | 'rate' | 'choice' | 'record';
+export type RecordType = 'asset' | 'loan' | 'prepaid' | 'dividend' | 'contract' | 'deposit' | 'sale' | 'longLived' | 'intangible';
+export type FieldKind = 'money' | 'months' | 'years' | 'rate' | 'choice' | 'record' | 'units';
+
+/** Phase 5E.3: when a field applies, given the business (see isShown). */
+export type ShowRule = 'unitsInventory' | 'statedInventory' | 'lifo' | 'unitsAsset' | 'timeAsset' | 'equipmentAsset';
+
+/** What the forms need to know about the business. */
+export interface FormContext {
+  /** How the business tracks inventory: by units in cost layers, at a stated cost, or not decided yet. */
+  inventory: 'cost' | 'units' | null;
+  costFlow: CostFlow;
+  /** Equipment depreciated by units of production. */
+  unitsAssets: ReadonlySet<string>;
+  intangibles: ReadonlySet<string>;
+}
+
+export const DEFAULT_FORM_CONTEXT: FormContext = Object.freeze({ inventory: null, costFlow: 'fifo', unitsAssets: new Set<string>(), intangibles: new Set<string>() });
+
+export function formContext(r: Report, costFlow: CostFlow | undefined): FormContext {
+  const s = r.subledgers;
+  return {
+    inventory: s.inventory.mode,
+    costFlow: costFlow ?? 'fifo',
+    unitsAssets: new Set(s.assets.filter((a) => a.method === 'unitsOfProduction').map((a) => a.id)),
+    intangibles: new Set(s.intangibles.map((a) => a.id)),
+  };
+}
 
 export interface FieldSpec {
   key: string;
@@ -37,6 +68,8 @@ export interface FieldSpec {
   optional?: boolean;
   /** Shown only when the business has this balance (or the field already holds a value). */
   onlyWith?: 'allowance';
+  /** Phase 5E.3: shown only when this rule holds for the business. */
+  show?: ShowRule;
 }
 
 export interface KindSpec {
@@ -54,7 +87,11 @@ export interface KindSpec {
 
 export const RECORD_NOUN: Record<RecordType, string> = {
   asset: 'equipment', loan: 'loan', prepaid: 'prepayment', dividend: 'declared dividend', contract: 'advance payment', deposit: 'customer deposit',
+  sale: 'sale with units to return', longLived: 'equipment or intangible asset', intangible: 'intangible asset',
 };
+
+const UNITS_HELP = 'Give units to track inventory in cost layers: the cost of each sale then comes from the layers by the cost flow policy (Assumptions). A business tracks all its inventory by units, or none of it.';
+const unitsField = (key: string, label: string): FieldSpec => ({ key, label, kind: 'units', min: 1, max: MAX_UNITS, optional: true, show: 'unitsInventory', help: UNITS_HELP });
 
 const natures = [{ value: 'wages', label: 'Wages' }, { value: 'other', label: 'Another expense (utilities, repairs…)' }] as const;
 const allowanceRelease = (help: string, onlyWith?: 'allowance'): FieldSpec => ({ key: 'allowanceRelease', label: 'Allowance to release (optional)', kind: 'money', optional: true, help, ...(onlyWith ? { onlyWith } : {}) });
@@ -96,18 +133,34 @@ export const KIND_SPECS: readonly KindSpec[] = [
   { kind: 'purchaseInventory', group: 'Buying and selling', label: 'Buy inventory', summary: 'Goods to sell arrive, paid in cash or owed to the supplier.',
     fields: [
       { key: 'cost', label: 'Cost of the goods', kind: 'money' },
+      unitsField('units', 'Units bought'),
       { key: 'payment', label: 'Payment', kind: 'choice', options: [{ value: 'account', label: 'On account (pay the supplier later)' }, { value: 'cash', label: 'Cash now' }] },
-    ], defaults: { cost: 20000, payment: 'account' } },
+    ], defaults: { cost: 20000, units: null, payment: 'account' } },
   { kind: 'sale', group: 'Buying and selling', label: 'Sell goods', summary: 'Customers buy goods; their cost leaves inventory.',
     fields: [
       { key: 'price', label: 'Selling price', kind: 'money' },
-      { key: 'costOfGoods', label: 'Cost of the goods sold', kind: 'money', help: 'What those goods cost when bought (taken out of inventory).' },
+      unitsField('units', 'Units sold'),
+      { key: 'costOfGoods', label: 'Cost of the goods sold', kind: 'money', help: 'What those goods cost when bought (taken out of inventory).', show: 'statedInventory' },
       { key: 'payment', label: 'Payment', kind: 'choice', options: [{ value: 'credit', label: 'On credit (customer pays later)' }, { value: 'cash', label: 'Cash now' }] },
-    ], defaults: { price: 15000, costOfGoods: 9000, payment: 'credit' } },
+    ], defaults: { price: 15000, units: null, costOfGoods: 9000, payment: 'credit' } },
+  { kind: 'returnSale', group: 'Buying and selling', label: 'Take back goods a customer returns', summary: 'Goods from a sale tracked by units come back. The revenue they carried is reversed (sales returns) and they go back into inventory at the cost they left at.', needs: 'sale',
+    fields: [
+      { key: 'saleId', label: 'Sale', kind: 'record', record: 'sale' },
+      { key: 'units', label: 'Units returned', kind: 'units', min: 1, max: MAX_UNITS },
+      { key: 'refund', label: 'Cash refunded', kind: 'money', help: 'A cash sale is refunded in cash: the revenue the returned units carried. For a sale on credit, whatever is not refunded comes off what the customer owes.' },
+      allowanceRelease('Needed only if, after the return reduces receivables, the allowance for credit losses would be larger than what customers still owe.', 'allowance'),
+    ], defaults: { saleId: null, units: 1, refund: 0, allowanceRelease: null } },
   { kind: 'collectReceivable', group: 'Buying and selling', label: 'Collect from customers', summary: 'Customers pay what they owe for earlier credit sales.',
     fields: [{ key: 'amount', label: 'Cash collected', kind: 'money' },
+      { key: 'discount', label: 'Discount for paying early (optional)', kind: 'money', optional: true, help: 'A prompt-payment discount the customer takes: it settles part of what is owed without cash and reduces revenue (sales returns and discounts).' },
       allowanceRelease('Needed only if the allowance for credit losses would be larger than what customers still owe after this collection. Releasing it is a re-estimate: it reduces credit loss expense, as its own journal entry.', 'allowance')],
-    defaults: { amount: 10000, allowanceRelease: null } },
+    defaults: { amount: 10000, discount: null, allowanceRelease: null } },
+  { kind: 'writeDownInventory', group: 'Buying and selling', label: 'Write inventory down below cost', summary: 'When goods on hand are worth less than they cost, their cost is reduced to that value and the loss goes to cost of goods sold. Needs inventory tracked by units. Never reversed.',
+    fields: [
+      { key: 'netRealizableValuePerUnit', label: 'Net realizable value per unit', kind: 'money', help: 'Expected selling price, less the costs to complete and sell.' },
+      { key: 'replacementCostPerUnit', label: 'Replacement cost per unit', kind: 'money', show: 'lifo', help: 'Under LIFO the test is lower of cost or market: market is replacement cost, but not above net realizable value and not below it less a normal profit.' },
+      { key: 'normalProfitPerUnit', label: 'Normal profit per unit', kind: 'money', show: 'lifo' },
+    ], defaults: { netRealizableValuePerUnit: null, replacementCostPerUnit: null, normalProfitPerUnit: null } },
   { kind: 'paySupplier', group: 'Buying and selling', label: 'Pay suppliers', summary: 'Cash settles amounts owed to suppliers.',
     fields: [{ key: 'amount', label: 'Cash paid', kind: 'money' }], defaults: { amount: 10000 } },
   { kind: 'payOperatingExpense', group: 'Buying and selling', label: 'Pay an operating expense', summary: 'Cash pays a cost of running the business this period, such as rent or insurance used.',
@@ -129,18 +182,57 @@ export const KIND_SPECS: readonly KindSpec[] = [
       { key: 'cost', label: 'Cost', kind: 'money' },
       { key: 'salvage', label: 'Expected value at the end of its life', kind: 'money' },
       { key: 'usefulLifeYears', label: 'Useful life (years)', kind: 'years', min: 1, max: 100 },
+      { key: 'method', label: 'Depreciation method', kind: 'choice', options: [
+        { value: 'straightLine', label: 'Straight line (the same each month)' },
+        { value: 'decliningBalance', label: 'Double-declining balance (more in early years)' },
+        { value: 'unitsOfProduction', label: 'Units of production (by use)' },
+      ], optional: true, help: 'Chosen for this asset now and kept for its life. Left blank, straight line.' },
+      { key: 'totalUnits', label: 'Units it is expected to produce over its life', kind: 'units', min: 1, max: MAX_UNITS, when: { key: 'method', equals: 'unitsOfProduction' } },
       { key: 'payment', label: 'Payment', kind: 'choice', options: [{ value: 'cash', label: 'Cash now' }, { value: 'credit', label: 'With a loan (note payable)' }] },
       { key: 'loanClassification', label: 'When the loan is due', kind: 'choice', options: debtClass, when: { key: 'payment', equals: 'credit' } },
       { key: 'loanRate', label: 'Loan interest rate', kind: 'rate', when: { key: 'payment', equals: 'credit' } },
-    ], defaults: { cost: 36000, salvage: 0, usefulLifeYears: 5, payment: 'cash', loanClassification: 'noncurrent', loanRate: 0.08 } },
+    ], defaults: { cost: 36000, salvage: 0, usefulLifeYears: 5, method: 'straightLine', totalUnits: null, payment: 'cash', loanClassification: 'noncurrent', loanRate: 0.08 } },
   { kind: 'depreciate', group: 'Equipment', label: 'Record depreciation', summary: 'Part of a piece of equipment’s cost becomes an expense for the months it was used. No cash moves.', needs: 'asset',
-    fields: [{ key: 'assetId', label: 'Equipment', kind: 'record', record: 'asset' }, { key: 'months', label: 'Months of use', kind: 'months', min: 0, max: 12 }],
-    defaults: { assetId: null, months: 12 } },
+    fields: [
+      { key: 'assetId', label: 'Equipment', kind: 'record', record: 'asset' },
+      { key: 'months', label: 'Months of use', kind: 'months', min: 0, max: 12 },
+      { key: 'units', label: 'Units produced', kind: 'units', min: 0, max: MAX_UNITS, show: 'unitsAsset', help: 'This equipment is depreciated by units of production: the expense depends on the units, the months only count toward the year.' },
+    ], defaults: { assetId: null, months: 12, units: null } },
+  { kind: 'changeEstimate', group: 'Equipment', label: 'Revise useful life or salvage', summary: 'A new estimate applies from now on: the carrying amount is spread over the new remaining life. Depreciation already recorded is not changed. No entry now.', needs: 'longLived',
+    fields: [
+      { key: 'assetId', label: 'Asset', kind: 'record', record: 'longLived' },
+      { key: 'remainingLifeMonths', label: 'Remaining useful life (months)', kind: 'months', min: 0, max: 1200, optional: true, show: 'timeAsset' },
+      { key: 'remainingUnits', label: 'Units still expected', kind: 'units', min: 0, max: MAX_UNITS, optional: true, show: 'unitsAsset' },
+      { key: 'salvage', label: 'Expected value at the end of its life', kind: 'money', optional: true, show: 'equipmentAsset' },
+    ], defaults: { assetId: null, remainingLifeMonths: null, remainingUnits: null, salvage: null } },
+  { kind: 'testImpairment', group: 'Equipment', label: 'Test for impairment', summary: 'If the cash an asset is expected to bring in (undiscounted) no longer covers its carrying amount, it is written down to fair value. If it does, nothing is recorded: the asset is recoverable.', needs: 'longLived',
+    fields: [
+      { key: 'assetId', label: 'Asset', kind: 'record', record: 'longLived' },
+      { key: 'undiscountedCashFlows', label: 'Future cash flows it is expected to bring in (undiscounted)', kind: 'money' },
+      { key: 'fairValue', label: 'Fair value now', kind: 'money', help: 'Used only if the asset fails the first test.' },
+    ], defaults: { assetId: null, undiscountedCashFlows: null, fairValue: null } },
   { kind: 'disposeAsset', group: 'Equipment', label: 'Sell or scrap equipment', summary: 'Equipment leaves the business. Gain or loss = proceeds − carrying amount (cost − accumulated depreciation). The proceeds are investing cash.', needs: 'asset',
     fields: [
       { key: 'assetId', label: 'Equipment', kind: 'record', record: 'asset' },
       { key: 'proceeds', label: 'Cash received for it', kind: 'money', help: 'Enter 0 if it is scrapped. Record depreciation up to the sale first: the Lab uses the carrying amount as recorded.' },
     ], defaults: { assetId: null, proceeds: 0 } },
+
+  // ---- land and intangibles (Phase 5E.3)
+  { kind: 'purchaseLand', group: 'Land and intangibles', label: 'Buy land', summary: 'Land is a long-lived asset that is never depreciated: its useful life is not limited.',
+    fields: [
+      { key: 'cost', label: 'Cost', kind: 'money' },
+      { key: 'payment', label: 'Payment', kind: 'choice', options: [{ value: 'cash', label: 'Cash now' }, { value: 'credit', label: 'With a loan (note payable)' }] },
+      { key: 'loanClassification', label: 'When the loan is due', kind: 'choice', options: debtClass, when: { key: 'payment', equals: 'credit' } },
+      { key: 'loanRate', label: 'Loan interest rate', kind: 'rate', when: { key: 'payment', equals: 'credit' } },
+    ], defaults: { cost: 50000, payment: 'cash', loanClassification: 'noncurrent', loanRate: 0.06 } },
+  { kind: 'purchaseIntangible', group: 'Land and intangibles', label: 'Buy an intangible asset', summary: 'A purchased right with a limited life, such as a licence or a customer list, bought for cash. Its cost is amortized evenly over that life.',
+    fields: [
+      { key: 'cost', label: 'Cost', kind: 'money' },
+      { key: 'usefulLifeYears', label: 'Useful life (years)', kind: 'years', min: 1, max: 100 },
+    ], defaults: { cost: 12000, usefulLifeYears: 4 } },
+  { kind: 'amortize', group: 'Land and intangibles', label: 'Record amortization', summary: 'Part of an intangible asset’s cost becomes an expense for the months it was used. No cash moves.', needs: 'intangible',
+    fields: [{ key: 'intangibleId', label: 'Intangible asset', kind: 'record', record: 'intangible' }, { key: 'months', label: 'Months of use', kind: 'months', min: 0, max: 12 }],
+    defaults: { intangibleId: null, months: 12 } },
 
   // ---- prepaid expenses
   { kind: 'prepayExpense', group: 'Prepaid expenses', label: 'Pay an expense in advance', summary: 'Cash pays for months not yet used, such as a year of insurance. It is an asset until used.',
@@ -165,8 +257,9 @@ export const KIND_SPECS: readonly KindSpec[] = [
     fields: [
       { key: 'depositId', label: 'Deposit', kind: 'record', record: 'deposit' },
       { key: 'amount', label: 'Part of the deposit used', kind: 'money' },
-      { key: 'costOfGoods', label: 'Cost of the goods delivered', kind: 'money' },
-    ], defaults: { depositId: null, amount: null, costOfGoods: 0 } },
+      unitsField('units', 'Units delivered'),
+      { key: 'costOfGoods', label: 'Cost of the goods delivered', kind: 'money', show: 'statedInventory' },
+    ], defaults: { depositId: null, amount: null, units: null, costOfGoods: 0 } },
   { kind: 'refundDeposit', group: 'Customers paying ahead', label: 'Refund a customer deposit', summary: 'Cash returns an unused deposit. No revenue and no expense.', needs: 'deposit',
     fields: [{ key: 'depositId', label: 'Deposit', kind: 'record', record: 'deposit' }, { key: 'amount', label: 'Cash refunded', kind: 'money' }],
     defaults: { depositId: null, amount: null } },
@@ -215,22 +308,44 @@ export function kindSpec(kind: TransactionKind): KindSpec {
   return s;
 }
 
-export const isShown = (f: FieldSpec, v: FormValues) => !f.when || v[f.when.key] === f.when.equals;
+const blank = (x: FieldValue | undefined) => x === null || x === undefined || x === '';
+
+export function isShown(f: FieldSpec, v: FormValues, ctx: FormContext = DEFAULT_FORM_CONTEXT): boolean {
+  if (f.when && v[f.when.key] !== f.when.equals) return false;
+  switch (f.show) {
+    case undefined: return true;
+    case 'unitsInventory': return ctx.inventory !== 'cost';
+    // A stated cost applies when the business does not track units, and (while undecided) no units were typed.
+    case 'statedInventory': return ctx.inventory !== 'units' && blank(v.units);
+    case 'lifo': return ctx.costFlow === 'lifo';
+    case 'unitsAsset': return ctx.unitsAssets.has(String(v.assetId));
+    case 'timeAsset': return !ctx.unitsAssets.has(String(v.assetId));
+    case 'equipmentAsset': return !ctx.intangibles.has(String(v.assetId));
+  }
+}
 
 export interface FieldError { field: string; message: string }
 export type Converted = { ok: true; tx: Transaction } | { ok: false; errors: FieldError[] };
 
 /** Form values to an engine transaction. Checks only that each shown field holds a usable value. */
-export function toTransaction(kind: TransactionKind, values: FormValues, id: string): Converted {
+export function toTransaction(kind: TransactionKind, values: FormValues, id: string, ctx: FormContext = DEFAULT_FORM_CONTEXT): Converted {
   const spec = kindSpec(kind);
   const errors: FieldError[] = [];
   const out: Record<string, unknown> = { id, kind };
   for (const f of spec.fields) {
-    if (!isShown(f, values)) continue;
+    if (!isShown(f, values, ctx)) continue;
     const v = values[f.key];
+    // Units are required once the business tracks inventory by units.
+    const optional = f.optional && !(f.show === 'unitsInventory' && ctx.inventory === 'units');
+    if (optional && blank(v)) continue;
     switch (f.kind) {
+      case 'units': {
+        const lo = f.min ?? 0, hi = f.max ?? MAX_UNITS;
+        if (typeof v !== 'number' || !Number.isInteger(v) || v < lo || v > hi) errors.push({ field: f.key, message: `${f.label}: a whole number from ${lo} to ${hi}.` });
+        else out[f.key] = v;
+        break;
+      }
       case 'money': {
-        if (f.optional && (v === null || v === '')) break;
         const c = typeof v === 'number' ? toCents(v) : null;
         if (c === null) errors.push({ field: f.key, message: `Enter ${f.label.toLowerCase()}.` });
         else if (c < 0) errors.push({ field: f.key, message: `${f.label} cannot be negative.` });
@@ -258,7 +373,11 @@ export function toTransaction(kind: TransactionKind, values: FormValues, id: str
     }
   }
   if (errors.length) return { ok: false, errors };
-  if (kind === 'purchaseEquipment') {
+  // With units, the cost of goods comes from the layers: the stated cost is 0.
+  if ((kind === 'sale' || kind === 'applyDeposit') && out.units !== undefined) out.costOfGoods = 0;
+  // Straight line is what an asset without a method means: it is not stored.
+  if (kind === 'purchaseEquipment' && out.method === 'straightLine') delete out.method;
+  if (kind === 'purchaseEquipment' || kind === 'purchaseLand') {
     const { loanClassification, loanRate, ...rest } = out;
     return { ok: true, tx: (rest.payment === 'credit' ? { ...rest, loan: { classification: loanClassification, annualRate: loanRate } } : rest) as unknown as Transaction };
   }
@@ -275,10 +394,11 @@ export function fromTransaction(tx: Transaction): FormValues {
     if (f.kind === 'money' && typeof v === 'number') values[f.key] = fromCents(v);
     else if (typeof v === 'number' || typeof v === 'string') values[f.key] = v;
   }
-  if (tx.kind === 'purchaseEquipment' && tx.payment === 'credit') {
+  if ((tx.kind === 'purchaseEquipment' || tx.kind === 'purchaseLand') && tx.payment === 'credit') {
     values.loanClassification = tx.loan.classification;
     values.loanRate = tx.loan.annualRate;
   }
+  if (tx.kind === 'purchaseEquipment' && tx.method === undefined) values.method = 'straightLine';
   return values;
 }
 

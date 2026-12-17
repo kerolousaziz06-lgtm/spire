@@ -7,9 +7,10 @@
 // chosen so the opening balances balance. They are not industry benchmarks
 // and not claims about typical businesses; the screen says so.
 //
-// A template uses only what this phase supports: Lantern Books holds
-// inventory at a single cost (cost layers arrive with Phase 5E.3), and no
-// template needs land, returns, leases or periods. Every opening balance
+// A template uses only what the Lab supports. Since Phase 5E.3 Lantern
+// Books tracks its books by units in two cost layers bought at different
+// prices, so the cost flow policy matters (5E.2: it held inventory at a
+// single stated cost). No template needs leases or periods. Every opening balance
 // with a subledger has its records, so each template replays with every
 // check holding; the test suite asserts every figure stated here.
 // ============================================================
@@ -38,12 +39,14 @@ export const BUSINESS_TEMPLATES: readonly BusinessTemplate[] = [
     id: 'lanternBooks',
     title: 'Lantern Books',
     kind: 'A bookshop (retail)',
-    invites: 'Buying stock on account, cash and credit sales, wages owed at the end of a month, interest on the bank note.',
+    invites: 'Buying books on account, cash and credit sales by the unit, returns, comparing FIFO, LIFO and moving average, wages owed at the end of a month, interest on the bank note.',
     assumptions: [
       'Assets 118,000 = liabilities 55,000 + equity 63,000.',
       'Shop fittings cost 30,000 with a 10-year life and no salvage value; 4 years are used, so accumulated depreciation is 12,000 and 72 months of life remain.',
       'The bank note of 40,000 is due after more than a year and carries 7% interest a year; no interest is owed at the start.',
-      'Inventory of 60,000 is held at a single cost: the Lab does not yet track units or cost layers.',
+      // 5E.3: was 'Inventory of 60,000 is held at a single cost: the Lab does not yet track units or cost layers.'
+      'Inventory of 60,000 is 5,000 books in two cost layers: 2,500 bought earlier at 10 each (25,000) and 2,500 bought more recently at 14 each (35,000). One kind of book, for simplicity.',
+      'The cost flow starts as FIFO; it can be changed under Assumptions, which re-measures the year’s sales.',
       'No sales tax.',
     ],
     document: {
@@ -55,6 +58,7 @@ export const BUSINESS_TEMPLATES: readonly BusinessTemplate[] = [
         },
         assets: [{ id: 'Shop fittings', cost: usd(30_000), accumulatedDepreciation: usd(12_000), salvage: 0, remainingLifeMonths: 72 }],
         loans: [{ id: 'Bank note', current: 0, noncurrent: usd(40_000), annualRate: 0.07, accruedInterest: 0 }],
+        inventoryLayers: [{ id: 'Earlier books', units: 2_500, cost: usd(25_000) }, { id: 'Recent books', units: 2_500, cost: usd(35_000) }],
       },
       settings: TAX_OFF,
       transactions: [],

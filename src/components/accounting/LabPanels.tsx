@@ -5,7 +5,8 @@
 // sandbox policies. Every figure is read from the engine's report or the
 // view helpers; nothing is summed here.
 // ============================================================
-import { account, cashFlowLine, type InvariantId, type JournalEntry, type Report, type Transaction, type TransactionKind } from '../../lib/accounting';
+import { useState } from 'react';
+import { account, cashFlowLine, type CostFlow, type InvariantId, type JournalEntry, type Report, type Transaction, type TransactionKind } from '../../lib/accounting';
 import type { HistoryRecord } from '../../lib/accounting';
 import {
   INTEREST_BASIS_NOTE, SANDBOX_POLICIES, describe, fmtCents, fmtMoney, fmtPpm, plainEffects, recordLabels, touchesCash,
@@ -260,7 +261,119 @@ export function RecordsPanel({ report, doc }: { report: Report; doc: LabDocument
         </table>
       )}
       <Tier1Records report={report} labels={labels} />
+      <Tier2Records report={report} labels={labels} costFlow={doc.settings.inventoryCostFlow ?? 'fifo'} />
     </div>
+  );
+}
+
+const METHOD_NAME = { straightLine: 'Straight line', decliningBalance: 'Declining balance', unitsOfProduction: 'Units of production' } as const;
+const FLOW_NAME: Record<CostFlow, string> = { fifo: 'FIFO', lifo: 'LIFO', movingAverage: 'moving average' };
+
+/** Phase 5E.3 records, each shown only once the business has one, so a business without them looks as it did. */
+function Tier2Records({ report, labels, costFlow }: { report: Report; labels: Map<string, string>; costFlow: CostFlow }) {
+  const s = report.subledgers;
+  const inv = s.inventory;
+  const name = (id: string) => labels.get(id) ?? id;
+  const measured = s.assets.filter((a) => a.method || a.accumulatedImpairment || (a.estimateChanges ?? []).length || (a.impairmentTests ?? []).length);
+  const longLived = [...s.assets, ...s.intangibles];
+  const changes = longLived.flatMap((a) => (a.estimateChanges ?? []).map((c) => ({ a, c })));
+  const tests = longLived.flatMap((a) => (a.impairmentTests ?? []).map((t) => ({ a, t })));
+  return (
+    <>
+      {inv.mode === 'units' && (
+        <>
+          <h3 className="al-h3">Inventory by units (cost layers, {FLOW_NAME[costFlow]})</h3>
+          {inv.layers.length === 0 ? <p className="al-empty">No units on hand.</p> : (
+            <table className="al-records">
+              <thead><tr><th scope="col">Layer</th><th scope="col" className="al-num">Units</th><th scope="col" className="al-num">Cost</th><th scope="col" className="al-num">Cost a unit (rounded)</th></tr></thead>
+              <tbody>{inv.layers.map((l) => (
+                <tr key={l.id}><th scope="row">{name(l.id)}</th><td className="al-num tabular">{l.units}</td><td className="al-num tabular">{fmtCents(l.cost)}</td><td className="al-num tabular">{fmtCents(Math.round(l.cost / l.units))}</td></tr>
+              ))}</tbody>
+            </table>
+          )}
+          {inv.sales.length > 0 && (
+            <>
+              <h4 className="al-h4">Sales by units and the cost they took</h4>
+              <table className="al-records">
+                <thead><tr><th scope="col">Sale</th><th scope="col" className="al-num">Units</th><th scope="col" className="al-num">Price</th><th scope="col" className="al-num">Cost of goods</th><th scope="col" className="al-num">Units returned</th><th scope="col" className="al-num">Cost returned</th></tr></thead>
+                <tbody>{inv.sales.map((x) => (
+                  <tr key={x.id}><th scope="row">{name(x.id)}</th><td className="al-num tabular">{x.units}</td><td className="al-num tabular">{fmtCents(x.price)}</td><td className="al-num tabular">{fmtCents(x.cost)}</td><td className="al-num tabular">{x.returnedUnits}</td><td className="al-num tabular">{fmtCents(x.returnedCost)}</td></tr>
+                ))}</tbody>
+              </table>
+            </>
+          )}
+          {inv.writeDowns.length > 0 && (
+            <>
+              <h4 className="al-h4">Write-downs</h4>
+              <table className="al-records">
+                <thead><tr><th scope="col">Test</th><th scope="col" className="al-num">Units</th><th scope="col" className="al-num">Cost before</th><th scope="col" className="al-num">Measure a unit</th><th scope="col" className="al-num">Loss</th></tr></thead>
+                <tbody>{inv.writeDowns.map((w) => (
+                  <tr key={w.transactionId}><th scope="row">{w.basis === 'lowerOfCostOrMarket' ? 'Lower of cost or market (LIFO)' : 'Lower of cost and net realizable value'}</th><td className="al-num tabular">{w.units}</td><td className="al-num tabular">{fmtCents(w.costBefore)}</td><td className="al-num tabular">{fmtCents(w.marketPerUnit)}</td><td className="al-num tabular">{fmtCents(w.loss)}</td></tr>
+                ))}</tbody>
+              </table>
+            </>
+          )}
+        </>
+      )}
+      {measured.length > 0 && (
+        <>
+          <h3 className="al-h3">Equipment: methods and impairment</h3>
+          <table className="al-records">
+            <thead><tr><th scope="col">Equipment</th><th scope="col">Method</th><th scope="col" className="al-num">Accumulated impairment</th><th scope="col" className="al-num">Carrying amount</th><th scope="col" className="al-num">Left of its life</th></tr></thead>
+            <tbody>{measured.map((a) => (
+              <tr key={a.id}><th scope="row">{name(a.id)}</th><td>{METHOD_NAME[a.method ?? 'straightLine']}</td><td className="al-num tabular">{fmtCents(a.accumulatedImpairment ?? 0)}</td>
+                <td className="al-num tabular">{fmtCents(a.cost - a.accumulatedDepreciation - (a.accumulatedImpairment ?? 0))}</td>
+                <td className="al-num tabular">{a.method === 'unitsOfProduction' ? `${(a.scheduleUnits ?? 0) - (a.unitsTaken ?? 0)} units` : `${a.scheduleMonths - a.monthsTaken} months`}</td></tr>
+            ))}</tbody>
+          </table>
+        </>
+      )}
+      {s.land.length > 0 && (
+        <>
+          <h3 className="al-h3">Land (not depreciated)</h3>
+          <table className="al-records">
+            <thead><tr><th scope="col">Land</th><th scope="col" className="al-num">Cost</th></tr></thead>
+            <tbody>{s.land.map((l) => <tr key={l.id}><th scope="row">{name(l.id)}</th><td className="al-num tabular">{fmtCents(l.cost)}</td></tr>)}</tbody>
+          </table>
+        </>
+      )}
+      {s.intangibles.length > 0 && (
+        <>
+          <h3 className="al-h3">Intangible assets (purchased, limited life)</h3>
+          <table className="al-records">
+            <thead><tr><th scope="col">Intangible</th><th scope="col" className="al-num">Cost</th><th scope="col" className="al-num">Accumulated amortization</th><th scope="col" className="al-num">Accumulated impairment</th><th scope="col" className="al-num">Months amortized (this year)</th><th scope="col" className="al-num">Life left (months)</th></tr></thead>
+            <tbody>{s.intangibles.map((a) => (
+              <tr key={a.id}><th scope="row">{name(a.id)}</th><td className="al-num tabular">{fmtCents(a.cost)}</td><td className="al-num tabular">{fmtCents(a.accumulatedDepreciation)}</td><td className="al-num tabular">{fmtCents(a.accumulatedImpairment ?? 0)}</td><td className="al-num tabular">{a.periodMonths}</td><td className="al-num tabular">{a.scheduleMonths - a.monthsTaken}</td></tr>
+            ))}</tbody>
+          </table>
+        </>
+      )}
+      {changes.length > 0 && (
+        <>
+          <h3 className="al-h3">Changes of estimate (from then on)</h3>
+          <table className="al-records">
+            <thead><tr><th scope="col">Asset</th><th scope="col" className="al-num">Carrying amount then</th><th scope="col" className="al-num">Salvage before → after</th><th scope="col" className="al-num">Life left before → after</th></tr></thead>
+            <tbody>{changes.map(({ a, c }) => (
+              <tr key={c.transactionId}><th scope="row">{name(a.id)}</th><td className="al-num tabular">{fmtCents(c.carryingAmount)}</td><td className="al-num tabular">{fmtCents(c.before.salvage)} → {fmtCents(c.after.salvage)}</td>
+                <td className="al-num tabular">{c.before.remainingUnits !== undefined ? `${c.before.remainingUnits} → ${c.after.remainingUnits} units` : `${c.before.remainingMonths} → ${c.after.remainingMonths} months`}</td></tr>
+            ))}</tbody>
+          </table>
+          <p className="al-help">Depreciation and amortization already recorded are not changed (a change in estimate, ASC 250).</p>
+        </>
+      )}
+      {tests.length > 0 && (
+        <>
+          <h3 className="al-h3">Impairment tests</h3>
+          <table className="al-records">
+            <thead><tr><th scope="col">Asset</th><th scope="col" className="al-num">Carrying amount</th><th scope="col" className="al-num">Undiscounted cash flows</th><th scope="col" className="al-num">Fair value</th><th scope="col">Result</th><th scope="col" className="al-num">Loss</th></tr></thead>
+            <tbody>{tests.map(({ a, t }) => (
+              <tr key={t.transactionId}><th scope="row">{name(a.id)}</th><td className="al-num tabular">{fmtCents(t.carryingAmount)}</td><td className="al-num tabular">{fmtCents(t.undiscountedCashFlows)}</td><td className="al-num tabular">{fmtCents(t.fairValue)}</td>
+                <td>{t.recoverable ? 'Recoverable: no impairment' : 'Not recoverable'}</td><td className="al-num tabular">{fmtCents(t.loss)}</td></tr>
+            ))}</tbody>
+          </table>
+        </>
+      )}
+    </>
   );
 }
 
@@ -367,6 +480,9 @@ export const CHECK_LABELS: Record<InvariantId, string> = {
   'allowance-bounds': 'The allowance for credit losses is between zero and gross receivables (a Lab rule)',
   'treasury-bounds': 'Treasury stock and paid-in capital from reissuing it are never negative',
   'gain-loss-neutrality': 'Disposal cash is investing only: the gain or loss is removed from operating cash flow',
+  'inventory-conservation': 'Inventory tracked by units is never created or destroyed: opening + bought + returned − sold (− written down) = on hand',
+  'long-lived-asset-bounds': 'No equipment or intangible is depreciated, amortized or impaired below its salvage value; land is not depreciated',
+  'addback-neutrality': 'Amortization and impairment move no cash: each is added back in full in the indirect method',
 };
 
 export function ChecksPanel({ report }: { report: Report }) {
@@ -396,14 +512,70 @@ export function ConceptsPanel() {
   );
 }
 
-export function AssumptionsPanel({ doc }: { doc: LabDocument }) {
+/** Phase 5E.3: the cost flow choices, with LIFO's limits in its label (ROADMAP risk table: "LIFO taught without its limits"). */
+export const COST_FLOW_OPTIONS: readonly { value: CostFlow; label: string }[] = [
+  { value: 'fifo', label: 'FIFO (first in, first out)' },
+  { value: 'movingAverage', label: 'Moving average' },
+  { value: 'lifo', label: 'LIFO (last in, first out): US GAAP only, prohibited under IFRS' },
+];
+
+type CostFlowProps = {
+  /** Phase 5E.3: the business's own report, to tell whether units are tracked and how many sales a change re-measures. */
+  report?: Report;
+  /** Changes the policy; returns false when the Lab refused it (the reason is shown by the screen). */
+  onCostFlow?: (flow: CostFlow) => boolean;
+};
+
+export function AssumptionsPanel({ doc, report, onCostFlow }: { doc: LabDocument } & CostFlowProps) {
   const t = doc.settings.incomeTax;
   return (
     <div className="al-details-body">
       <p className="al-help">Simplified sandbox policies for this Lab, not universal accounting rules. Accrual accounting with US GAAP cash flow classification; income tax is currently {t.enabled ? `on at ${fmtPpm(Math.round(t.rate * 1e6))}` : 'off'}.</p>
+      {report && onCostFlow && <CostFlowPolicy doc={doc} report={report} onCostFlow={onCostFlow} />}
       <dl className="al-policies">
         {SANDBOX_POLICIES.map((p) => <div key={p.title}><dt>{p.title}</dt><dd>{p.text}</dd></div>)}
       </dl>
+    </div>
+  );
+}
+
+/**
+ * Phase 5E.3: the inventory cost flow, a policy of the whole document (decision D9). Shown where the policies are
+ * described, not beside the statements. Changing it re-measures every sale of the year by units; what was bought
+ * and sold, and every cash flow, stays the same. The change waits for confirmation when it would re-measure sales.
+ */
+function CostFlowPolicy({ doc, report, onCostFlow }: { doc: LabDocument; report: Report; onCostFlow: (flow: CostFlow) => boolean }) {
+  const current = doc.settings.inventoryCostFlow ?? 'fifo';
+  const [pending, setPending] = useState<CostFlow | null>(null);
+  const inv = report.subledgers.inventory;
+  const sales = inv.sales.length;
+  const label = (f: CostFlow) => COST_FLOW_OPTIONS.find((o) => o.value === f)?.label ?? f;
+  const choose = (f: CostFlow) => {
+    if (f === current) { setPending(null); return; }
+    if (sales > 0) setPending(f);
+    else onCostFlow(f);
+  };
+  return (
+    <div className="al-policy-setting">
+      <label className="al-field al-field--inline">
+        <span className="al-label">Inventory cost flow</span>
+        <select className="al-input" value={pending ?? current} onChange={(e) => choose(e.target.value as CostFlow)}>
+          {COST_FLOW_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>
+      </label>
+      <p className="al-help">
+        {inv.mode === 'units' ? 'Used for inventory tracked by units: it decides which layer costs go to cost of goods sold.'
+          : inv.mode === 'cost' ? 'Not used by this business: its inventory is held at a stated cost, entered with each sale.'
+          : 'Used once inventory is tracked by units (give units when buying or selling).'}
+        {current === 'lifo' && ' LIFO is permitted under US GAAP but prohibited under IFRS (IAS 2); a US company using LIFO for tax must also use it in its financial statements (the LIFO conformity rule, IRC §472(c)). Write-downs under LIFO use lower of cost or market.'}
+      </p>
+      {pending && (
+        <div className="al-exp-confirm" role="alertdialog" aria-label={`Change the cost flow to ${label(pending)}?`}>
+          <p>This re-measures {sales} sale{sales === 1 ? '' : 's'} by {label(pending).split(' (')[0].split(':')[0]}. Purchases, units sold and every cash flow stay the same; cost of goods sold, inventory and profit can change. Undo brings the previous policy back.</p>
+          <button type="button" className="al-btn al-btn--small al-btn--primary" onClick={() => { const f = pending; setPending(null); onCostFlow(f); }}>Change the policy</button>
+          <button type="button" className="al-btn al-btn--small" onClick={() => setPending(null)}>Keep {label(current).split(' (')[0].split(':')[0]}</button>
+        </div>
+      )}
     </div>
   );
 }

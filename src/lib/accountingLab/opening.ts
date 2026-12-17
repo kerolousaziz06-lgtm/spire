@@ -5,7 +5,8 @@
 // integer cents. A draft holds the typed figures for the accounts that
 // have no detailed records, and lists of records (equipment, loans,
 // prepayments, unpaid dividends; since Phase 5E.2 also advance payments,
-// customer deposits and wages and expenses owed). The balances of record-backed accounts
+// customer deposits and wages and expenses owed; since Phase 5E.3 inventory
+// cost layers, land and intangible assets). The balances of record-backed accounts
 // are never typed: they are the engine's record totals (recordTotals), so
 // a draft can never state a PP&E balance its equipment does not explain.
 //
@@ -33,6 +34,10 @@ export interface DraftPrepaid { id: string; remaining: Dollars; remainingMonths:
 export interface DraftDividend { id: string; unpaid: Dollars }
 export interface DraftContract { id: string; remaining: Dollars; remainingMonths: number | null }
 export interface DraftDeposit { id: string; unapplied: Dollars }
+/** Phase 5E.3. */
+export interface DraftLayer { id: string; units: number | null; cost: Dollars }
+export interface DraftLand { id: string; cost: Dollars }
+export interface DraftIntangible { id: string; cost: Dollars; accumulatedAmortization: Dollars; remainingLifeMonths: number | null }
 
 export interface OpeningDraft {
   name: string;
@@ -45,12 +50,24 @@ export interface OpeningDraft {
   contracts: DraftContract[];
   deposits: DraftDeposit[];
   accrued: { wages: Dollars; other: Dollars };
+  /**
+   * Phase 5E.3: inventory by units in cost layers (when any are listed, the inventory balance is their total and
+   * the typed inventory figure is not used), land, and purchased intangible assets. Optional, so a draft made
+   * before 5E.3 still converts.
+   */
+  inventoryLayers?: DraftLayer[];
+  land?: DraftLand[];
+  intangibles?: DraftIntangible[];
   adjustments: OpeningEquityAdjustment[];
 }
 
+/** Phase 5E.3: true when the draft tracks its opening inventory by units, so the typed inventory figure is not used. */
+export const draftUsesLayers = (d: OpeningDraft) => (d.inventoryLayers ?? []).length > 0;
+
 /** True when the draft uses any Phase 5E.2 opening account, so the editor shows them without being asked. */
 export function draftUsesMoreAccounts(d: OpeningDraft): boolean {
-  return MORE_TYPED_ACCOUNTS.some((a) => (d.balances[a] ?? 0) !== 0) || d.contracts.length > 0 || d.deposits.length > 0 || (d.accrued.wages ?? 0) !== 0 || (d.accrued.other ?? 0) !== 0;
+  return MORE_TYPED_ACCOUNTS.some((a) => (d.balances[a] ?? 0) !== 0) || d.contracts.length > 0 || d.deposits.length > 0 || (d.accrued.wages ?? 0) !== 0 || (d.accrued.other ?? 0) !== 0
+    || (d.inventoryLayers ?? []).length > 0 || (d.land ?? []).length > 0 || (d.intangibles ?? []).length > 0;
 }
 
 const d = (c: Cents | undefined): Dollars => fromCents(c ?? 0);
@@ -68,6 +85,9 @@ export function draftFromOpening(name: string, o: OpeningPosition): OpeningDraft
     contracts: (o.contracts ?? []).map((c) => ({ id: c.id, remaining: d(c.remaining), remainingMonths: c.remainingMonths })),
     deposits: (o.deposits ?? []).map((x) => ({ id: x.id, unapplied: d(x.unapplied) })),
     accrued: { wages: d(o.accrued?.wages), other: d(o.accrued?.other) },
+    inventoryLayers: (o.inventoryLayers ?? []).map((l) => ({ id: l.id, units: l.units, cost: d(l.cost) })),
+    land: (o.land ?? []).map((l) => ({ id: l.id, cost: d(l.cost) })),
+    intangibles: (o.intangibles ?? []).map((a) => ({ id: a.id, cost: d(a.cost), accumulatedAmortization: d(a.accumulatedAmortization), remainingLifeMonths: a.remainingLifeMonths })),
     adjustments: [...(o.equityAdjustments ?? [])],
   };
 }
@@ -96,7 +116,9 @@ export function openingFromDraft(draft: OpeningDraft): DraftResult {
     return s;
   };
   const balances: OpeningPosition['balances'] = {};
+  const layered = draftUsesLayers(draft);
   for (const a of [...TYPED_ACCOUNTS, ...MORE_TYPED_ACCOUNTS]) {
+    if (a === 'inventory' && layered) continue; // the layers' total, below
     // A draft from before Phase 5E.2 has no figure for the newer accounts: that is zero, not a missing entry.
     const c = cents(draft.balances[a] ?? (MORE_TYPED_ACCOUNTS.includes(a) ? 0 : null), a);
     if (c !== 0) balances[a] = c;
@@ -112,7 +134,16 @@ export function openingFromDraft(draft: OpeningDraft): DraftResult {
   const contracts = (draft.contracts ?? []).map((c) => ({ id: name(c.id, 'advance payment'), remaining: cents(c.remaining, `${c.id || 'Advance payment'} service still owed`), remainingMonths: months(c.remainingMonths, `${c.id || 'Advance payment'} months left`) }));
   const deposits = (draft.deposits ?? []).map((x) => ({ id: name(x.id, 'customer deposit'), unapplied: cents(x.unapplied, `${x.id || 'Deposit'} unapplied`) }));
   const accrued = { wages: cents(draft.accrued?.wages ?? 0, 'Wages owed'), other: cents(draft.accrued?.other ?? 0, 'Other expenses owed') };
+  const inventoryLayers = (draft.inventoryLayers ?? []).map((l) => {
+    if (typeof l.units !== 'number' || !Number.isInteger(l.units) || l.units < 1) errors.push(`${l.id || 'Layer'} units: enter a whole number of units.`);
+    return { id: name(l.id, 'cost layer'), units: l.units ?? 0, cost: cents(l.cost, `${l.id || 'Layer'} cost`) };
+  });
+  const land = (draft.land ?? []).map((l) => ({ id: name(l.id, 'piece of land'), cost: cents(l.cost, `${l.id || 'Land'} cost`) }));
+  const intangibles = (draft.intangibles ?? []).map((a) => ({ id: name(a.id, 'intangible asset'), cost: cents(a.cost, `${a.id || 'Intangible'} cost`), accumulatedAmortization: cents(a.accumulatedAmortization, `${a.id || 'Intangible'} accumulated amortization`), remainingLifeMonths: months(a.remainingLifeMonths, `${a.id || 'Intangible'} remaining life`) }));
   if (errors.length) return { ok: false, errors };
+  if (inventoryLayers.length) opening.inventoryLayers = inventoryLayers;
+  if (land.length) opening.land = land;
+  if (intangibles.length) opening.intangibles = intangibles;
   if (assets.length) opening.assets = assets;
   if (loans.length) opening.loans = loans;
   if (prepaids.length) opening.prepaids = prepaids;

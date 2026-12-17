@@ -27,7 +27,7 @@
 // ============================================================
 import {
   account, isAccountId, isCashFlowLineId, isCents, postTransaction, replay,
-  DEFAULT_OPENING, DEFAULT_SETTINGS, ILLUSTRATIVE_TAX_RATE, MAX_LINE_CENTS, TRANSACTION_KINDS,
+  COST_FLOWS, DEFAULT_OPENING, DEFAULT_SETTINGS, DEPRECIATION_METHODS, ILLUSTRATIVE_TAX_RATE, MAX_LINE_CENTS, MAX_UNITS, TRANSACTION_KINDS,
   type AccountId, type Issue, type JournalLine, type LedgerRun, type LedgerSettings,
   type OpeningPosition, type Transaction, type TransactionKind,
 } from '../accounting';
@@ -35,11 +35,14 @@ import {
 /**
  * The Lab's own schema version (decision D12; ACCOUNTING_LAB_PERIODS_SPEC §8).
  * 1: Phases 5C–5E.1. 2: Phase 5E.2 (Tier 1 transactions, new opening
- * records, `allowanceRelease` on collections). Stored under separate keys
- * (storage.ts); the global persist.ts version is never bumped for the Lab.
+ * records, `allowanceRelease` on collections). 3: Phase 5E.3 (Tier 2
+ * transactions, units on inventory transactions, depreciation methods,
+ * inventory layers, land and intangibles in the opening position, the
+ * inventory cost flow setting). Stored under separate keys (storage.ts);
+ * the global persist.ts version is never bumped for the Lab.
  */
-export const LAB_SCHEMA_VERSION = 2;
-export type LabSchema = 1 | 2;
+export const LAB_SCHEMA_VERSION = 3;
+export type LabSchema = 1 | 2 | 3;
 /** Bounded so storage and replay time can never become the failure mode. */
 export const MAX_LAB_TRANSACTIONS = 200;
 export const MAX_UNDO = 50;
@@ -212,7 +215,9 @@ export function moveTransaction(doc: LabDocument, from: number, to: number): Act
 }
 
 export function changeSettings(doc: LabDocument, settings: LedgerSettings): ActionResult {
-  return attempt({ ...doc, settings: { incomeTax: { enabled: settings.incomeTax.enabled, rate: settings.incomeTax.rate } } });
+  // Phase 5E.3: the cost flow is kept only when set, so a document that never chose one is unchanged.
+  const flow = settings.inventoryCostFlow;
+  return attempt({ ...doc, settings: { incomeTax: { enabled: settings.incomeTax.enabled, rate: settings.incomeTax.rate }, ...(flow ? { inventoryCostFlow: flow } : {}) } });
 }
 
 /** A new opening position, replaying the existing transactions on it. */
@@ -267,6 +272,8 @@ const isObj = (x: unknown): x is Obj => !!x && typeof x === 'object' && !Array.i
 const str = (x: unknown, max = MAX_ID): x is string => typeof x === 'string' && x.trim() !== '' && x.length <= max;
 const cents = (x: unknown): x is number => isCents(x) && Math.abs(x) <= MAX_LINE_CENTS;
 const int = (x: unknown): x is number => typeof x === 'number' && Number.isInteger(x) && Math.abs(x) <= 10_000;
+/** Phase 5E.3: units of inventory or production, up to the engine's limit. */
+const units = (x: unknown): x is number => typeof x === 'number' && Number.isInteger(x) && x >= 0 && x <= MAX_UNITS;
 const finite = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
 const oneOf = <T extends string>(x: unknown, xs: readonly T[]): x is T => typeof x === 'string' && (xs as readonly string[]).includes(x);
 
@@ -276,9 +283,9 @@ function need<T>(ok: boolean, v: T): T {
   return v;
 }
 
-type FieldType = 'cents' | 'int' | 'rate' | 'id' | readonly string[];
+type FieldType = 'cents' | 'int' | 'units' | 'rate' | 'id' | readonly string[];
 
-const FIELDS: Record<Exclude<TransactionKind, 'journal' | 'purchaseEquipment'>, Record<string, FieldType>> = {
+const FIELDS: Record<Exclude<TransactionKind, 'journal' | 'purchaseEquipment' | 'purchaseLand'>, Record<string, FieldType>> = {
   issueEquity: { amount: 'cents' },
   borrow: { amount: 'cents', classification: ['current', 'noncurrent'], annualRate: 'rate' },
   repayDebt: { loanId: 'id', portion: ['current', 'noncurrent'], amount: 'cents' },
@@ -311,18 +318,38 @@ const FIELDS: Record<Exclude<TransactionKind, 'journal' | 'purchaseEquipment'>, 
   disposeAsset: { assetId: 'id', proceeds: 'cents' },
   repurchaseShares: { amount: 'cents' },
   reissueTreasuryShares: { cost: 'cents', proceeds: 'cents' },
+  // Schema 3 (Phase 5E.3).
+  returnSale: { saleId: 'id', units: 'units', refund: 'cents' },
+  writeDownInventory: { netRealizableValuePerUnit: 'cents' },
+  changeEstimate: { assetId: 'id' },
+  purchaseIntangible: { cost: 'cents', usefulLifeYears: 'int' },
+  amortize: { intangibleId: 'id', months: 'int' },
+  testImpairment: { assetId: 'id', undiscountedCashFlows: 'cents', fairValue: 'cents' },
 };
 
-/** Optional fields, schema 2 only: kept when present, never added. */
+/** Optional fields, from the schema that introduced them: kept when present, never added. */
 const OPTIONAL_FIELDS: Partial<Record<TransactionKind, Record<string, FieldType>>> = {
   collectReceivable: { allowanceRelease: 'cents' },
   recoverReceivable: { allowanceRelease: 'cents' },
+};
+/** Phase 5E.3 optional fields (schema 3 only). */
+const OPTIONAL_FIELDS_V3: Partial<Record<TransactionKind, Record<string, FieldType>>> = {
+  collectReceivable: { discount: 'cents' },
+  depreciate: { units: 'units' },
+  purchaseInventory: { units: 'units' },
+  sale: { units: 'units' },
+  applyDeposit: { units: 'units' },
+  purchaseEquipment: { method: DEPRECIATION_METHODS, totalUnits: 'units', decliningFactor: 'rate' },
+  returnSale: { allowanceRelease: 'cents' },
+  writeDownInventory: { replacementCostPerUnit: 'cents', normalProfitPerUnit: 'cents' },
+  changeEstimate: { remainingLifeMonths: 'int', salvage: 'cents', remainingUnits: 'units' },
 };
 
 function field(raw: Obj, key: string, t: FieldType): unknown {
   const v = raw[key];
   if (t === 'cents') return need(cents(v), v);
   if (t === 'int') return need(int(v), v);
+  if (t === 'units') return need(units(v), v);
   if (t === 'rate') return need(finite(v), v);
   if (t === 'id') return need(str(v), v);
   return need(oneOf(v, t), v);
@@ -348,36 +375,55 @@ function reviveLine(raw: unknown): JournalLine {
 
 /** The 19 kinds of schema 1. A schema 1 payload may use only these, with their schema 1 fields. */
 export const V1_TRANSACTION_KINDS: readonly TransactionKind[] = Object.freeze(TRANSACTION_KINDS.slice(0, 19));
+/** The 33 kinds of schema 2 (Phase 5E.2). */
+export const V2_TRANSACTION_KINDS: readonly TransactionKind[] = Object.freeze(TRANSACTION_KINDS.slice(0, 33));
+const KINDS_OF: Record<LabSchema, readonly TransactionKind[]> = { 1: V1_TRANSACTION_KINDS, 2: V2_TRANSACTION_KINDS, 3: TRANSACTION_KINDS };
+
+/** Optional fields a payload of this schema may carry for this kind. */
+function optionalFields(kind: TransactionKind, schema: LabSchema): Record<string, FieldType> {
+  if (schema === 1) return {};
+  return { ...(OPTIONAL_FIELDS[kind] ?? {}), ...(schema === 3 ? OPTIONAL_FIELDS_V3[kind] ?? {} : {}) };
+}
 
 /** One transaction rebuilt from its whitelist of fields. Throws Invalid. */
 function reviveTransaction(raw: unknown, schema: LabSchema): Transaction {
   if (!isObj(raw)) throw new Invalid();
   const id = need(str(raw.id), raw.id as string);
-  const kind = need(oneOf(raw.kind, schema === 1 ? V1_TRANSACTION_KINDS : TRANSACTION_KINDS), raw.kind as TransactionKind);
+  const kind = need(oneOf(raw.kind, KINDS_OF[schema]), raw.kind as TransactionKind);
+  // Phase 5E.3: the whitelisted fields keep the order they were stored in, so a document read back from JSON is
+  // identical to the one written (fields such as units sit where the form put them). Only the order can differ:
+  // the set of keys and every value are exactly the whitelist's.
+  const extra = (out: Obj): Obj => {
+    for (const [k, t] of Object.entries(optionalFields(kind, schema))) if (raw[k] !== undefined) out[k] = field(raw, k, t);
+    const ordered: Obj = {};
+    for (const k of Object.keys(raw)) if (k in out) ordered[k] = out[k];
+    for (const k of Object.keys(out)) if (!(k in ordered)) ordered[k] = out[k];
+    return ordered;
+  };
   if (kind === 'journal') {
     const lines = need(Array.isArray(raw.lines) && raw.lines.length <= MAX_JOURNAL_LINES, raw.lines as unknown[]).map(reviveLine);
     const memo = typeof raw.memo === 'string' ? raw.memo.slice(0, MAX_TEXT) : '';
     return { id, kind, memo, lines };
   }
-  if (kind === 'purchaseEquipment') {
-    const base = copyFields(raw, { cost: 'cents', salvage: 'cents', usefulLifeYears: 'int', payment: ['cash', 'credit'] });
+  if (kind === 'purchaseEquipment' || kind === 'purchaseLand') {
+    const base = copyFields(raw, kind === 'purchaseEquipment'
+      ? { cost: 'cents', salvage: 'cents', usefulLifeYears: 'int', payment: ['cash', 'credit'] }
+      : { cost: 'cents', payment: ['cash', 'credit'] });
     if (base.payment === 'credit') {
       const loan = need(isObj(raw.loan), raw.loan as Obj);
-      return { id, kind, ...base, loan: copyFields(loan, { classification: ['current', 'noncurrent'], annualRate: 'rate' }) } as unknown as Transaction;
+      return extra({ id, kind, ...base, loan: copyFields(loan, { classification: ['current', 'noncurrent'], annualRate: 'rate' }) }) as unknown as Transaction;
     }
-    return { id, kind, ...base } as unknown as Transaction;
+    return extra({ id, kind, ...base }) as unknown as Transaction;
   }
-  const out: Obj = { id, kind, ...copyFields(raw, FIELDS[kind]) };
-  if (schema === 2) for (const [k, t] of Object.entries(OPTIONAL_FIELDS[kind] ?? {})) if (raw[k] !== undefined) out[k] = field(raw, k, t);
-  return out as unknown as Transaction;
+  return extra({ id, kind, ...copyFields(raw, FIELDS[kind]) }) as unknown as Transaction;
 }
 
 function reviveOpening(raw: unknown, schema: LabSchema): OpeningPosition {
   if (!isObj(raw) || !isObj(raw.balances)) throw new Invalid();
   const balances: OpeningPosition['balances'] = {};
   for (const [k, v] of Object.entries(raw.balances)) {
-    // Schema 1 could only hold the Phase 5B accounts; the Tier 1 accounts are schema 2.
-    if (!isAccountId(k) || account(k).statement !== 'BS' || !cents(v) || (schema === 1 && account(k).optional)) throw new Invalid();
+    // Schema 1 could only hold the Phase 5B accounts; the Tier 1 accounts are schema 2, the Tier 2 accounts schema 3.
+    if (!isAccountId(k) || account(k).statement !== 'BS' || !cents(v) || (schema === 1 && account(k).optional) || (schema < 3 && TIER2_ACCOUNTS.has(k))) throw new Invalid();
     balances[k] = v;
   }
   const list = (x: unknown): Obj[] => {
@@ -401,20 +447,38 @@ function reviveOpening(raw: unknown, schema: LabSchema): OpeningPosition {
   if (prepaids.length) out.prepaids = prepaids as unknown as OpeningPosition['prepaids'];
   const dividends = list(raw.dividends).map((d) => ({ id: need(str(d.id), d.id as string), ...copyFields(d, { unpaid: 'cents' }) }));
   if (dividends.length) out.dividends = dividends as unknown as OpeningPosition['dividends'];
-  if (schema === 2) {
+  if (schema >= 2) {
     const contracts = list(raw.contracts).map((c) => ({ id: need(str(c.id), c.id as string), ...copyFields(c, { remaining: 'cents', remainingMonths: 'int' }) }));
     if (contracts.length) out.contracts = contracts as unknown as OpeningPosition['contracts'];
     const deposits = list(raw.deposits).map((d) => ({ id: need(str(d.id), d.id as string), ...copyFields(d, { unapplied: 'cents' }) }));
     if (deposits.length) out.deposits = deposits as unknown as OpeningPosition['deposits'];
     if (raw.accrued !== undefined) out.accrued = copyFields(need(isObj(raw.accrued), raw.accrued as Obj), { wages: 'cents', other: 'cents' }) as unknown as OpeningPosition['accrued'];
   }
+  if (schema === 3) {
+    const layers = list(raw.inventoryLayers).map((l) => ({ id: need(str(l.id), l.id as string), ...copyFields(l, { units: 'units', cost: 'cents' }) }));
+    if (layers.length) out.inventoryLayers = layers as unknown as OpeningPosition['inventoryLayers'];
+    const land = list(raw.land).map((l) => ({ id: need(str(l.id), l.id as string), ...copyFields(l, { cost: 'cents' }) }));
+    if (land.length) out.land = land as unknown as OpeningPosition['land'];
+    const intangibles = list(raw.intangibles).map((a) => ({ id: need(str(a.id), a.id as string), ...copyFields(a, { cost: 'cents', accumulatedAmortization: 'cents', remainingLifeMonths: 'int' }) }));
+    if (intangibles.length) out.intangibles = intangibles as unknown as OpeningPosition['intangibles'];
+  } else if (raw.inventoryLayers !== undefined || raw.land !== undefined || raw.intangibles !== undefined) {
+    // An earlier schema cannot hold Tier 2 records: ignoring them would misread layered inventory as stated cost.
+    throw new Invalid();
+  }
   return out;
 }
 
-function reviveSettings(raw: unknown): LedgerSettings {
+/** Balance sheet accounts added in Phase 5E.3: a schema 1 or 2 opening position cannot hold them. */
+const TIER2_ACCOUNTS: ReadonlySet<string> = new Set(['land', 'intangibleAssets', 'accumulatedAmortization', 'accumulatedImpairment']);
+
+function reviveSettings(raw: unknown, schema: LabSchema): LedgerSettings {
   if (!isObj(raw) || !isObj(raw.incomeTax)) throw new Invalid();
   const t = raw.incomeTax;
-  return { incomeTax: { enabled: need(typeof t.enabled === 'boolean', t.enabled as boolean), rate: need(finite(t.rate), t.rate as number) } };
+  const out: LedgerSettings = { incomeTax: { enabled: need(typeof t.enabled === 'boolean', t.enabled as boolean), rate: need(finite(t.rate), t.rate as number) } };
+  // Schema 3: the inventory cost flow, kept when present (absent means FIFO).
+  if (schema < 3 && raw.inventoryCostFlow !== undefined) throw new Invalid(); // never silently dropped
+  if (schema === 3 && raw.inventoryCostFlow !== undefined) out.inventoryCostFlow = need(oneOf(raw.inventoryCostFlow, COST_FLOWS), raw.inventoryCostFlow as NonNullable<LedgerSettings['inventoryCostFlow']>);
+  return out;
 }
 
 /**
@@ -430,7 +494,7 @@ export function reviveLabDocument(raw: unknown, schema: LabSchema = LAB_SCHEMA_V
     const doc: LabDocument = {
       name: cleanName(raw.name, 'Untitled business'),
       opening: reviveOpening(raw.opening, schema),
-      settings: reviveSettings(raw.settings),
+      settings: reviveSettings(raw.settings, schema),
       transactions: txs.map((t) => reviveTransaction(t, schema)),
     };
     return evaluate(doc).ok ? doc : null;
@@ -449,6 +513,24 @@ export function reviveLabDocument(raw: unknown, schema: LabSchema = LAB_SCHEMA_V
  */
 export function migrateV1toV2(doc: LabDocument): LabDocument {
   return JSON.parse(JSON.stringify(doc)) as LabDocument;
+}
+
+/**
+ * Schema 2 to schema 3 (Phase 5E.3). The same argument: every schema 2
+ * document is a valid schema 3 document with the same meaning. Units,
+ * depreciation methods, inventory layers and the cost flow setting are
+ * optional additions whose absence means what schema 2 meant (stated-cost
+ * inventory, straight-line depreciation, FIFO, which a business without
+ * units never uses). A pure copy; same input, same output.
+ */
+export function migrateV2toV3(doc: LabDocument): LabDocument {
+  return JSON.parse(JSON.stringify(doc)) as LabDocument;
+}
+
+/** A revived document of an earlier schema, brought to the current one through each named step. */
+export function migrateToCurrent(doc: LabDocument, from: LabSchema): LabDocument {
+  const v2 = from === 1 ? migrateV1toV2(doc) : doc;
+  return from === 3 ? doc : migrateV2toV3(v2);
 }
 
 // ---- saved scenarios ---------------------------------------------------------------------------
@@ -496,18 +578,21 @@ export function deleteScenario(list: LabScenario[], id: string): LabScenario[] {
  * refused rather than reconstructed.
  */
 export function loadScenario(s: LabScenario): { ok: true; doc: LabDocument } | { ok: false; message: string } {
-  if (s.schemaVersion !== 1 && s.schemaVersion !== LAB_SCHEMA_VERSION) return { ok: false, message: `“${s.name}” was saved by an incompatible version of the Lab and cannot be loaded.` };
-  const revived = reviveLabDocument(s.state, s.schemaVersion);
-  const doc = revived && s.schemaVersion === 1 ? migrateV1toV2(revived) : revived;
+  // 5E.3: schema 2 scenarios are read too (by the schema 2 whitelist) and migrated.
+  if (s.schemaVersion !== 1 && s.schemaVersion !== 2 && s.schemaVersion !== LAB_SCHEMA_VERSION) return { ok: false, message: `“${s.name}” was saved by an incompatible version of the Lab and cannot be loaded.` };
+  const from = s.schemaVersion as LabSchema;
+  const revived = reviveLabDocument(s.state, from);
+  const doc = revived && migrateToCurrent(revived, from);
   return doc ? { ok: true, doc } : { ok: false, message: `“${s.name}” no longer replays on this engine and cannot be loaded.` };
 }
 
 /**
  * Stored scenarios: each is kept only if its envelope and its state are
- * valid. `schema` is the version of the list being read: a schema 2 list may
- * still hold scenarios saved as schema 1 (they are read by the schema 1
- * whitelist and migrated); a schema 1 list holds only schema 1 scenarios.
- * Kept scenarios come back as schema 2.
+ * valid. `schema` is the version of the list being read: a list may hold
+ * scenarios saved by its own schema or an earlier one (each is read by the
+ * whitelist of the schema it was saved with and migrated); a schema 1 list
+ * holds only schema 1 scenarios. Kept scenarios come back as the current
+ * schema (5E.3: was "as schema 2").
  */
 export function reviveScenarios(raw: unknown, schema: LabSchema = LAB_SCHEMA_VERSION): { scenarios: LabScenario[]; dropped: number } {
   if (!Array.isArray(raw)) return { scenarios: [], dropped: 0 };
@@ -515,10 +600,10 @@ export function reviveScenarios(raw: unknown, schema: LabSchema = LAB_SCHEMA_VER
   let dropped = 0;
   for (const item of raw.slice(0, MAX_LAB_SCENARIOS * 2)) {
     if (!isObj(item) || !str(item.id) || !str(item.name, LAB_NAME_MAX) || item.module !== 'accountingLab'
-      || !(item.schemaVersion === 1 || (schema === 2 && item.schemaVersion === 2)) || !finite(item.savedAt) || scenarios.some((s) => s.id === item.id)) { dropped++; continue; }
+      || !((item.schemaVersion === 1 || item.schemaVersion === 2 || item.schemaVersion === 3) && item.schemaVersion <= schema) || !finite(item.savedAt) || scenarios.some((s) => s.id === item.id)) { dropped++; continue; }
     const revived = reviveLabDocument(item.state, item.schemaVersion as LabSchema);
     if (!revived) { dropped++; continue; }
-    const state = item.schemaVersion === 1 ? migrateV1toV2(revived) : revived;
+    const state = migrateToCurrent(revived, item.schemaVersion as LabSchema);
     scenarios.push({ id: item.id, name: item.name.trim(), module: 'accountingLab', schemaVersion: LAB_SCHEMA_VERSION, savedAt: item.savedAt, state });
     if (scenarios.length >= MAX_LAB_SCENARIOS) break;
   }
