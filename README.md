@@ -73,3 +73,5 @@ npm run preview
 Asset assumptions (returns, volatilities, correlations) and crash profiles are documented long-run approximations for broad asset classes — defensible directional inputs, not live market data. Vantage analyzes whatever company figures you enter, so its output is only as good as the inputs you provide (as any DCF or ratio analysis is).
 
 See `EXPLAINER.md` for a full line-by-line walkthrough of the MonteVue engine and codebase.
+
+Contributors and agent sessions: the standing development workflow (commit, push, CI, update the local preview folder; no merge to `main` or production deploy without the owner's release authorization) is in [`docs/DEVELOPMENT_WORKFLOW.md`](docs/DEVELOPMENT_WORKFLOW.md).

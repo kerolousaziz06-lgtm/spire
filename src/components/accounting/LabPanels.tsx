@@ -13,6 +13,7 @@ import {
   type Figures, type LabDocument,
 } from '../../lib/accountingLab';
 import { Disclosure } from '../learn/Disclosure';
+import { Change } from './Statements';
 import { Explain } from '../learn/Explain';
 import { CONCEPTS } from '../../lib/learn/concepts';
 import { LAB_CONCEPTS, conceptFor, explainOpening, explainReconciliation, explainTransaction } from '../../lib/learn/accounting';
@@ -61,15 +62,6 @@ export function History({ doc, step, onSelect, onEdit, onDelete, onMove, editing
 
 // ---- the selected transaction ------------------------------------------------------------------
 
-function Delta({ label, c }: { label: string; c: number }) {
-  return (
-    <div className={`al-kpi${c !== 0 ? ' is-changed' : ''}`}>
-      <span className="al-kpi-label">{label}</span>
-      <span className="al-kpi-value tabular">{c === 0 ? 'no change' : <><span aria-hidden="true">{c > 0 ? '▲ ' : '▼ '}</span>{fmtCents(c, { signed: true })}</>}</span>
-    </div>
-  );
-}
-
 export function JournalTable({ entries, doc, caption }: { entries: readonly JournalEntry[]; doc: LabDocument; caption?: string }) {
   const labels = recordLabels(doc);
   return (
@@ -96,6 +88,8 @@ export function JournalTable({ entries, doc, caption }: { entries: readonly Jour
   );
 }
 
+export type StatementId = 'income' | 'balance' | 'cash';
+
 type ChangeProps = {
   doc: LabDocument;
   step: number;
@@ -105,16 +99,72 @@ type ChangeProps = {
   onLatest: () => void;
   /** The engine's report for the position on screen. */
   report: Report;
+  /** Opens one full statement (the summary tiles link to them). */
+  onOpenStatement?: (s: StatementId) => void;
 };
 
-export function ChangeSummary({ doc, step, record, delta, latest, onLatest, report }: ChangeProps) {
+/** One compact line of a statement summary: what this activity changed, and the cumulative figure. */
+function TileRow({ label, c, total }: { label: string; c: number | null; total: number }) {
+  return (
+    <tr>
+      <th scope="row">{label}</th>
+      {c !== null && <td className="al-num tabular">{c === 0 ? <span className="al-chg is-none" aria-label="no change">{'–'}</span> : <Change c={c} />}</td>}
+      <td className="al-num tabular">{fmtCents(total)}</td>
+    </tr>
+  );
+}
+
+/**
+ * D14 corrective pass: the three statements side by side as small summaries, always visible. Every figure is a field
+ * of the engine's report (the "this activity" column is the report after minus the report before); nothing is summed
+ * here. Each tile opens its full statement.
+ */
+export function StatementTiles({ report, delta, onOpen }: { report: Report; delta: Figures | null; onOpen?: (s: StatementId) => void }) {
+  const is = report.incomeStatement, bs = report.balanceSheet, cf = report.cashFlow;
+  const d = (k: string) => (delta ? delta[k] ?? 0 : null);
+  const head = (
+    <thead><tr><th scope="col"><span className="al-sr">Line</span></th>{delta && <th scope="col" className="al-num">This activity</th>}<th scope="col" className="al-num">Total</th></tr></thead>
+  );
+  const tile = (id: StatementId, title: string, rows: { label: string; key: string; total: number }[]) => (
+    <section className="al-tile" aria-label={`${title}, summary`}>
+      <div className="al-tile-head">
+        <h3 className="al-h3">{title}</h3>
+        {onOpen && <button type="button" className="al-link" onClick={() => onOpen(id)} aria-label={`Open the full ${title.toLowerCase()}`}>Full statement</button>}
+      </div>
+      <table className="al-tile-table">{head}<tbody>{rows.map((r) => <TileRow key={r.key} label={r.label} c={d(r.key)} total={r.total} />)}</tbody></table>
+    </section>
+  );
+  return (
+    <div className="al-tiles">
+      {tile('income', 'Income statement', [
+        { label: 'Revenue', key: 'is=totalRevenue', total: is.totalRevenue },
+        { label: 'Net income', key: 'is=netIncome', total: is.netIncome },
+      ])}
+      {tile('balance', 'Balance sheet', [
+        { label: 'Assets', key: 'bs=totalAssets', total: bs.totalAssets },
+        { label: 'Liabilities', key: 'bs=totalLiabilities', total: bs.totalLiabilities },
+        { label: 'Equity', key: 'bs=totalEquity', total: bs.totalEquity },
+      ])}
+      {tile('cash', 'Cash flow', [
+        { label: 'Operating', key: 'cf=operatingIndirect', total: cf.operatingIndirect.total },
+        { label: 'Investing', key: 'cf=investing', total: cf.investing.total },
+        { label: 'Financing', key: 'cf=financing', total: cf.financing.total },
+        { label: 'Change in cash', key: 'cf=netChange', total: cf.netChange },
+      ])}
+    </div>
+  );
+}
+
+export function ChangeSummary({ doc, step, record, delta, latest, onLatest, report, onOpenStatement }: ChangeProps) {
   if (!record || !delta) {
     return (
       <section className="al-card al-change" aria-labelledby="al-change-title" aria-live="polite">
-        <p className="al-kicker">Effect of the latest activity</p>
-        <h2 id="al-change-title" className="al-h2">Opening position</h2>
-        <p className="al-summary">The statements below show where the year starts. {doc.transactions.length > 0 ? 'Select a transaction to see what it changed.' : 'Record a transaction to see what it changes.'}</p>
-        {!latest && <button type="button" className="al-btn al-btn--small" onClick={onLatest}>Show the latest position</button>}
+        <div className="al-change-head">
+          <h2 id="al-change-title" className="al-h2"><span className="al-kicker-inline">Effect of the latest activity</span> Opening position</h2>
+          {!latest && <button type="button" className="al-btn al-btn--small" onClick={onLatest}>Show the latest position</button>}
+        </div>
+        <p className="al-summary">{doc.transactions.length > 0 ? 'Select a transaction to see what it changed.' : 'Record a transaction to see its journal entry and what it changes.'}</p>
+        <StatementTiles report={report} delta={null} onOpen={onOpenStatement} />
         <Explain concept={CONCEPTS.labDoubleEntry} context={explainOpening(report)} trigger="How the statements connect" />
       </section>
     );
@@ -125,9 +175,8 @@ export function ChangeSummary({ doc, step, record, delta, latest, onLatest, repo
   const receivable = delta['bs:incomeTaxReceivable'] ?? 0;
   return (
     <section className="al-card al-change" aria-labelledby="al-change-title" aria-live="polite">
-      <p className="al-kicker">{latest ? 'Effect of the latest activity' : `Effect of activity #${step}`}</p>
       <div className="al-change-head">
-        <h2 id="al-change-title" className="al-h2">#{step} {describe(record.transaction as Transaction, doc)}</h2>
+        <h2 id="al-change-title" className="al-h2"><span className="al-kicker-inline">{latest ? 'Effect of the latest activity' : `Effect of activity #${step}`}</span> #{step} {describe(record.transaction as Transaction, doc)}</h2>
         {!latest && <button type="button" className="al-btn al-btn--small" onClick={onLatest}>Show the latest position</button>}
       </div>
       {!latest && <p className="al-viewing">Viewing the position after #{step} of {doc.transactions.length}. Later transactions are not included.</p>}
@@ -135,7 +184,18 @@ export function ChangeSummary({ doc, step, record, delta, latest, onLatest, repo
       {record.warnings.map((w) => <p key={w.code} className="al-warn" role="status"><strong>Warning:</strong> {w.message}</p>)}
 
       <div className="al-change-body">
-        <div>
+        <div className="al-change-journal">
+          <h3 className="al-h3">Journal entry <span className="al-h3-sub">debits = credits</span></h3>
+          {record.entries.length > 0
+            ? <JournalTable entries={record.entries} doc={doc} caption={`Journal entry for #${step}`} />
+            : <p className="al-summary">No journal entry: its amount is zero.</p>}
+          <p className="al-cashnote">{cash ? `Cash moved: ${record.entries.flatMap((e) => e.lines.filter((l) => l.cashFlow).map((l) => cashFlowLine(l.cashFlow!).label)).join(', ')}.` : 'No cash moved.'}</p>
+          {record.entries.length > 0 && (
+            <Disclosure label="What debit and credit mean">
+              <p className="al-help">Debits record increases in assets and expenses; credits record increases in liabilities, equity and revenue. Every entry&apos;s debits equal its credits.</p>
+            </Disclosure>
+          )}
+        <div className="al-change-plain">
           <h3 className="al-h3">What this transaction changed</h3>
           {effects.length === 0 ? <p className="al-summary">Nothing: its amount is zero, so no journal entry was recorded.</p> : (
             <ul className="al-effects">
@@ -148,7 +208,6 @@ export function ChangeSummary({ doc, step, record, delta, latest, onLatest, repo
               ))}
             </ul>
           )}
-          <p className="al-cashnote">{cash ? `Cash moved: ${record.entries.flatMap((e) => e.lines.filter((l) => l.cashFlow).map((l) => cashFlowLine(l.cashFlow!).label)).join(', ')}.` : 'No cash moved.'}</p>
           {taxChange !== 0 && (
             <p className="al-taxnote">
               Income tax for the year was recalculated as well: tax expense {fmtCents(taxChange, { signed: true })}
@@ -157,41 +216,40 @@ export function ChangeSummary({ doc, step, record, delta, latest, onLatest, repo
               . This is an accrual, not a cash payment.
             </p>
           )}
+          <Explain key={step} concept={CONCEPTS[conceptFor(record.transaction.kind as TransactionKind)]}
+            context={explainTransaction(record.transaction as Transaction, delta, record.entries, report)} trigger="Why did it change?" />
         </div>
-        <div>
-          <h3 className="al-h3">Effect on the statements</h3>
-          <div className="al-kpis">
-            <Delta label="Net income" c={delta['is=netIncome'] ?? 0} />
-            <Delta label="Cash" c={delta['bs:cash'] ?? 0} />
-            <Delta label="Total assets" c={delta['bs=totalAssets'] ?? 0} />
-            <Delta label="Total liabilities" c={delta['bs=totalLiabilities'] ?? 0} />
-            <Delta label="Total equity" c={delta['bs=totalEquity'] ?? 0} />
-          </div>
-          <p className="al-help">Changes caused by #{step} alone, from the engine&apos;s statements before and after it. The statements below show the cumulative position, not this change.</p>
+        </div>
+        <div className="al-change-tiles">
+          <StatementTiles report={report} delta={delta} onOpen={onOpenStatement} />
+          <Disclosure label="How to read these figures">
+            <p className="al-help">&quot;This activity&quot; is the change caused by #{step} alone, from the engine&apos;s statements before and after it. &quot;Total&quot; is the cumulative position, which is what the full statements show.</p>
+          </Disclosure>
         </div>
       </div>
 
-      <Explain key={step} concept={CONCEPTS[conceptFor(record.transaction.kind as TransactionKind)]}
-        context={explainTransaction(record.transaction as Transaction, delta, record.entries, report)} trigger="Why did it change?" />
-
-      {record.entries.length > 0 && (
-        <Disclosure label="Journal entry (debits = credits)">
-          <JournalTable entries={record.entries} doc={doc} caption={`Journal entry for #${step}`} />
-          <p className="al-help">Debits record increases in assets and expenses; credits record increases in liabilities, equity and revenue. Every entry&apos;s debits equal its credits.</p>
-        </Disclosure>
-      )}
     </section>
   );
 }
 
 // ---- details -----------------------------------------------------------------------------------
 
+/** The activity workspace's journal: every entry posted so far (the trial balance now lives with the checks). */
 export function JournalPanel({ report, doc }: { report: Report; doc: LabDocument }) {
-  const tb = report.trialBalance;
   return (
     <div className="al-details-body">
-      <p className="al-help">Every entry posted so far, then the engine&apos;s year-end income tax entry (when tax is on). Statements are built from these entries only.</p>
       {report.journal.length === 0 ? <p className="al-empty">No entries yet.</p> : <JournalTable entries={report.journal} doc={doc} caption="Journal" />}
+      <Disclosure label="About the journal">
+        <p className="al-help">Every entry posted so far, then the engine&apos;s year-end income tax entry (when tax is on). Statements are built from these entries only.</p>
+      </Disclosure>
+    </div>
+  );
+}
+
+export function TrialBalance({ report }: { report: Report }) {
+  const tb = report.trialBalance;
+  return (
+    <>
       <h3 className="al-h3">Trial balance</h3>
       <table className="al-journal">
         <thead><tr><th scope="col">Account</th><th scope="col" className="al-num">Debit</th><th scope="col" className="al-num">Credit</th></tr></thead>
@@ -202,6 +260,16 @@ export function JournalPanel({ report, doc }: { report: Report; doc: LabDocument
           <tr className="al-row is-total"><th scope="row">Total</th><td className="al-num tabular">{fmtCents(tb.totalDebits)}</td><td className="al-num tabular">{fmtCents(tb.totalCredits)}</td></tr>
         </tbody>
       </table>
+    </>
+  );
+}
+
+/** Accounting verification: the trial balance and the engine's checks together. */
+export function VerificationPanel({ report }: { report: Report }) {
+  return (
+    <div className="al-verify">
+      <div><TrialBalance report={report} /></div>
+      <div><h3 className="al-h3">Checks</h3><ChecksPanel report={report} /></div>
     </div>
   );
 }
@@ -491,7 +559,9 @@ export function ChecksPanel({ report }: { report: Report }) {
   return (
     <div className="al-details-body">
       <Explain concept={CONCEPTS.labReconciliation} context={explainReconciliation(report)} trigger="Distress or an accounting error?" />
-      <p className="al-help">The engine checks these after every transaction and refuses any transaction that would break one. They are accounting identities, apart from the one marked as a Lab rule.</p>
+      <Disclosure label="What the checks mean">
+        <p className="al-help">The engine checks these after every transaction and refuses any transaction that would break one. They are accounting identities, apart from the one marked as a Lab rule.</p>
+      </Disclosure>
       <ul className="al-checks">
         {report.invariants.map((i) => (
           <li key={i.id} className={i.ok ? 'is-ok' : 'is-bad'}>

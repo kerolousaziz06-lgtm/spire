@@ -1113,3 +1113,75 @@ The "Explore" group of the toolbar is where Experiments (5D) and Scenarios alrea
 - The template banner and the opening position editor are still large. The opening editor remains a tab, not a separate view.
 - Area names are the 5E.2 and 5E.3 group names; they were not rewritten or reordered by frequency of use.
 - The finance review of the explanations (EDUCATIONAL_CONTENT_SPEC §10), the Phase 7 redesign, D13 limits and D17 are unchanged.
+
+
+---
+
+## 18. D14 corrective pass (as built)
+
+The owner inspected the section 17 interface and found the improvement marginal: headings, borders and category buttons had been added but
+the effect of a transaction was still spread over a journal, three long statements and a tabbed details card. This pass changes what is
+on screen, not the accounting: no engine, formula, dataset or persistence change, and no 5E.4 feature. Every figure is still read from
+the engine's report; the new summaries show the difference between the report after a transaction and the report before it, as the
+change columns already did.
+
+### 18.1 What the first screen now holds
+
+| Place | Content |
+|---|---|
+| Header | Business name; four labelled control groups: Your changes (undo, redo, reset), Business (opening position and templates, assumptions), Explore (experiments, scenarios), Reference (concepts) |
+| Left column | The new-transaction form; below it the activity workspace with two tabs, Transactions (the list, edit, move, delete) and Journal (every entry posted so far) |
+| Effect card | Left: the selected transaction's **engine-generated journal entry** (debit and credit columns), the cash note, and the plain-language "What this transaction changed" list. Right: **three statement summaries at once** (income statement, balance sheet, cash flow), each with "This activity" (signed, with an arrow) and "Total" (cumulative), each linking to its full statement |
+| Statements card | A tab bar (Income statement, Balance sheet, Cash flow) and the one chosen statement in full |
+| Supporting card | Two tabs: Records (supporting business information) and Checks and trial balance (accounting verification) |
+
+The journal entry is shown by default. It was behind a closed disclosure. The three summaries are shown from the opening position on
+(totals only until a transaction is selected).
+
+### 18.2 Summaries and statements
+
+- Summary lines: income statement (revenue, net income); balance sheet (assets, liabilities, equity); cash flow (operating, investing, financing, change in cash). "This activity" is `changes(before, after)` for the same keys the full statements use; "Total" is the report's own field. No sum is formed in the interface.
+- Signs and units are the engine's. An arrow shows direction only; nothing is coloured as good or bad. A liability going up is "up".
+- Statements: one statement is mounted at a time under a tab bar that never moves. Opening the balance sheet, or showing every zero line, therefore cannot push the cash flow tab down, and no statement has to be scrolled past to reach another. Arrow keys, Home and End move between the tabs. A summary's "Full statement" link selects the tab and moves focus to it. The cash flow method (indirect or direct) and its explanation are part of the cash flow tab.
+- "Show before" and "Show zero lines" apply to whichever statement is open.
+
+### 18.3 The old details card, separated by purpose
+
+| Before (one card, six tabs) | Now |
+|---|---|
+| Opening position (with templates) | Business setup: a panel opened from the header ("Opening position and templates") |
+| Journal | Activity workspace: a tab beside the transaction list. The trial balance moved out with the checks |
+| Records | Supporting information: a tab of the supporting card |
+| Checks (and the trial balance in the Journal tab) | Accounting verification: the trial balance and the 18 checks together, one tab of the supporting card; the status bar's checks badge opens it |
+| Concepts | Reference: a panel opened from the header, independent of any transaction. Contextual explanations ("Why did it change?") stay where they were |
+| Assumptions | Model configuration and methodology: a panel opened from the header |
+
+The header panels (opening position, assumptions, concepts) open one at a time in a card between the status bar and the workspace and close with a Close button or the same header button. Experiments and scenarios open as before.
+
+### 18.4 Progressive disclosure
+
+- Closed until asked for, content unchanged: "What debit and credit mean", "How to read these figures" (the two columns), "About the journal", "What the checks mean".
+- A field's help text no longer takes a line under every field. It stays in the page as the field's description, and appears beside the field while the field is in use. It floats rather than pushing the form down: an earlier trial that removed it from the layout moved the Record button between pressing and releasing a click and lost the click, so the browser suite now asserts that showing the help does not move the button.
+- Material warnings are untouched: transaction warnings, refusals, the income tax accrual note, and failed checks stay visible.
+- Removed duplication: the five-figure KPI strip is replaced by the three summaries; the "Where the business stands" heading, the "Supporting detail" kicker and the "Area" label were removed.
+
+### 18.5 Layout coupling
+
+- Lab: the left column, the effect card and the statements card are separate; a tall statement no longer resizes anything beside it.
+- MonteVue: the correlation matrix and the frontier sat in grid rows shared with the retirement card and the risk card, and stretched to the tallest card in the row. Opening the retirement simulator ("Adjust") made the correlation card grow from 292px to 744px. Those two charts now keep their own natural height (`align-self: start`, fixed row height in the matrix). A side effect: the frontier card's bottom edge no longer lines up with the risk card's (Phase 7 backlog).
+- Other modules were not audited for the same pattern.
+
+### 18.6 Narrow screens
+
+Header buttons are smaller and pack several to a line below 600px; the equation bar uses a smaller size; the journal table scrolls inside the effect card if it must; the verification grid shrinks to the card instead of forcing 300px columns. At 390px the order is form, effect (journal, then summaries), activity workspace, statements, supporting information.
+
+### 18.7 Verification
+
+- `verify:accounting-lab`: 345 assertions (minimum raised from 343). The static-markup checks that assumed all three statements on one screen now render the other two statements directly; the journal-disclosure assertion was replaced (old text kept in a comment) and two assertions added (summaries; closed disclosures).
+- `browser:accounting-lab`: 196 checks (157 before this pass). No check was dropped without a replacement; three section 17 checks (the six-tab list, the "Where the business stands" heading, the "Supporting detail" label) were replaced by their equivalents for the new structure, with the old wording in comments. Other existing checks were adapted only where the structure moved (the helper that opens a statement, tab or panel; the transaction-list helper; selectors). New checks cover: the journal entry on screen by default with debits equal to credits and level with the summaries; three summaries in the first screen at 1440x900, with signs; agreement of each summary with its full statement; the cash flow tab not moving while each statement and "show zero lines" expand; the form and effect card not resizing; the header groups and each panel (business setup, model, reference, verification, records); field help in the page but not showing, appearing on focus, and not moving the Record button; the first screen at 1280x800 and the 390px width; undo, redo and persistence through a reload; and MonteVue: the retirement simulator opening grows only its own card, the correlation matrix, frontier, fan chart and risk card keep their sizes.
+- Verified that the MonteVue check detects the old behaviour: with the earlier rules reinstated the correlation card went 292px to 744px.
+- Screenshots reviewed at 1440x900, 1280x800 and 390px.
+
+### 18.8 Remaining usability limitations
+
+See REMEDIATION_PLAN Phase 7 backlog, "Found in the D14 passes". In short: the page is still long on a phone, wide screens leave the open statement sparse, statements cannot be compared side by side, the template banner and opening editor are large, and the sidebar takes a fifth of a 390px screen.

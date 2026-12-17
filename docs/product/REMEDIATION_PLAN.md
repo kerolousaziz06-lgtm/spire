@@ -415,6 +415,21 @@ Split into independent pieces:
 
 User feedback recorded with it: the Accounting Lab has substantial useful content but too little visual hierarchy, and the user had difficulty knowing where to look next. Whether a narrow hierarchy pass should come before the Lab expansion adds more controls is decision D14 (ACCOUNTING_LAB_EXPANSION_SPEC §8).
 
+#### Phase 7 backlog: found in the D14 passes (not fixed; Phase 7 is the redesign)
+
+Recorded after the D14 hierarchy pass and its corrective pass (ACCOUNTING_LAB_SPEC §§17-18).
+
+- **Phone layout.** The Accounting Lab is still one long column at 390px, and the app's left navigation takes about a fifth of that width. Reconsider the navigation on a phone and the order and length of the Lab column.
+- **Statement presentation.** One statement at a time removes coupling, but a wide screen leaves a long statement sparse, and there is no side-by-side or period comparison view. Consider an optional "compare" layout (for 5E.4's experiments and analysis).
+- **Statement summaries.** A fixed set of lines per statement; a student cannot choose which. Consider letting a summary show the lines a transaction actually moved.
+- **Header controls.** Eight buttons in four groups wrap on narrow screens; the opening position, assumptions and concepts could be one "business and reference" menu.
+- **Template banner and opening editor.** Both are large; the opening editor is still a long form with record rows.
+- **Area names and order.** The ten areas are the old group names, in engineering order, not by how often they are used or by the questions a student asks.
+- **Field help.** Help now floats beside the focused field and can cover the field below it. Touch users see it only while a field is focused. Consider an explicit help control.
+- **Grid coupling elsewhere.** Only MonteVue was audited. Vantage, M&A, Ledger and the Screener were not checked for cards that stretch to a neighbour's height. In MonteVue the frontier card's bottom edge no longer lines up with the risk card's; decide the intended alignment.
+- **Stat card layout** (found in Phase 4A, still open): an open explanation in the narrow 5th-percentile card makes the cards beside it tall.
+- **Explanations.** The finance review of the educational wording (EDUCATIONAL_CONTENT_SPEC §10) is still outstanding.
+
 #### Financial Motion (approved design concept, not implemented)
 
 Recorded in Phase 5D for Phase 7. It applies across modules (PRODUCT_SPEC §5.1):

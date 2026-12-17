@@ -15,7 +15,7 @@
   font-family: var(--font-mono); font-size: var(--fs-xs); letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-muted);
 }
 .al-title { font-size: var(--fs-2xl); font-weight: 600; letter-spacing: -0.01em; margin-top: 2px; }
-.al-toolbar { display: flex; gap: var(--s3); flex-wrap: wrap; }
+.al-toolbar { display: flex; gap: var(--s2) var(--s3); flex-wrap: wrap; }
 .al-toolgroup { display: flex; gap: var(--s2); flex-wrap: wrap; }
 .al-toolgroup + .al-toolgroup { padding-left: var(--s3); border-left: 1px solid var(--border); }
 
@@ -77,6 +77,18 @@
 .al-ok { font-size: var(--fs-sm); color: var(--gain); }
 
 /* ---- form ---- */
+/* A field's help appears beside the field while it is in use. It floats (absolutely positioned, ignoring the pointer) so showing and
+   hiding it never moves the layout: moving it would shift the Record button between a click's press and release and lose the click.
+   It stays in the page, so assistive technology still reads it as the field's description. */
+.al-form .al-field, .al-form .al-choice { position: relative; }
+.al-form .al-field .al-help, .al-form .al-choice .al-help {
+  position: absolute; left: 0; right: 0; top: 100%; z-index: 5; margin-top: 2px; padding: 6px 8px; pointer-events: none;
+  background: var(--bg-panel); border: 1px solid var(--border-strong); border-radius: var(--r-sm); box-shadow: 0 6px 16px rgba(0,0,0,0.45);
+  clip-path: inset(50%); opacity: 0; height: 1px; overflow: hidden; padding-block: 0; border-width: 0;
+}
+.al-form .al-field:focus-within .al-help, .al-form .al-choice:focus-within .al-help {
+  clip-path: none; opacity: 1; height: auto; overflow: visible; padding: 6px 8px; border-width: 1px;
+}
 .al-form { display: flex; flex-direction: column; gap: var(--s2); }
 .al-form-head { display: flex; justify-content: space-between; align-items: center; }
 .al-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; border: none; }
@@ -114,17 +126,44 @@
 .al-history-num { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-muted); min-width: 28px; padding-top: 2px; }
 .al-history-actions { display: flex; flex-shrink: 0; }
 
-/* ---- change summary ---- */
+/* ---- change summary: the journal entry beside the three statement summaries ---- */
+.al-kicker-inline { display: block; font-family: var(--font-mono); font-size: var(--fs-xs); letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-muted); font-weight: 400; margin-bottom: 2px; }
+.al-h3-sub { text-transform: none; letter-spacing: 0; font-family: inherit; margin-left: 6px; }
+.al-change-journal .al-h3, .al-change-plain .al-h3 { margin-top: 0; }
+.al-change-journal, .al-change-tiles, .al-change-plain { min-width: 0; }
+.al-change-journal { overflow-x: auto; }
+.al-change-tiles { display: flex; flex-direction: column; gap: var(--s1); }
+.al-tiles { display: flex; flex-direction: column; gap: var(--s2); }
+.al-change > .al-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+.al-tile { border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--s2) var(--s3); min-width: 0; }
+.al-tile-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s2); }
+.al-tile-head .al-h3 { margin: 0 0 2px; }
+.al-link { background: none; border: none; padding: 0; font: inherit; font-size: var(--fs-xs); color: var(--accent-bright); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.al-tile-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); table-layout: fixed; }
+.al-tile-table th:first-child { width: 36%; }
+.al-tile-table th, .al-tile-table td { padding: 1px 0; font-weight: 400; text-align: left; }
+.al-tile-table thead th { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); text-align: right; }
+.al-tile-table td { padding-left: var(--s2); text-align: right; white-space: nowrap; }
+.al-tile-table .al-chg { font-size: var(--fs-xs); }
+.al-change-plain { border-top: 1px solid var(--border); margin-top: var(--s2); padding-top: var(--s2); display: flex; flex-direction: column; gap: var(--s1); }
+.al-change-plain .al-cashnote, .al-change-plain .al-taxnote { margin-top: 0; }
+.al-change-journal .al-cashnote { margin-top: var(--s1); }
+.al-panel-head { display: flex; justify-content: space-between; align-items: center; gap: var(--s3); margin-bottom: var(--s2); }
+.al-verify { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: var(--s4); margin-top: var(--s2); }
+.al-verify .al-details-body { margin-top: 0; }
+.al-verify > div > .al-h3 { margin-top: 0; }
+.al-tabs--plain { margin-bottom: var(--s2); }
+.al-journalcard { padding: var(--s2) var(--s3); }
+.al-journalcard .al-details-body { margin-top: 0; }
+.al-details { padding-top: var(--s2); }
+.al-details .al-details-body { margin-top: var(--s1); }
+
 .al-change { display: flex; flex-direction: column; gap: var(--s2); border-color: var(--border-strong); border-left: 3px solid var(--accent); }
 .al-change .al-h2 { font-size: var(--fs-lg); }
 .al-kicker { margin: 0; }
-.al-section-title { font-size: var(--fs-base); font-weight: 600; margin: var(--s2) 0 0; }
 .al-section-sub { font-family: var(--font-mono); font-size: var(--fs-xs); letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-muted); font-weight: 400; margin-left: 8px; }
 .al-slot-rest { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; }
 .al-slot-form, .al-slot-history, .al-slot-impact { min-width: 0; }
-.al-details > .al-kicker { margin-bottom: var(--s2); }
-.al-tab.has-gap { margin-left: var(--s2); position: relative; }
-.al-tab.has-gap::before { content: ''; position: absolute; left: -6px; top: 6px; bottom: 6px; border-left: 1px solid var(--border-strong); }
 
 /* ---- activity picker: an area, then what happens in it ---- */
 .al-area { display: flex; flex-direction: column; gap: 4px; }
@@ -144,10 +183,6 @@
 .al-cashnote, .al-taxnote { font-size: var(--fs-sm); color: var(--text-secondary); margin-top: var(--s2); }
 .al-taxnote { border-left: 2px solid var(--warn); padding-left: var(--s2); }
 .al-warn { border: 1px solid var(--warn); background: var(--warn-dim); border-radius: var(--r-md); padding: 6px 10px; font-size: var(--fs-sm); }
-.al-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: var(--s2); }
-.al-kpi { border: 1px solid var(--border); border-radius: var(--r-md); padding: 6px 8px; display: flex; flex-direction: column; }
-.al-kpi.is-changed { border-color: var(--border-strong); background: var(--accent-dim); }
-.al-kpi-value { font-size: var(--fs-sm); font-weight: 600; }
 
 /* ---- view bar ---- */
 .al-viewbar { display: flex; gap: var(--s4); align-items: center; flex-wrap: wrap; }
@@ -159,10 +194,12 @@
 .al-seg-opt:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* ---- statements ---- */
-.al-statements { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s3); align-items: start; }
-.al-statements.is-wide { grid-template-columns: minmax(0, 1fr); }
-@media (max-width: 1500px) { .al-statements { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 1100px) { .al-statements { grid-template-columns: minmax(0, 1fr); } }
+.al-statements { display: flex; flex-direction: column; gap: var(--s2); min-width: 0; overflow-x: auto; }
+/* One full statement at a time, in a panel under a tab bar that never moves: opening the balance sheet cannot push the cash flow tab down. */
+.al-statements-card { display: flex; flex-direction: column; gap: var(--s2); }
+.al-statements-card .al-card { background: transparent; border: none; padding: 0; border-radius: 0; }
+.al-stmt-bar { display: flex; align-items: center; gap: var(--s2) var(--s3); flex-wrap: wrap; }
+.al-stmt-bar .al-viewbar { margin-left: auto; gap: var(--s3); }
 .al-stmt { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
 .al-stmt caption { text-align: left; padding-bottom: var(--s2); }
 .al-stmt-title { display: block; font-size: var(--fs-base); font-weight: 600; }
@@ -258,13 +295,19 @@
   .al-recordrow > .al-icon-btn { grid-column: 1 / -1; justify-self: end; }
   .al-recordrow .al-field, .al-recordrow .al-input { min-width: 0; }
   .al-card { padding: var(--s3); }
-  .al-statusbar { gap: var(--s2) var(--s3); }
+  .al-statusbar { gap: var(--s1) var(--s3); padding: var(--s2); }
+  /* Header controls: smaller buttons that pack several to a line, so the first screen shows the form and not eight stacked buttons. */
+  .al-toolbar { gap: var(--s1) var(--s2); }
+  .al-toolgroup { gap: var(--s1); }
+  .al-toolgroup + .al-toolgroup { padding-left: 0; border-left: none; }
+  .al-btn { padding: 5px 8px; letter-spacing: 0.06em; }
+  .al-header { gap: var(--s2); }
+  .al-eq-part { gap: 4px; }
+  .al-journal th.is-credit { padding-left: var(--s3); }
+  .al-journal { font-size: var(--fs-xs); }
   .al-tabs { width: 100%; }
   .al-tab { padding: 6px 8px; }
-  .al-tab.has-gap { margin-left: 0; }
-  .al-tab.has-gap::before { display: none; }
-  .al-section-sub { display: block; margin-left: 0; }
-  .al-equation { font-size: var(--fs-base); }
+  .al-equation { font-size: var(--fs-sm); gap: 2px var(--s2); }
 }
 
 /* ---- experiments and concepts (Phase 5D) ---- */

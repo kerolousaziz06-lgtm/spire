@@ -311,6 +311,8 @@ Phases 5E.2 and 5E.3 are implemented (§4.11, §4.12), and the D14 hierarchy pas
 
 **Status: implemented.** `verify:accounting-lab` 343 (was 342) and `browser:accounting-lab` 157 checks (was 126), listed in ACCOUNTING_LAB_SPEC §17.7. The browser script now covers discoverability of every area and kind, keyboard use of the area buttons, recording and the labelled effect, validation alerts, access to all statements and detail tabs, reading order at wide and 390px widths, and no sideways scroll or clipped opening-editor fields at 1280×800 and 390. No engine or oracle test changed.
 
+**Corrective pass.** `verify:accounting-lab` 345 and `browser:accounting-lab` 196 checks (ACCOUNTING_LAB_SPEC §18.7). The browser suite now also exercises MonteVue (the retirement simulator opening must not resize the correlation matrix, frontier, fan chart or risk card) and was shown to fail against the old layout rules.
+
 ## 5. Test catalogue for confirmed findings
 
 Each test must fail on the current code and pass after the fix. "Fixture" means a synthetic `CompanyInput` or holdings object in the test.

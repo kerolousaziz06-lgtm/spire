@@ -137,7 +137,6 @@ export function TransactionForm({ doc, report, editing, nextId, onSubmit, onCanc
     <form className="al-card al-form" onSubmit={submit} aria-labelledby={`${uid}-title`}>
       <div className="al-form-head">
         <div>
-          <p className="al-kicker">What to do</p>
           <h2 id={`${uid}-title`} className="al-h2">{editing ? `Edit #${editing.index + 1}` : 'New transaction'}</h2>
         </div>
         <label className="al-toggle">
@@ -147,7 +146,6 @@ export function TransactionForm({ doc, report, editing, nextId, onSubmit, onCanc
       </div>
 
       <div className="al-area" role="group" aria-label="Area of the business">
-        <span className="al-label" id={`${uid}-area`}>Area</span>
         <div className="al-chips">
           {KIND_GROUPS.filter((g) => visibleKinds.some((k) => k.group === g)).map((g) => {
             const ks = visibleKinds.filter((k) => k.group === g);

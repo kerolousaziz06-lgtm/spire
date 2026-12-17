@@ -30,7 +30,7 @@ import { NumericInput } from '../components/NumericInput';
 import { fractionBetween } from '../lib/numberInput';
 import { TransactionForm } from '../components/accounting/TransactionForm';
 import { BalanceSheet, CashFlowStatement, IncomeStatement, type CashMethod, type StatementView } from '../components/accounting/Statements';
-import { AssumptionsPanel, ChangeSummary, ChecksPanel, ConceptsPanel, History, JournalPanel, RecordsPanel } from '../components/accounting/LabPanels';
+import { AssumptionsPanel, ChangeSummary, ConceptsPanel, History, JournalPanel, RecordsPanel, VerificationPanel, type StatementId } from '../components/accounting/LabPanels';
 import { Experiments } from '../components/accounting/Experiments';
 import { Explain } from '../components/learn/Explain';
 import { CONCEPTS } from '../lib/learn/concepts';
@@ -39,14 +39,31 @@ import { OpeningEditor } from '../components/accounting/OpeningEditor';
 import { ScenarioPanel } from '../components/accounting/ScenarioPanel';
 import './AccountingLab.css';
 
-type Tab = 'journal' | 'records' | 'checks' | 'concepts' | 'assumptions' | 'opening';
-const TABS: { id: Tab; label: string }[] = [
-  { id: 'journal', label: 'Journal' },
+// D14 corrective pass: the old six "details" tabs are separated by what they are for.
+//   statements   Income statement | Balance sheet | Cash flow, one full statement at a time at a fixed place
+//   activity     Transactions | Journal (the activity workspace, beside the form)
+//   support      Records | Checks and trial balance (supporting information and accounting verification)
+//   panel        Opening position and templates, Assumptions (business setup and model), Concepts (reference)
+type SupportTab = 'records' | 'checks';
+type ActivityTab = 'transactions' | 'journal';
+type PanelId = 'opening' | 'assumptions' | 'concepts';
+const STATEMENTS: { id: StatementId; label: string }[] = [
+  { id: 'income', label: 'Income statement' },
+  { id: 'balance', label: 'Balance sheet' },
+  { id: 'cash', label: 'Cash flow' },
+];
+const SUPPORT: { id: SupportTab; label: string }[] = [
   { id: 'records', label: 'Records' },
-  { id: 'checks', label: 'Checks' },
-  { id: 'concepts', label: 'Concepts' },
-  { id: 'assumptions', label: 'Assumptions' },
-  { id: 'opening', label: 'Opening position' },
+  { id: 'checks', label: 'Checks and trial balance' },
+];
+const ACTIVITY: { id: ActivityTab; label: string }[] = [
+  { id: 'transactions', label: 'Transactions' },
+  { id: 'journal', label: 'Journal' },
+];
+const PANELS: { id: PanelId; label: string; title: string }[] = [
+  { id: 'opening', label: 'Opening position and templates', title: 'Opening position and templates' },
+  { id: 'assumptions', label: 'Assumptions', title: 'Assumptions and methods' },
+  { id: 'concepts', label: 'Concepts', title: 'Concepts' },
 ];
 
 type Banner = { kind: 'error' | 'info'; title: string; messages: string[] } | null;
@@ -71,7 +88,10 @@ export function AccountingLab({ session, onSession, scenarios, onScenarios, drop
   const [method, setMethod] = useState<CashMethod>('indirect');
   const [showBefore, setShowBefore] = useState(false);
   const [showAll, setShowAll] = useState(false);
-  const [tab, setTab] = useState<Tab>('journal');
+  const [stmt, setStmt] = useState<StatementId>('income');
+  const [support, setSupport] = useState<SupportTab>('records');
+  const [activity, setActivity] = useState<ActivityTab>('transactions');
+  const [panel, setPanel] = useState<PanelId | null>(null);
   const [advanced, setAdvanced] = useState(false);
   const [banner, setBanner] = useState<Banner>(null);
   const [scenariosOpen, setScenariosOpen] = useState(false);
@@ -183,11 +203,28 @@ export function AccountingLab({ session, onSession, scenarios, onScenarios, drop
     }
   }
 
-  function tabKey(e: KeyboardEvent<HTMLButtonElement>, i: number) {
-    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-    const next = (i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length;
-    setTab(TABS[next].id);
-    document.getElementById(`al-tab-${TABS[next].id}`)?.focus();
+  /** Arrow keys move between the tabs of one tablist and select the tab they land on. */
+  function tabKey<T extends string>(e: KeyboardEvent<HTMLButtonElement>, ids: readonly T[], i: number, set: (id: T) => void, prefix: string) {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'Home' && e.key !== 'End') return;
+    e.preventDefault();
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? ids.length - 1 : (i + (e.key === 'ArrowRight' ? 1 : ids.length - 1)) % ids.length;
+    set(ids[next]);
+    document.getElementById(`${prefix}-${ids[next]}`)?.focus();
+  }
+
+  /** A summary tile opens its full statement and puts focus on the tab, so the keyboard follows. */
+  function openStatement(id: StatementId) {
+    setStmt(id);
+    const tabEl = document.getElementById(`al-stmt-tab-${id}`);
+    tabEl?.focus();
+    tabEl?.scrollIntoView?.({ block: 'nearest' });
+  }
+
+  function showChecks() {
+    setSupport('checks');
+    const el = document.getElementById('al-support-tab-checks');
+    el?.focus();
+    el?.scrollIntoView?.({ block: 'nearest' });
   }
 
   const bs = after.balanceSheet;
@@ -200,14 +237,23 @@ export function AccountingLab({ session, onSession, scenarios, onScenarios, drop
         </div>
         <div className="al-toolbar" role="toolbar" aria-label="Lab controls">
           <div className="al-toolgroup" role="group" aria-label="Your changes">
-          <button type="button" className="al-btn" onClick={() => travel(undo(session))} disabled={session.past.length === 0} title="Undo (Ctrl or ⌘ Z)">Undo</button>
-          <button type="button" className="al-btn" onClick={() => travel(redo(session))} disabled={session.future.length === 0} title="Redo (Shift Ctrl or ⌘ Z)">Redo</button>
-          <button type="button" className="al-btn" onClick={reset} disabled={n === 0}>Reset to opening</button>
+            <button type="button" className="al-btn" onClick={() => travel(undo(session))} disabled={session.past.length === 0} title="Undo (Ctrl or ⌘ Z)">Undo</button>
+            <button type="button" className="al-btn" onClick={() => travel(redo(session))} disabled={session.future.length === 0} title="Redo (Shift Ctrl or ⌘ Z)">Redo</button>
+            <button type="button" className="al-btn" onClick={reset} disabled={n === 0}>Reset to opening</button>
+          </div>
+          {/* The business: where it starts and how the model is set. Opens a panel; closes with the same button. */}
+          <div className="al-toolgroup" role="group" aria-label="Business">
+            {PANELS.filter((p) => p.id !== 'concepts').map((p) => (
+              <button key={p.id} type="button" className="al-btn" aria-expanded={panel === p.id} aria-controls="al-panel" onClick={() => setPanel(panel === p.id ? null : p.id)}>{p.label}</button>
+            ))}
           </div>
           {/* The explore group is where later phases attach experiments and analysis; it holds only working controls. */}
           <div className="al-toolgroup" role="group" aria-label="Explore">
-          <button type="button" className="al-btn" aria-expanded={experimentsOpen} aria-controls="al-experiments" onClick={() => setExperimentsOpen((o) => !o)}>Experiments</button>
-          <button type="button" className="al-btn" aria-expanded={scenariosOpen} aria-controls="al-scenarios" onClick={() => setScenariosOpen((o) => !o)}>Scenarios{scenarios.length ? ` (${scenarios.length})` : ''}</button>
+            <button type="button" className="al-btn" aria-expanded={experimentsOpen} aria-controls="al-experiments" onClick={() => setExperimentsOpen((o) => !o)}>Experiments</button>
+            <button type="button" className="al-btn" aria-expanded={scenariosOpen} aria-controls="al-scenarios" onClick={() => setScenariosOpen((o) => !o)}>Scenarios{scenarios.length ? ` (${scenarios.length})` : ''}</button>
+          </div>
+          <div className="al-toolgroup" role="group" aria-label="Reference">
+            <button type="button" className="al-btn" aria-expanded={panel === 'concepts'} aria-controls="al-panel" onClick={() => setPanel(panel === 'concepts' ? null : 'concepts')}>Concepts</button>
           </div>
         </div>
       </header>
@@ -228,7 +274,7 @@ export function AccountingLab({ session, onSession, scenarios, onScenarios, drop
           <span className="al-eq-part"><span className="al-eq-label">Equity</span> <span className="tabular">{fmtCents(bs.totalEquity, { symbol: true })}</span></span>
           <span className="al-eq-at">{step === 0 ? 'at the opening' : step === n ? 'now' : `after #${step}`}</span>
         </p>
-        <button type="button" className={`al-checks-badge ${failing === 0 ? 'is-ok' : 'is-bad'}`} onClick={() => setTab('checks')}>
+        <button type="button" className={`al-checks-badge ${failing === 0 ? 'is-ok' : 'is-bad'}`} onClick={showChecks}>
           <span aria-hidden="true">{failing === 0 ? '✓' : '✗'}</span> {after.invariants.length - failing} of {after.invariants.length} checks hold
         </button>
         <div className="al-tax">
@@ -275,67 +321,105 @@ export function AccountingLab({ session, onSession, scenarios, onScenarios, drop
         </section>
       )}
 
+      {panel && (
+        <section id="al-panel" className="al-card al-panel" aria-labelledby="al-panel-title">
+          <div className="al-panel-head">
+            <h2 id="al-panel-title" className="al-h2">{PANELS.find((p) => p.id === panel)!.title}</h2>
+            <button type="button" className="al-btn al-btn--small" onClick={() => setPanel(null)}>Close</button>
+          </div>
+          {panel === 'opening' && <OpeningEditor doc={doc} onApply={applyOpening} onLoadSample={loadSample} />}
+          {panel === 'assumptions' && <AssumptionsPanel doc={doc} report={run.final.report} onCostFlow={setCostFlow} />}
+          {panel === 'concepts' && <ConceptsPanel />}
+        </section>
+      )}
+
       <div className="al-layout">
         <aside className="al-side">
           <div className="al-slot-form">
-          <TransactionForm
-            doc={doc} report={formReport} editing={editingTx} nextId={nextTransactionId(doc)}
-            onSubmit={submit} onCancelEdit={() => setEditing(null)} advanced={advanced} onAdvanced={setAdvanced} prefill={prefill}
-          />
+            <TransactionForm
+              doc={doc} report={formReport} editing={editingTx} nextId={nextTransactionId(doc)}
+              onSubmit={submit} onCancelEdit={() => setEditing(null)} advanced={advanced} onAdvanced={setAdvanced} prefill={prefill}
+            />
           </div>
           <div className="al-slot-history">
-          <History doc={doc} step={step} onSelect={(k) => setSelected(k === n ? null : k)} onEdit={(i) => { setEditing(i); setSelected(i + 1); }}
-            onDelete={remove} onMove={move} editingIndex={editingTx?.index ?? null} />
+            <div className="al-tabs al-tabs--plain" role="tablist" aria-label="Activity">
+              {ACTIVITY.map((x, i) => (
+                <button key={x.id} id={`al-activity-tab-${x.id}`} type="button" role="tab" aria-selected={activity === x.id} aria-controls={`al-activity-panel-${x.id}`}
+                  tabIndex={activity === x.id ? 0 : -1} className={`al-tab ${activity === x.id ? 'is-active' : ''}`} onClick={() => setActivity(x.id)}
+                  onKeyDown={(e) => tabKey(e, ACTIVITY.map((y) => y.id), i, setActivity, 'al-activity-tab')}>{x.label}</button>
+              ))}
+            </div>
+            {activity === 'transactions' && (
+              <div id="al-activity-panel-transactions" role="tabpanel" aria-labelledby="al-activity-tab-transactions">
+                <History doc={doc} step={step} onSelect={(k) => setSelected(k === n ? null : k)} onEdit={(i) => { setEditing(i); setSelected(i + 1); }}
+                  onDelete={remove} onMove={move} editingIndex={editingTx?.index ?? null} />
+              </div>
+            )}
+            {activity === 'journal' && (
+              <section id="al-activity-panel-journal" role="tabpanel" aria-labelledby="al-activity-tab-journal" className="al-card al-journalcard">
+                <JournalPanel report={after} doc={doc} />
+              </section>
+            )}
           </div>
         </aside>
 
         <div className="al-main">
           <div className="al-slot-impact">
-          <ChangeSummary doc={doc} step={step} record={record} delta={delta} latest={step === n} onLatest={() => setSelected(null)} report={after} />
+            <ChangeSummary doc={doc} step={step} record={record} delta={delta} latest={step === n} onLatest={() => setSelected(null)} report={after} onOpenStatement={openStatement} />
           </div>
           <div className="al-slot-rest">
-          <h2 className="al-section-title">Where the business stands <span className="al-section-sub">cumulative statements{step === n ? '' : ` after #${step}`}</span></h2>
+            <section className="al-card al-statements-card" aria-label="Statements">
+              <div className="al-stmt-bar">
+                <div className="al-tabs al-tabs--plain" role="tablist" aria-label="Statements">
+                  {STATEMENTS.map((s, i) => (
+                    <button key={s.id} id={`al-stmt-tab-${s.id}`} type="button" role="tab" aria-selected={stmt === s.id} aria-controls="al-stmt-panel"
+                      tabIndex={stmt === s.id ? 0 : -1} className={`al-tab ${stmt === s.id ? 'is-active' : ''}`} onClick={() => setStmt(s.id)}
+                      onKeyDown={(e) => tabKey(e, STATEMENTS.map((x) => x.id), i, setStmt, 'al-stmt-tab')}>{s.label}</button>
+                  ))}
+                </div>
+                <span className="al-section-sub">cumulative{step === n ? '' : ` after #${step}`}</span>
+                <div className="al-viewbar" role="group" aria-label="Statement view">
+                  {stmt === 'cash' && (
+                    <div className="al-seg" role="radiogroup" aria-label="Cash flow method">
+                      <span className="al-label">Method</span>
+                      {(['indirect', 'direct'] as const).map((m) => (
+                        <label key={m} className={`al-seg-opt ${method === m ? 'is-active' : ''}`}>
+                          <input type="radio" name="al-method" value={m} checked={method === m} onChange={() => setMethod(m)} />{m === 'indirect' ? 'Indirect' : 'Direct'}
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                  <label className="al-toggle"><input type="checkbox" checked={showBefore} onChange={(e) => setShowBefore(e.target.checked)} disabled={step === 0} /> Show before</label>
+                  <label className="al-toggle"><input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} /> Show zero lines</label>
+                </div>
+              </div>
+              <div id="al-stmt-panel" role="tabpanel" aria-labelledby={`al-stmt-tab-${stmt}`} className={`al-statements${showBefore && step > 0 ? ' is-wide' : ''}`}>
+                {stmt === 'income' && <IncomeStatement v={view} />}
+                {stmt === 'balance' && <BalanceSheet v={view} />}
+                {stmt === 'cash' && (
+                  <>
+                    <CashFlowStatement v={view} method={method} />
+                    <Explain concept={CONCEPTS.labCashMethods} context={explainCashMethods(after)} trigger="Direct and indirect cash flow" />
+                  </>
+                )}
+              </div>
+            </section>
 
-          <div className="al-viewbar" role="group" aria-label="Statement view">
-            <div className="al-seg" role="radiogroup" aria-label="Cash flow method">
-              <span className="al-label">Cash flow</span>
-              {(['indirect', 'direct'] as const).map((m) => (
-                <label key={m} className={`al-seg-opt ${method === m ? 'is-active' : ''}`}>
-                  <input type="radio" name="al-method" value={m} checked={method === m} onChange={() => setMethod(m)} />{m === 'indirect' ? 'Indirect' : 'Direct'}
-                </label>
-              ))}
-            </div>
-            <label className="al-toggle"><input type="checkbox" checked={showBefore} onChange={(e) => setShowBefore(e.target.checked)} disabled={step === 0} /> Show before</label>
-            <label className="al-toggle"><input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} /> Show zero lines</label>
-          </div>
-
-          <Explain concept={CONCEPTS.labCashMethods} context={explainCashMethods(after)} trigger="Direct and indirect cash flow" />
-
-          <div className={`al-statements${showBefore && step > 0 ? ' is-wide' : ''}`}>
-            <IncomeStatement v={view} />
-            <BalanceSheet v={view} />
-            <CashFlowStatement v={view} method={method} />
-          </div>
-
-          <section className="al-card al-details" aria-label="Details">
-            <p className="al-kicker">Supporting detail</p>
-            <div className="al-tabs" role="tablist" aria-label="Details">
-              {TABS.map((t, i) => (
-                <button key={t.id} id={`al-tab-${t.id}`} type="button" role="tab" aria-selected={tab === t.id} aria-controls="al-tabpanel"
-                  tabIndex={tab === t.id ? 0 : -1} className={`al-tab ${tab === t.id ? 'is-active' : ''}${i === 3 ? ' has-gap' : ''}`} onClick={() => setTab(t.id)} onKeyDown={(e) => tabKey(e, i)}>
-                  {t.label}{t.id === 'checks' && failing > 0 ? ' ✗' : ''}
-                </button>
-              ))}
-            </div>
-            <div id="al-tabpanel" role="tabpanel" aria-labelledby={`al-tab-${tab}`}>
-              {tab === 'journal' && <JournalPanel report={after} doc={doc} />}
-              {tab === 'records' && <RecordsPanel report={after} doc={doc} />}
-              {tab === 'checks' && <ChecksPanel report={after} />}
-              {tab === 'concepts' && <ConceptsPanel />}
-              {tab === 'assumptions' && <AssumptionsPanel doc={doc} report={run.final.report} onCostFlow={setCostFlow} />}
-              {tab === 'opening' && <OpeningEditor doc={doc} onApply={applyOpening} onLoadSample={loadSample} />}
-            </div>
-          </section>
+            <section className="al-card al-details" aria-label="Supporting information">
+              <div className="al-tabs al-tabs--plain" role="tablist" aria-label="Supporting information">
+                {SUPPORT.map((s, i) => (
+                  <button key={s.id} id={`al-support-tab-${s.id}`} type="button" role="tab" aria-selected={support === s.id} aria-controls="al-support-panel"
+                    tabIndex={support === s.id ? 0 : -1} className={`al-tab ${support === s.id ? 'is-active' : ''}`} onClick={() => setSupport(s.id)}
+                    onKeyDown={(e) => tabKey(e, SUPPORT.map((x) => x.id), i, setSupport, 'al-support-tab')}>
+                    {s.label}{s.id === 'checks' && failing > 0 ? ' ✗' : ''}
+                  </button>
+                ))}
+              </div>
+              <div id="al-support-panel" role="tabpanel" aria-labelledby={`al-support-tab-${support}`}>
+                {support === 'records' && <RecordsPanel report={after} doc={doc} />}
+                {support === 'checks' && <VerificationPanel report={after} />}
+              </div>
+            </section>
           </div>
         </div>
       </div>

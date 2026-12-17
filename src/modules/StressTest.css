@@ -106,6 +106,14 @@
 .area-sidechart > .card,
 .area-widechart > .card { height: 100%; }
 
+/* D14 corrective pass: the correlation matrix and the frontier size themselves. They used to stretch to whatever height the
+   tallest card in their row had, so opening the retirement simulator (row 3) or the risk card's explanations (row 2) resized
+   charts that have nothing to do with them. Now each sits at the top of its track at its own natural height. */
+.area-widechart, .area-sidechart { align-self: start; }
+.area-widechart > .card, .area-sidechart > .card { height: auto; }
+.area-widechart > .card > .heat, .area-sidechart > .card > .ef { flex: none; }
+.area-widechart .heat-grid { flex: none; grid-auto-rows: 40px; }
+
 /* Chart cards are flex columns: header keeps its natural height, the chart
    itself takes everything left. Without this the charts would still size
    themselves from their width and overflow the track. */

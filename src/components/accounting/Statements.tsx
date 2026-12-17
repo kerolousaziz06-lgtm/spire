@@ -39,7 +39,7 @@ function Check({ ok, children }: { ok: boolean; children: React.ReactNode }) {
   );
 }
 
-function Change({ c }: { c: Cents }) {
+export function Change({ c }: { c: Cents }) {
   if (c === 0) return <span className="al-chg is-none" aria-label="no change">{'–'}</span>;
   return (
     <span className={`al-chg ${c > 0 ? 'is-up' : 'is-down'}`}>

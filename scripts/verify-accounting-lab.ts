@@ -67,7 +67,8 @@ import { BalanceSheet, CashFlowStatement, IncomeStatement } from '../src/compone
 // 5D: 241. 5E.2: + legacy fingerprint (1) + section Q persistence v2 (28, then + 2 for the migration corpus) + Tier 1 fixture (3) + section R templates and Tier 1 experience (32).
 // 5E.3: + Tier 2 fixture, coverage and Lantern cost flows (7) + section S Tier 2 experience and schema 3 (26, then + 2 for the schema 2 migration corpus). Was 307.
 // D14: + 1 (the form check split into areas and their activities; the old check kept in a comment).
-const MIN_ASSERTIONS = 343;
+// D14 corrective pass: + 2 (the journal entry is shown by default; three summaries; the two disclosures), 345 in all.
+const MIN_ASSERTIONS = 345;
 const LAB_LEGACY_DIGEST = 'dc2e8ee2f67a8d7bb3bfaabbb495ceefd6fbb1c56e6f4966ceb068b6f8088fc9';
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
@@ -777,8 +778,15 @@ h.section('M  rendered screen');
 {
   const session: LabSession = { doc: JOURNEY, past: [SIMPLE_DOCUMENT], future: [] };
   const props = { session, onSession: () => {}, scenarios: [], onScenarios: () => {}, droppedScenarios: 0, notices: [], onDismissNotices: () => {} };
-  const html = renderToStaticMarkup(createElement(AccountingLab, props));
-  say('the screen renders the business name, the three statements and the details tabs',
+  const html0 = renderToStaticMarkup(createElement(AccountingLab, props));
+  // D14 corrective pass: the screen shows one full statement at a time (a tab each), so the other two are rendered directly with the same view.
+  // Before, every statement was in the screen's own markup and these assertions searched it all.
+  const runJ = runOf(JOURNEY), aJ = stateAt(runJ, 16).report, bJ = stateAt(runJ, 15).report;
+  const vJ = { after: aJ, before: bJ, delta: changes(bJ, aJ), showBefore: false, showAll: false, step: '#16' };
+  const html = html0 + renderToStaticMarkup(createElement('div', null, createElement(IncomeStatement, { v: vJ }), createElement(BalanceSheet, { v: vJ }), createElement(CashFlowStatement, { v: vJ, method: 'indirect' })));
+  say('the screen renders the business name, a tab for each of the three statements, the first statement and the supporting tabs',
+    html0.includes('Simple company') && ['Income statement', 'Balance sheet', 'Cash flow'].every((s) => html0.includes(`>${s}</button>`)) && html0.includes('aria-label="Income statement"') && html0.includes('role="tablist"') &&
+    // D14 corrective pass: also the three sections when rendered together, as before.
     html.includes('Simple company') && html.includes('aria-label="Income statement"') && html.includes('aria-label="Balance sheet"') && html.includes('aria-label="Cash flow statement"') && html.includes('role="tablist"'));
   say('the equation bar shows the engine totals: assets $172,800.00 = liabilities $70,800.00 + equity $102,000.00',
     html.includes('$172,800.00') && html.includes('$70,800.00') && html.includes('$102,000.00'));
@@ -796,13 +804,17 @@ h.section('M  rendered screen');
   const run = runOf(JOURNEY);
   const step = (k: number) => {
     const b = stateAt(run, k - 1).report, a = stateAt(run, k).report;
-    return renderToStaticMarkup(createElement(ChangeSummary, { doc: JOURNEY, step: k, record: run.history[k - 1], delta: changes(b, a), latest: false, onLatest: () => {}, report: a }));
+    return renderToStaticMarkup(createElement(ChangeSummary, { doc: JOURNEY, step: k, record: run.history[k - 1], delta: changes(b, a), latest: false, onLatest: () => {}, report: a, onOpenStatement: () => {} }));
   };
   const dep = step(8);
   say('the depreciation step says no cash moved and shows the plain effects', dep.includes('No cash moved.') && dep.includes('Depreciation expense') && dep.includes('up $12,000.00'));
   say('it explains the tax recalculation as an accrual, not a cash payment (tax −3,000.00)', dep.includes('tax expense −3,000.00') && dep.includes('This is an accrual, not a cash payment.'));
   say('a step before the latest says later transactions are not included', dep.includes('Viewing the position after #8 of 16'));
-  say('the journal entry sits behind a closed "Journal entry (debits = credits)" disclosure', dep.includes('Journal entry (debits = credits)') && dep.includes('aria-expanded="false"') && !dep.includes('<table class="al-journal">'));
+  // D14 corrective pass: the engine's journal entry is shown by default, beside the statement summaries. It was behind a closed
+  // "Journal entry (debits = credits)" disclosure (dep.includes('aria-expanded="false"') && !dep.includes('<table class="al-journal">')).
+  say('the journal entry is shown by default, with debit and credit columns, not behind a disclosure', dep.includes('Journal entry') && dep.includes('debits = credits') && dep.includes('<table class="al-journal">') && dep.includes('Depreciation expense') && dep.includes('Accumulated depreciation'));
+  say('the three statement summaries are shown with the change this activity made and the cumulative total', (dep.match(/class="al-tile"/g) ?? []).length === 3 && dep.includes('This activity') && dep.includes('Total') && dep.includes('Full statement'));
+  say('the explanation of the columns and of debit and credit is closed until asked for (two disclosures)', dep.includes('How to read these figures') && dep.includes('What debit and credit mean') && !dep.includes('Debits record increases'));
   const pay = step(16);
   say('the tax payment step names its cash flow (Income taxes paid)', pay.includes('Cash moved: Income taxes paid.'));
 

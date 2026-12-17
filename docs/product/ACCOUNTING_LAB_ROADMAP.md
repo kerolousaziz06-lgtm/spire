@@ -1,6 +1,6 @@
 # Accounting Lab Expansion: Implementation Roadmap and Verification
 
-**Status:** Phases 5E.2 and 5E.3 are built (ACCOUNTING_LAB_SPEC §§15–16), and the D14 hierarchy pass is done (§17). No later phase has started. Each phase needs its own approval; approving this roadmap approves the order and the acceptance criteria, not the implementation of every phase. Decisions referred to as D1–D19 are listed in [ACCOUNTING_LAB_EXPANSION_SPEC.md](ACCOUNTING_LAB_EXPANSION_SPEC.md) §8.
+**Status:** Phases 5E.2 and 5E.3 are built (ACCOUNTING_LAB_SPEC §§15–16), and the D14 hierarchy pass and its corrective pass are done (§§17, 18). No later phase has started. Each phase needs its own approval; approving this roadmap approves the order and the acceptance criteria, not the implementation of every phase. Decisions referred to as D1–D19 are listed in [ACCOUNTING_LAB_EXPANSION_SPEC.md](ACCOUNTING_LAB_EXPANSION_SPEC.md) §8.
 
 ## 1. Initial scope and long-term ambitions
 
@@ -87,7 +87,7 @@ Approving a decision approves a design direction only; it does not authorize a l
 | D9 Policies vs activity | Approved, provided economic activity is preserved and counterfactual comparisons are kept distinct from changes to recorded policies. Implemented for recorded policies in 5E.3 (ACCOUNTING_LAB_SPEC §16.2): the cost flow is a document setting that re-measures recorded activity without editing it, and the depreciation method is chosen per asset. Counterfactual comparisons are 5E.4 |
 | D12 Persistence | Approved with safeguards; implemented (§15.2) |
 | D13 Size limits | Approved as provisional, configurable limits pending measured performance (5E.5); the existing 200-transaction limit is unchanged |
-| D14 Hierarchy | Done (ACCOUNTING_LAB_SPEC §17): reading order, areas for the 40 kinds, the change summary as primary feedback, the 390px opening editor fixed, and an Explore group reserved for 5E.4. 5E.4 may start when approved |
+| D14 Hierarchy | Done (ACCOUNTING_LAB_SPEC §17), then corrected after the owner's inspection (§18: journal entry beside three statement summaries, one statement at a time, details separated by purpose, MonteVue coupling fixed). First pass: reading order, areas for the 40 kinds, the change summary as primary feedback, the 390px opening editor fixed, and an Explore group reserved for 5E.4. 5E.4 may start when approved |
 | D17 Goodwill | Deferred until the acquisition and goodwill phase is approved |
 | D18 Multi-period tax | Approved as a disclosed educational simplification, not full interim US GAAP tax accounting (5E.5) |
 

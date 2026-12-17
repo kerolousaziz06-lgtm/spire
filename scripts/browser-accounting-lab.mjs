@@ -67,7 +67,13 @@ const shot = async (name) => { if (SHOTS) { mkdirSync(SHOTS, { recursive: true }
 
 // ---- helpers (all through the visible controls)
 const text = (sel) => page.$eval(sel, (e) => e.textContent.replace(/\s+/g, ' ').trim());
-const historyCount = () => page.$$eval('.al-history-item', (xs) => xs.length);
+// D14 corrective pass: the transaction list and the journal are two tabs of the activity workspace; the list is the default, and every
+// helper that counts or clicks transactions makes sure it is the one showing (before: the history was always on screen).
+async function showTransactions() {
+  const tb = await page.$('#al-activity-tab-transactions');
+  if (tb && (await tb.evaluate((e) => e.getAttribute('aria-selected'))) !== 'true') await tb.click();
+}
+const historyCount = async () => { await showTransactions(); return page.$$eval('.al-history-item', (xs) => xs.length); };
 async function field(label) {
   const handles = await page.$$('.al-form label.al-field');
   for (const h of handles) {
@@ -102,6 +108,7 @@ async function kind(value) {
 }
 async function record(label, id) { const sel = await (await field(label)).$('select'); await sel.select(id); }
 async function submit() {
+  await showTransactions();
   const before = await historyCount();
   if (process.env.DEBUG) console.log('  form:', (await page.$$eval('.al-form input:not([type=radio]):not([type=checkbox])', (xs) => xs.map((x) => x.value))).join(' | '));
   await page.click('.al-form button[type=submit]');
@@ -130,7 +137,13 @@ async function openLab() {
   }
   await page.waitForSelector('.al-form');
 }
-const cardText = (aria) => text(`section[aria-label="${aria}"]`);
+// D14 corrective pass: one full statement is shown at a time, under a tab bar (before: all three side by side, found by aria-label).
+// The helper opens the statement's tab first, so every earlier statement check reads the same section it always did.
+const STATEMENT_TAB = { 'Income statement': 'Income statement', 'Balance sheet': 'Balance sheet', 'Cash flow statement': 'Cash flow' };
+const cardText = async (aria) => {
+  if (STATEMENT_TAB[aria]) for (const t of await page.$$('[role=tab]')) if ((await t.evaluate((e) => e.textContent)) === STATEMENT_TAB[aria]) { await t.click(); break; }
+  return text(`section[aria-label="${aria}"]`);
+};
 
 try {
   // ---- open the Lab from a clean slate
@@ -304,8 +317,8 @@ try {
 
   // ---- the sample business and a linked opening record
   log('Sample business and manual entry');
-  const tabs = await page.$$('[role=tab]');
-  for (const t of tabs) if ((await t.evaluate((e) => e.textContent)) === 'Opening position') await t.click();
+  // D14 corrective pass: the opening position is a panel opened from the header (before: the "Opening position" tab).
+  for (const bt of await page.$$('.al-toolbar button')) if ((await bt.evaluate((e) => e.textContent)).startsWith('Opening position')) { await bt.click(); break; }
   const sampleBtns = await page.$$('button');
   for (const b of sampleBtns) if ((await b.evaluate((e) => e.textContent)).startsWith('Harbor Street Bikes')) { await b.click(); break; }
   // 5E.2 (D15): a sample now asks before replacing work, as experiments did.
@@ -329,7 +342,15 @@ try {
 
   // ---- Phase 5E.2: a template and every Tier 1 form not covered by the experiments
   log('Templates and Tier 1 forms');
-  const tabTo = async (name) => { for (const t of await page.$$('[role=tab]')) if ((await t.evaluate((e) => e.textContent)) === name) { await t.click(); return; } };
+  // D14 corrective pass: Journal, Records and Checks are tabs; the opening position, assumptions and concepts are panels opened from the header
+  // (before: all six were tabs of one Details card). The helper reaches either by its visible name.
+  const tabTo = async (name) => {
+    for (const t of await page.$$('[role=tab]')) if ((await t.evaluate((e) => e.textContent.replace(/ ✗$/, ''))).startsWith(name)) { await t.click(); return; }
+    for (const bt of await page.$$('.al-toolbar button')) {
+      if ((await bt.evaluate((e) => e.textContent.trim())).startsWith(name)) { if ((await bt.evaluate((e) => e.getAttribute('aria-expanded'))) !== 'true') await bt.click(); return; }
+    }
+    throw new Error(`no tab or header button named ${name}`);
+  };
   await tabTo('Opening position');
   const beforeTpl = await status();
   await clickButton('Ridgeline Consulting: a consulting firm (services)');
@@ -374,9 +395,15 @@ try {
 
   // ---- keyboard and layout
   log('Keyboard and layout');
-  const firstTab = await page.$('[role=tab]');
-  await firstTab.focus(); await page.keyboard.press('ArrowRight');
-  check('arrow keys move between detail tabs', await page.evaluate(() => document.activeElement?.getAttribute('role') === 'tab' && document.activeElement.textContent === 'Records'));
+  // D14 corrective pass: the single six-tab row became three small tablists, so the arrow keys are checked in each (before: the first tab, then ArrowRight, landed on "Records").
+  await page.focus('#al-support-tab-records'); await page.keyboard.press('ArrowRight');
+  check('arrow keys move between the supporting tabs', await page.evaluate(() => document.activeElement?.id === 'al-support-tab-checks' && document.activeElement.getAttribute('aria-selected') === 'true'));
+  await page.focus('#al-stmt-tab-income'); await page.keyboard.press('ArrowRight');
+  check('arrow keys move between the statement tabs and select the one they land on', await page.evaluate(() => document.activeElement?.id === 'al-stmt-tab-balance' && document.activeElement.getAttribute('aria-selected') === 'true'));
+  await page.keyboard.press('End');
+  check('End goes to the last statement tab and Home to the first', await page.evaluate(() => document.activeElement?.id === 'al-stmt-tab-cash'));
+  await page.keyboard.press('Home');
+  check('…Home returns to the first', await page.evaluate(() => document.activeElement?.id === 'al-stmt-tab-income'));
   await page.setViewport({ width: 390, height: 844 });
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   const offenders = overflow > 1 ? await page.evaluate(() => [...document.querySelectorAll('.al *')].filter((e) => e.getBoundingClientRect().right > document.documentElement.clientWidth + 1 && e.getBoundingClientRect().width > 0).slice(0, 6).map((e) => `${e.tagName.toLowerCase()}.${String(e.className).slice(0, 30)}`).join(', ')) : '';
@@ -406,15 +433,16 @@ try {
   check('it says the depreciation add-back brings in no cash', whyText.includes('Adding depreciation back does not bring in cash'));
   await page.keyboard.press('Escape');
   check('Escape closes it and keeps focus on the button', (await openCount()) === 0 && (await page.evaluate(() => document.activeElement?.classList.contains('lx-trigger'))));
+  await tabTo('Cash flow'); // D14 corrective pass: the explanation belongs to the cash flow statement's panel
   await (await trigger('Direct and indirect cash flow')).click();
-  const methods = await text('.al-slot-rest > .lx .lx-body');
+  const methods = await text('.al-statements .lx-body'); // was '.al-slot-rest > .lx .lx-body'
   check('the cash-method explanation quotes the engine: 0.00 by both views', methods.includes('$0.00 by the indirect view and $0.00 by the direct'), methods.slice(0, 200));
-  for (const t of await page.$$('[role=tab]')) if ((await t.evaluate((e) => e.textContent)) === 'Concepts') await t.click();
+  await tabTo('Concepts');
   check('the Concepts tab offers nineteen ideas, all closed (5E.2: was eleven; 5E.3: was fifteen)', (await page.$$('.al-concepts .lx-trigger')).length === 19 && !(await page.$('.al-concepts .lx-body')));
   await (await trigger('Capital expenditure and depreciation')).click();
   check('opening one shows its fields', (await text('.al-concepts')).includes('Where the usual reading stops'));
   await step('overspend', async () => { await kind('payOperatingExpense'); await type('Expense paid', 200000); });
-  for (const t of await page.$$('[role=tab]')) if ((await t.evaluate((e) => e.textContent)) === 'Checks') await t.click();
+  await tabTo('Checks');
   await (await trigger('Distress or an accounting error?')).click();
   const distress = await text('.al-details .lx-body');
   check('negative cash is called distress, not an accounting error, with all 18 checks holding (5E.3: was 15)',
@@ -518,6 +546,7 @@ try {
   const isRet = await cardText('Income statement');
   check('the income statement shows sales returns of 3,000.00 against revenue 90,000.00, cost of goods 30,933.33 and gross profit 56,066.67',
     /Sales returns and discounts\D*3,000\.00/.test(isRet) && isRet.includes('90,000.00') && isRet.includes('30,933.33') && /Gross profit\D*1,933\.33\D*56,066\.67/.test(isRet), isRet.slice(0, 300));
+  await tabTo('Cash flow'); // D14 corrective pass: the method switch is part of the cash flow tab
   await page.click('input[name="al-method"][value="direct"]');
   const cashFifo = await cardText('Cash flow statement');
   check('direct cash flows: 90,000.00 received, 3,000.00 refunded, closing cash 127,000.00', cashFifo.includes('90,000.00') && cashFifo.includes('−3,000.00') && cashFifo.includes('127,000.00'), cashFifo.slice(0, 300));
@@ -603,11 +632,13 @@ try {
   await type('Cost of the goods', 1500); await type('Units bought', 100); await choose('Cash now');
   const rec = await submit();
   check('a representative transaction records (bought 100 books for 1,500 cash)', rec.ok, rec.text);
-  const kicker = await text('.al-change .al-kicker');
+  const kicker = await text('.al-change .al-kicker-inline'); // D14 corrective pass: was '.al-change .al-kicker'
+  await page.evaluate(() => [...document.querySelectorAll('.al-change .lx-trigger')].find((b) => b.textContent.includes('How to read these figures'))?.click()); // closed by default (progressive disclosure); its text is checked once opened
   const chg = await text('.al-change');
   check('the effect of the latest activity is labelled as such and names what moved', kicker === 'Effect of the latest activity' && chg.includes('Cash moved') && /Cash\s*▼ down \$1,500\.00/.test(chg) || /down \$1,500\.00/.test(chg), chg.slice(0, 220));
-  check('the effect is stated apart from the cumulative statements: it says the statements below are cumulative', chg.includes('alone') && chg.includes('cumulative position, not this change'));
-  check('the statements have their own cumulative heading', (await text('.al-section-title')).startsWith('Where the business stands'));
+  // D14 corrective pass: was chg.includes('cumulative position, not this change'); the sentence now names the two columns.
+  check('the effect is stated apart from the cumulative statements: "This activity" is the change alone and "Total" the cumulative position', chg.includes('alone') && chg.includes('cumulative position') && chg.includes('This activity') && chg.includes('Total'));
+  check('the statements are labelled cumulative', (await text('.al-stmt-bar .al-section-sub')).startsWith('cumulative')); // was: .al-section-title starting "Where the business stands"
   check('changes carry no gain or loss wording: only up and down with the real amount', !/gain|loss|good|bad/i.test(await text('.al-effects')), await text('.al-effects'));
   const order = await page.evaluate(() => {
     const y = (s) => document.querySelector(s)?.getBoundingClientRect().top ?? -1;
@@ -625,16 +656,33 @@ try {
 
   // Full statements and supporting detail remain reachable.
   const names = ['Income statement', 'Balance sheet', 'Cash flow statement'];
-  check('the three full statements are present, each as its own labelled section', (await Promise.all(names.map((a) => page.$(`section[aria-label="${a}"]`)))).every(Boolean));
+  let allThree = true;
+  for (const a of names) { await cardText(a); if (!(await page.$(`section[aria-label="${a}"]`))) allThree = false; }
+  check('the three full statements are each one click away, each as its own labelled section', allThree);
+  // D14 corrective pass: was one row of six tabs ['Journal','Records','Checks','Concepts','Assumptions','Opening position'].
+  const tabLabel = (x) => x.textContent.replace(/ ✗$/, '');
   const tabsFound = await page.$$eval('[role=tab]', (xs) => xs.map((x) => x.textContent.replace(/ ✗$/, '')));
-  check('all six detail tabs are present', JSON.stringify(tabsFound) === JSON.stringify(['Journal', 'Records', 'Checks', 'Concepts', 'Assumptions', 'Opening position']), tabsFound.join(' | '));
+  check('the tabs are the activity pair, the three statements and the two supporting tabs',
+    JSON.stringify(tabsFound) === JSON.stringify(['Transactions', 'Journal', 'Income statement', 'Balance sheet', 'Cash flow', 'Records', 'Checks and trial balance']), tabsFound.join(' | '));
   let panels = true;
-  for (const name of tabsFound) { await tabTo(name); const p = await text('#al-tabpanel'); if (p.length < 20) panels = false; if ((await page.$eval('[role=tab][aria-selected=true]', (e) => e.textContent)) !== name) panels = false; }
-  check('each detail tab opens a panel with content', panels);
+  for (const name of tabsFound) {
+    await tabTo(name);
+    const info = await page.evaluate((n) => {
+      const tb = [...document.querySelectorAll('[role=tab]')].find((x) => x.textContent.replace(/ ✗$/, '') === n);
+      const panel = tb && document.getElementById(tb.getAttribute('aria-controls'));
+      return { selected: tb?.getAttribute('aria-selected'), len: panel ? panel.textContent.replace(/\s+/g, ' ').trim().length : 0 };
+    }, name);
+    if (info.selected !== 'true' || info.len < 20) panels = false;
+  }
+  void tabLabel;
+  check('each tab opens a panel with content', panels);
+  const panelsOpened = [];
+  for (const name of ['Opening position', 'Assumptions', 'Concepts']) { await tabTo(name); panelsOpened.push(`${name}:${(await text('#al-panel')).length > 40}`); }
+  check('the opening position, assumptions and concepts each open a panel from the header, one at a time', panelsOpened.every((x) => x.endsWith('true')) && (await page.$$('#al-panel')).length === 1, panelsOpened.join(' '));
   await tabTo('Checks');
-  check('the checks stay one click away from the status bar badge', (await text('#al-tabpanel')).includes('inventory-conservation') || (await text('#al-tabpanel')).toLowerCase().includes('inventory'));
+  check('the checks stay one click away from the status bar badge', (await text('#al-support-panel')).includes('inventory-conservation') || (await text('#al-support-panel')).toLowerCase().includes('inventory'));
   await tabTo('Journal');
-  check('the detail area is labelled as supporting detail', (await text('.al-details > .al-kicker')) === 'Supporting detail');
+  check('the supporting card is labelled as supporting information and holds only records and verification', (await page.$eval('.al-details', (e) => e.getAttribute('aria-label'))) === 'Supporting information' && !(await text('.al-details')).includes('Concepts'));
 
   // Explore controls: the Explore group holds only the working Experiments and Scenarios buttons.
   const explore = await page.$$eval('[role=group][aria-label="Explore"] button', (xs) => xs.map((x) => x.textContent.replace(/\s*\(\d+\)/, '').trim()));
@@ -644,8 +692,8 @@ try {
   // Layouts: 1280×800 and 390 wide, with the opening editor open.
   const noSideways = async () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   const clipped = async () => page.evaluate(() => {
-    const card = document.querySelector('.al-details')?.getBoundingClientRect(); if (!card) return 'no card';
-    return [...document.querySelectorAll('.al-details input, .al-details select, .al-details button')].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && (r.right > card.right + 1 || r.left < card.left - 1); }).length;
+    const card = document.querySelector('#al-panel')?.getBoundingClientRect(); if (!card) return 'no card'; // D14 corrective pass: was '.al-details' (the opening editor now opens in the header panel)
+    return [...document.querySelectorAll('#al-panel input, #al-panel select, #al-panel button')].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && (r.right > card.right + 1 || r.left < card.left - 1); }).length;
   });
   await page.setViewport({ width: 1280, height: 800 });
   await tabTo('Opening position');
@@ -674,6 +722,161 @@ try {
   check('at 390 the journal and statements do not scroll the page sideways', (await noSideways()) <= 1, String(await noSideways()));
   await shot('13-d14-390');
   await page.setViewport({ width: 1440, height: 900 });
+
+  // ============================================================================================================================
+  // D14 corrective pass: the journal entry beside the impact, three simultaneous summaries, one statement at a time at a fixed
+  // place, the old "details" separated by purpose, explanations on request, and no coupling between unrelated components.
+  // ============================================================================================================================
+  log('D14 corrective pass');
+  await page.setViewport({ width: 1440, height: 900 });
+  await page.goto(BASE, { waitUntil: 'networkidle0' });
+  await page.evaluate(() => localStorage.clear());
+  await page.reload({ waitUntil: 'networkidle0' });
+  await openLab();
+  const toTop = () => page.evaluate(() => { document.querySelector('.app-content').scrollTop = 0; });
+  const docTop = (sel) => page.$eval(sel, (e) => Math.round(e.getBoundingClientRect().top + document.querySelector('.app-content').scrollTop));
+  const num = (s) => parseFloat(String(s).replace(/,/g, ''));
+
+  // Before anything is recorded the summaries already stand, and nothing explanatory is open or showing.
+  const visibleHelp = () => page.$$eval('.al .al-help', (xs) => xs.filter((e) => { const s = getComputedStyle(e); const r = e.getBoundingClientRect(); return s.display !== 'none' && s.visibility !== 'hidden' && Number(s.opacity) > 0 && r.height > 2; }).length);
+  check('at the opening the three statement summaries are already on screen', (await page.$$('.al-tile')).length === 3);
+  check('no help paragraph is showing and no explanation is open until asked for (progressive disclosure)', (await visibleHelp()) === 0 && (await page.$$eval('.al .lx-trigger[aria-expanded="true"]', (x) => x.length)) === 0);
+
+  await kind('purchaseInventory');
+  await type('Cost of the goods', 1500); await type('Units bought', 100); await choose('Cash now');
+  const rec2 = await submit();
+  check('a purchase of inventory for cash records', rec2.ok, rec2.text);
+  await toTop();
+
+  // 1. The engine's debit and credit entry is on screen by default, beside the impact.
+  const je = await page.$$eval('.al-change .al-journal tbody tr:not(.al-journal-memo)', (rows) => rows.map((r) => [...r.children].map((c) => c.textContent.trim())));
+  check('the engine-generated journal entry is shown without opening anything: Inventory debited and Cash credited 1,500.00',
+    je.some((r) => r[0].startsWith('Inventory') && r[1] === '1,500.00' && r[2] === '') && je.some((r) => r[0].startsWith('Cash') && r[1] === '' && r[2] === '1,500.00'), JSON.stringify(je));
+  const dr = je.reduce((s, r) => s + (r[1] ? num(r[1]) : 0), 0), cr = je.reduce((s, r) => s + (r[2] ? num(r[2]) : 0), 0);
+  check('…its debits equal its credits', dr === cr && dr === 1500, `${dr} / ${cr}`);
+  const geo = await page.evaluate(() => {
+    const j = document.querySelector('.al-change-journal').getBoundingClientRect(), t = document.querySelector('.al-change-tiles').getBoundingClientRect();
+    return { jRight: j.right, tLeft: t.left, jTop: j.top, tTop: t.top, jBottom: j.bottom };
+  });
+  check('…and sits beside the statement summaries in the same card (journal left, summaries right, level at the top)', geo.jRight <= geo.tLeft + 1 && Math.abs(geo.jTop - geo.tTop) < 40, JSON.stringify(geo));
+  const memo = await text('.al-change .al-journal-memo th');
+  await tabTo('Journal');
+  check('the same entry is in the Journal tab of the activity workspace', (await text('#al-activity-panel-journal')).includes(memo.replace(/engine, no cash|manual entry/, '').trim()), memo);
+  await showTransactions();
+
+  // 2. Three compact summaries at once, with signs and the cumulative totals, in the first screen.
+  const tiles = await page.$$eval('.al-tile', (xs) => xs.map((x) => { const r = x.getBoundingClientRect(); return { title: x.querySelector('h3').textContent, text: x.textContent.replace(/\s+/g, ' ').trim(), inView: r.top >= 0 && r.bottom <= innerHeight }; }));
+  check('three summaries (income statement, balance sheet, cash flow) are on screen together at 1440×900', tiles.map((x) => x.title).join('|') === 'Income statement|Balance sheet|Cash flow' && tiles.every((x) => x.inView), JSON.stringify(tiles.map((x) => x.inView)));
+  check('the cash flow summary shows this purchase with its sign: operating and the change in cash are down 1,500.00',
+    /Operating\s*▼\s*[−-]1,500\.00\s*[−-]1,500\.00/.test(tiles[2].text) && /Change in cash\s*▼\s*[−-]1,500\.00\s*[−-]1,500\.00/.test(tiles[2].text), tiles[2].text);
+  check('the balance sheet summary shows assets unchanged (inventory up, cash down) and the income statement no change: no arrows, totals as before',
+    !tiles[1].text.includes('▲') && !tiles[1].text.includes('▼') && tiles[1].text.includes('100,000.00') && !tiles[0].text.includes('▲') && !tiles[0].text.includes('▼'), `${tiles[0].text} / ${tiles[1].text}`);
+  // The summaries open the full statements, and the figures agree with them.
+  await page.click('.al-tile:nth-child(3) .al-link');
+  check('"Full statement" on the cash flow summary opens that statement and puts focus on its tab', await page.evaluate(() => document.activeElement?.id === 'al-stmt-tab-cash' && document.activeElement.getAttribute('aria-selected') === 'true'));
+  const cfFull = await cardText('Cash flow statement');
+  check('the full cash flow statement agrees with the summary: net change in cash −1,500.00 and closing cash 98,500.00', /Net change in cash\D*[−-]1,500\.00/.test(cfFull) && cfFull.includes('98,500.00'), cfFull.slice(-300));
+  await page.click('.al-tile:nth-child(2) .al-link');
+  const bsFull = await cardText('Balance sheet');
+  check('the full balance sheet agrees with its summary: total assets 100,000.00 = liabilities 0.00 + equity 100,000.00', /Total assets\D*100,000\.00/.test(bsFull) && /Total liabilities and equity\D*100,000\.00/.test(bsFull), bsFull.slice(0, 200));
+
+  // 3. Every full statement is directly reachable; expanding one does not move the access to the others.
+  const barY = [];
+  for (const name of ['Income statement', 'Balance sheet', 'Cash flow']) {
+    await tabTo(name);
+    barY.push(await docTop('#al-stmt-tab-cash'));
+  }
+  check('the cash flow tab stays put while the income statement, balance sheet and cash flow are shown in turn', new Set(barY).size === 1, barY.join(','));
+  await tabTo('Balance sheet');
+  const cashTabBefore = await docTop('#al-stmt-tab-cash');
+  const panelHeightBefore = await page.$eval('#al-stmt-panel', (e) => Math.round(e.getBoundingClientRect().height));
+  const zeroToggle = await page.evaluateHandle(() => [...document.querySelectorAll('.al-stmt-bar .al-toggle')].find((l) => l.textContent.includes('Show zero lines')).querySelector('input'));
+  await zeroToggle.asElement().click();
+  const panelHeightAfter = await page.$eval('#al-stmt-panel', (e) => Math.round(e.getBoundingClientRect().height));
+  check('showing every zero line makes the balance sheet longer but the cash flow tab does not move down', panelHeightAfter > panelHeightBefore && (await docTop('#al-stmt-tab-cash')) === cashTabBefore, `${panelHeightBefore}→${panelHeightAfter}; tab ${cashTabBefore}→${await docTop('#al-stmt-tab-cash')}`);
+  const sideBefore = await page.evaluate(() => ({ form: Math.round(document.querySelector('.al-form').getBoundingClientRect().height), history: Math.round(document.querySelector('.al-slot-history').getBoundingClientRect().top) }));
+  await tabTo('Cash flow');
+  const sideAfter = await page.evaluate(() => ({ form: Math.round(document.querySelector('.al-form').getBoundingClientRect().height), history: Math.round(document.querySelector('.al-slot-history').getBoundingClientRect().top) }));
+  check('changing the statement does not resize or move the form or the transaction list beside it', JSON.stringify(sideBefore) === JSON.stringify(sideAfter), `${JSON.stringify(sideBefore)} / ${JSON.stringify(sideAfter)}`);
+  await zeroToggle.asElement().click();
+  const impactBefore = await page.$eval('.al-change', (e) => Math.round(e.getBoundingClientRect().height));
+  await tabTo('Income statement');
+  check('…nor the effect card above', (await page.$eval('.al-change', (e) => Math.round(e.getBoundingClientRect().height))) === impactBefore);
+
+  // 4. The old details are separated by purpose.
+  const groups = await page.$$eval('.al-toolbar [role=group]', (gs) => gs.map((g) => `${g.getAttribute('aria-label')}: ${[...g.querySelectorAll('button')].map((b) => b.textContent.replace(/\s*\(\d+\)/, '').trim()).join(' / ')}`));
+  check('the header groups are your changes, the business (opening position and templates, assumptions), explore and reference (concepts)',
+    JSON.stringify(groups) === JSON.stringify(['Your changes: Undo / Redo / Reset to opening', 'Business: Opening position and templates / Assumptions', 'Explore: Experiments / Scenarios', 'Reference: Concepts']), groups.join(' | '));
+  await tabTo('Opening position');
+  check('opening position and templates open as business setup: the panel holds the template list and the editor', (await text('#al-panel')).includes('Lantern Books') && !!(await page.$('#al-panel .al-opening')));
+  await tabTo('Assumptions');
+  check('assumptions open as model configuration and methodology, replacing the setup panel (one at a time)', (await text('#al-panel-title')) === 'Assumptions and methods' && !(await page.$('#al-panel .al-opening')) && (await text('#al-panel')).includes('FIFO'));
+  await tabTo('Concepts');
+  check('concepts open as independent reference: nineteen closed ideas', (await page.$$('#al-panel .lx-trigger')).length === 19 && (await page.$$('#al-panel .lx-body')).length === 0);
+  await clickButton('Close');
+  check('Close removes the panel and the page returns to the activity and impact', !(await page.$('#al-panel')) && !!(await page.$('.al-change')));
+  await tabTo('Checks');
+  const verify = await page.$$eval('.al-verify .al-journal tr.is-total td', (tds) => tds.map((t) => t.textContent.trim()));
+  check('trial balance and checks sit together as accounting verification: balanced totals and every check listed', verify.length === 2 && verify[0] === verify[1] && verify[0] !== '' && (await page.$$('.al-verify .al-checks li')).length === 18, verify.join(' / '));
+  await tabTo('Records');
+  const recordsText = await text('#al-support-panel');
+  check('records are supporting business information on their own tab (loans, equipment, prepaid expenses, dividends)', ['Equipment', 'Loans', 'Prepaid expenses', 'Dividends declared'].every((x) => recordsText.includes(x)));
+
+  // 5. Explanations on request; nothing is lost.
+  await kind('borrow');
+  const helpState = await page.$eval('.al-form .al-choice .al-help', (e) => ({ opacity: getComputedStyle(e).opacity, text: e.textContent, id: e.id }));
+  check('a field’s help is in the page (and linked to its field) but not showing until the field is used', helpState.text.includes('the Lab has no maturity dates') && helpState.opacity === '0' && !!helpState.id);
+  await page.focus('.al-form .al-choice input[type=radio]');
+  check('…it appears while the field has focus', (await page.$eval('.al-form .al-choice .al-help', (e) => getComputedStyle(e).opacity)) === '1');
+  check('…and showing it does not move the Record button (no layout shift between pressing and releasing a click)', await (async () => {
+    await page.evaluate(() => document.activeElement.blur());
+    const a = await page.$eval('.al-form button[type=submit]', (e) => Math.round(e.getBoundingClientRect().top));
+    await page.focus('.al-form .al-choice input[type=radio]');
+    const b = await page.$eval('.al-form button[type=submit]', (e) => Math.round(e.getBoundingClientRect().top));
+    return a === b;
+  })());
+
+  // 6. First-screen layout at 1280×800 and 390: the journal and the three summaries are reachable at once.
+  await page.setViewport({ width: 1280, height: 800 });
+  await toTop();
+  const first1280 = await page.$$eval('.al-change-journal, .al-tile', (xs) => xs.map((x) => Math.round(x.getBoundingClientRect().top)));
+  check('at 1280×800 the journal entry and all three summaries start within the first screen', first1280.length === 4 && first1280.every((y) => y < 800), first1280.join(','));
+  await shot('14-d14b-1280');
+  await page.setViewport({ width: 1440, height: 900 });
+  await shot('15-d14b-1440');
+  await page.setViewport({ width: 390, height: 844 });
+  check('at 390 the effect card (journal then summaries) does not scroll the page sideways', (await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)) <= 1);
+  await shot('16-d14b-390');
+  await page.setViewport({ width: 1440, height: 900 });
+
+  // 7. Persistence and workflows still work through the new structure: undo, redo, reset, a scenario round trip.
+  await toTop();
+  await clickButton('Undo');
+  check('undo removes the purchase (history shows the opening only) and the summaries return to the opening', (await historyCount()) === 1 && /Assets \$100,000\.00/.test(await status()));
+  await clickButton('Redo');
+  check('redo brings it back with its journal entry', (await historyCount()) === 2 && (await page.$$('.al-change .al-journal')).length === 1);
+  await page.reload({ waitUntil: 'networkidle0' });
+  await openLab();
+  check('after a reload the purchase and its journal entry are still there (persistence)', (await historyCount()) === 2 && (await page.$$('.al-change .al-journal')).length === 1);
+
+  // 8. MonteVue: expanding the retirement simulator must not stretch the correlation matrix or the frontier.
+  log('D14 corrective pass: MonteVue layout coupling');
+  await page.goto(BASE, { waitUntil: 'networkidle0' });
+  if (await page.$('button[aria-label="MonteVue"]')) await page.click('button[aria-label="MonteVue"]');
+  else for (const b of await page.$$('.ed-module')) if ((await b.evaluate((e) => e.textContent)).includes('MonteVue')) { await b.click(); break; }
+  await page.waitForSelector('.area-widechart .heat-grid');
+  const sizes = () => page.evaluate(() => {
+    const h = (s) => Math.round(document.querySelector(s).getBoundingClientRect().height);
+    return { corr: h('.area-widechart > .card'), frontier: h('.area-sidechart > .card'), fan: h('.area-fan > .card'), risk: h('.area-risk > .card'), money: h('.area-money > .card'), heat: h('.area-widechart .heat-grid') };
+  });
+  const mv0 = await sizes();
+  await page.evaluate(() => [...document.querySelectorAll('.ret-toggle')].find((b) => b.textContent.trim() === 'Adjust').click());
+  await page.waitForSelector('.ret-controls');
+  const mv1 = await sizes();
+  check('expanding the retirement simulator grows only its own card', mv1.money > mv0.money, `${mv0.money} → ${mv1.money}`);
+  check('…and the correlation matrix keeps its size (card and grid)', mv1.corr === mv0.corr && mv1.heat === mv0.heat, `${JSON.stringify(mv0)} / ${JSON.stringify(mv1)}`);
+  check('…and the frontier, the fan chart and the risk card do not resize either', mv1.frontier === mv0.frontier && mv1.fan === mv0.fan && mv1.risk === mv0.risk, `${JSON.stringify(mv0)} / ${JSON.stringify(mv1)}`);
+  await shot('17-montevue-retirement-open');
 
   log('Isolation and errors');
   check('nothing was requested from outside the server under test', external.length === 0, external.slice(0, 3).join(' '));
