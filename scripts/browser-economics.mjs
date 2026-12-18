@@ -147,13 +147,15 @@ try {
   check('…the old demand curve stays on the chart, dashed, beside the new one, with an arrow for the shift',
     !!(await page.$('#ec-chart-market [data-series="demandBefore"]')) && !!(await page.$('#ec-chart-market [data-series="demand"]')) && !!(await page.$('#ec-chart-market [data-arrow="demandShift"]')));
   check('at the $25 price looked at, the shortage is shown (90 wanted, 30 offered)', (await figure('At $25.00')) === '90 / 30 shortage of 60 units', await figure('At $25.00'));
-  const svgH0 = await page.$eval('#ec-chart-market svg', (e) => e.getBoundingClientRect().height);
-  const cardH0 = await page.$eval('.ec-results', (e) => e.getBoundingClientRect().height);
+  // Heights of each part, so a failure says which one moved (fonts wrap differently between systems; space is reserved for that).
+  const parts = () => page.evaluate(() => Object.fromEntries(['#ec-chart-market svg', '.ec-figures', '.ec-reading', '.ec-results']
+    .map((s) => [s, Math.round(document.querySelector(s).getBoundingClientRect().height * 10) / 10])));
+  const parts0 = await parts();
   await typeValue('price', 45);
   check('typing 45 in the price field moves the slider to 45: a movement along the curves', (await sliderValue('ec-market-price')) === 45);
   check('…the equilibrium does not change and the surplus is shown', (await figure('Equilibrium after')) === '$40.00, 60 units' && (await figure('At $45.00'))?.includes('surplus'), await figure('At $45.00'));
-  check('…and neither the chart nor the results change height', (await page.$eval('#ec-chart-market svg', (e) => e.getBoundingClientRect().height)) === svgH0
-    && Math.abs((await page.$eval('.ec-results', (e) => e.getBoundingClientRect().height)) - cardH0) < 1, `${svgH0} / ${cardH0}`);
+  const parts1 = await parts();
+  check('…and neither the chart, the figures, the reading nor the results change height', JSON.stringify(parts1) === JSON.stringify(parts0), `${JSON.stringify(parts0)} → ${JSON.stringify(parts1)}`);
   await typeValue('price', 250);
   const msg = await page.$eval('.ec-control[data-variable="price"] .num-input-msg', (e) => e.textContent).catch(() => '');
   check('an entry outside the bounds (250) is refused, naming the bounds and the value still used', /between \$0 and \$100/.test(msg) && msg.includes('Still using'), msg);
