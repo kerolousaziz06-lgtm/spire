@@ -374,6 +374,17 @@ Product decision: show absolute performance alongside industry-relative and hist
 
 ---
 
+### 3.9 Interest rate exposure experiment (Phase 6B)
+
+**Status: implemented, optional, closed by default.** `src/lib/economics/companyRates.ts`, reusing `exposureChange` from the Economics rate engine. Full rules in ECONOMICS_SPEC §8.2.
+
+```
+Δ interest = debt × floating share × (shock bp ÷ 10,000) × pass-through
+Δ net income = −Δ interest × (1 − t)     only with t supplied, net income available, and debt/net-income dates ≤ 100 days apart
+```
+
+The floating share and pass-through are always the student's inputs, and nothing is calculated without them. Results are labelled hypothetical. Inputs are reported (equal to the filing, with its date), entered, or a hypothetical debt balance. No ratio, DCF, LBO, WACC or company figure is changed.
+
 ## 4. Vantage: discounted cash flow
 
 Files: `src/lib/dcf.ts`, `src/modules/ValuationTab.tsx`, `src/modules/SummaryTab.tsx`.
@@ -688,6 +699,10 @@ Re-derived in the Phase 1 audit; correct. Verified in `verify:math` section G.
 **Status: Not specified.** Target net debt, fees and amortisation of intangibles are the most common reasons a real deal's accretion differs from this model. Adding them is a scope decision (Needs approval); each would need its own formula section here before implementation.
 
 ---
+
+### 7.5 Financing rate sensitivity (Phase 6B)
+
+**Status: implemented, optional, closed by default.** `src/lib/economics/dealRates.ts` runs `runMna` twice: on the deal, and on a copy with `debtRate + Δ` and `cashRate + Δcash`, where Δ = shock ÷ 10,000 × pass-through. Everything else is held. The EPS change reconciles exactly to −(debt consideration × Δ + cash consideration × Δcash) × (1 − t) ÷ pro-forma shares, because the share count does not depend on rates. Accretion change is null whenever either run's accretion is undefined. Full rules in ECONOMICS_SPEC §8.3.
 
 ## 8. Input parsing and display units
 

@@ -22,6 +22,8 @@ import { PresetBar } from '../components/PresetBar';
 import type { CompanyPreset } from '../lib/presets';
 import type { DcfAssumptions } from '../lib/dcf';
 import type { LboAssumptions } from '../lib/lbo';
+import { CompanyRateExperiment } from '../components/economics/CompanyRateExperiment';
+import { DEFAULT_COMPANY_RATE_ASSUMPTIONS, type CompanyRateAssumptions } from '../lib/economics';
 import './Vantage.css';
 
 type Tab = 'health' | 'valuation' | 'lbo' | 'summary';
@@ -55,11 +57,14 @@ type Props = {
   onSavePreset: (name: string) => void;
   onDeletePreset: (id: string) => void;
   onRenamePreset: (id: string, name: string) => void;
+  /** Phase 6B: the interest rate experiment's assumptions (stamped with the company they belong to). */
+  rateAssumptions?: CompanyRateAssumptions;
+  onRateAssumptions?: (next: CompanyRateAssumptions) => void;
 };
 
 export function Vantage({
   input, onInput, onResetInput, profile, onProfile, dcf, onDcf, lbo, onLbo,
-  presets, onSavePreset, onDeletePreset, onRenamePreset, autoFillTicker, onAutoFilled }: Props) {
+  presets, onSavePreset, onDeletePreset, onRenamePreset, autoFillTicker, onAutoFilled, rateAssumptions, onRateAssumptions }: Props) {
   // Which company is on screen, if it came from a ticker: its sector for
   // the comps card, and its SIC code, which decides whether bank or insurer
   // rules apply (CALCULATION_SPEC §3.6). Held in App and saved with the
@@ -71,6 +76,8 @@ export function Vantage({
   const changeCompany = () => {
     if (dcf.normalizedFcf !== null || dcf.taxRate !== null) onDcf({ ...dcf, normalizedFcf: null, taxRate: null });
     if (lbo.ebitdaOverride !== null) onLbo({ ...lbo, ebitdaOverride: null });
+    // Exposure assumptions belong to one company too (and are keyed to it, so they could not be applied to another anyway).
+    if (rateAssumptions && onRateAssumptions && rateAssumptions.companyKey !== null) onRateAssumptions(DEFAULT_COMPANY_RATE_ASSUMPTIONS);
   };
 
   const [tab, setTab] = useState<Tab>('health');
@@ -122,7 +129,10 @@ export function Vantage({
         </div>
 
         <div className="vantage-content">
-          {tab === 'health' && <HealthTab input={input} group={group} ticker={profile?.ticker ?? null} />}
+          {tab === 'health' && <HealthTab input={input} group={group} ticker={profile?.ticker ?? null}
+            rateExperiment={rateAssumptions && onRateAssumptions
+              ? <CompanyRateExperiment input={input} ticker={profile?.ticker ?? null} group={group} assumptions={rateAssumptions} onAssumptions={onRateAssumptions} />
+              : null} />}
           {tab === 'valuation' && <ValuationTab input={input} ticker={profile?.ticker ?? null} group={group} assumptions={dcf} onAssumptions={onDcf} />}
           {tab === 'lbo' && <LboTab input={input} group={group} assumptions={lbo} onAssumptions={onLbo} />}
           {tab === 'summary' && <SummaryTab input={input} group={group} assumptions={dcf} />}

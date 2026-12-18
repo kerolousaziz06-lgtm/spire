@@ -1,11 +1,12 @@
 # Economics Playground: product and calculation specification
 
-**Status:** Phase 6A, implemented. An independent Economics module with two categories (Microeconomics, Macroeconomics) and four experiments. It is not connected to any other module; cross-module scenarios are Phase 6B.
+**Status:** Phase 6A and Phase 6B, implemented. An Economics module with two categories (Microeconomics, Macroeconomics) and four experiments. Phase 6B connects its interest rate engine, optionally, to Vantage and M&A (§8). No other module is connected.
 
 **Related documents**
 - [PRODUCT_SPEC.md](PRODUCT_SPEC.md) §2.11 (the module decision) and §2.12 (the revised roadmap)
 - [EDUCATIONAL_CONTENT_SPEC.md](EDUCATIONAL_CONTENT_SPEC.md) §11.7c (how the playground explains)
-- [../finance/TESTING_STRATEGY.md](../finance/TESTING_STRATEGY.md) §4.16 (verification)
+- [../finance/TESTING_STRATEGY.md](../finance/TESTING_STRATEGY.md) §4.16 (verification), §4.17 (Phase 6B)
+- [../finance/CALCULATION_SPEC.md](../finance/CALCULATION_SPEC.md) §3.9 and §7.5 (the integrations' formulas)
 - [REMEDIATION_PLAN.md](REMEDIATION_PLAN.md) §F (roadmap Phases 6A–8)
 
 ---
@@ -134,14 +135,20 @@ Generated from the figures (`interpret.ts`), so they cannot disagree with the sc
 
 ## 6. Sources
 
-The formulas are standard introductory results. They were checked against the following references from the author's knowledge of them; **no source was fetched online during Phase 6A**, and page or section numbers are not cited for that reason. A reviewer should confirm them against the editions to hand.
+Phase 6A cited these from knowledge. **Phase 6B checked them online (2026-12-17)** and corrected what could not be supported. Every on-screen claim was compared with the verified sources below; none needed changing.
 
-- OpenStax, *Principles of Economics* (3rd ed.): demand and supply, equilibrium, shifts versus movements along a curve, shortages and surpluses; elasticity and total revenue (the unit-elastic case); inflation, price indexes and real versus nominal values; monetary policy and interest rates.
-- N. Gregory Mankiw, *Principles of Economics*: the same topics at introductory level; the Fisher relation between nominal and real interest rates.
-- Pindyck and Rubinfeld, *Microeconomics*: constant-elasticity (isoelastic) demand Q = kP^E, whose point elasticity equals E everywhere.
-- Irving Fisher, *The Theory of Interest* (1930): the exact relation (1 + nominal) = (1 + real)(1 + inflation).
-- Basis point: one hundredth of a percentage point (0.0001), standard market usage.
-- The interest-rate example in the Phase 6A brief (25 bp on $600 million = $1.5 million) is reproduced exactly.
+| Claim used in Spire | Verified against | Result |
+|---|---|---|
+| Below equilibrium price, quantity demanded exceeds quantity supplied (shortage); above it, a surplus; shifts versus movements along a curve | OpenStax, *Principles of Economics* 3e, ch. 3 (3.1–3.3 and "Key Concepts and Summary"), openstax.org/books/principles-economics-3e | Supported |
+| Unit elasticity leaves total revenue unchanged; elastic demand: a price cut raises revenue; inelastic: a price rise raises revenue | OpenStax 3e, 5.3 "Elasticity and Pricing" (and 5 "Key Terms") | Supported |
+| Real value = nominal value ÷ (price index ÷ 100) | OpenStax 3e, 19.2 "Adjusting Nominal Values to Real Values"; inflation tracking in ch. 22 | Supported. Phase 6A placed both under one chapter heading; the chapters are 19 and 22 |
+| Exact real-return relation (1 + i) = (1 + r)(1 + π); r ≈ i − π is an approximation that worsens as inflation rises | Standard algebra, as set out in Wikipedia "Fisher equation" and Saylor *Macroeconomics: Theory through Applications* 16.14 | Supported |
+| Attribution to Irving Fisher | Fisher, *The Theory of Interest* (1930), econlib.org: real rate = money rate less the rate of change of the price level, "one point … for every one per cent" | **Corrected.** The 1930 book states the subtractive rule of thumb, not the exact multiplicative form; Spire now attributes the nominal/real distinction to Fisher and the exact form to the standard algebra. Laidler ("The Fisher Relation", UWO) notes the distinction itself goes back to Marshall (1887) |
+| Constant-elasticity demand Q = kP^E has the same point elasticity E everywhere, and is the only form that does | CORE Econ, *The Economy*, Leibniz 7.8.1; Wikipedia "Isoelastic function" | Supported. **Pindyck and Rubinfeld removed as a citation**: the passage was not found |
+| Mankiw, *Principles of Economics* | — | **Removed**: not checked against a copy; the claims it was cited for are covered above |
+| A basis point is one hundredth of a percentage point (0.0001); 100 bp = 1 percentage point | Cornell LII Wex "basis point"; Wikipedia "Basis point" | Supported |
+| Floating-rate loans reset on set dates (commonly quarterly or semi-annually) to a benchmark such as SOFR plus a fixed spread | Wikipedia "Floating interest rate"; Corporate Finance Institute "Floating interest rate"; AFP "SOFR loans are here" | Supported. Spire never names a live benchmark value |
+| The interest-rate example in the Phase 6A brief (25 bp on $600 million = $1.5 million) | Arithmetic | Reproduced exactly |
 
 ## 7. Limitations
 
@@ -151,5 +158,72 @@ The formulas are standard introductory results. They were checked against the fo
 - Inflation: constant inflation and return; no taxes or fees; no distribution of outcomes.
 - Market: competitive, linear, isolated; no time to adjust, taxes or price controls.
 - Pricing: constant elasticity is a convenience, less plausible for large changes; no competitors' reactions, capacity limits or demand shifts.
-- The playground is independent of the other modules and of the Settings inflation. Linking them is Phase 6B.
+- The playground is independent of the Settings inflation. Phase 6B links only its rate engine, and only to Vantage and M&A, through each module's own optional experiment (§8).
+- Integrations: one year, no reset dates or part-year effects, no hedging, spreads held, principal constant; floating share and pass-through are the student's assumptions, never data.
 - Interface: the shared `NumericInput` commits each valid keystroke, so while typing "250" into a field bounded at 100 the value passes through 2 and 25 before 250 is refused; 25 stays in use and the message says so.
+
+## 8. Integrations (Phase 6B)
+
+Two modules use the playground's rate engine. Each integration is optional and closed by default. It changes nothing outside its own assumptions.
+
+### 8.1 Shared scenario interface (`src/lib/economics/scenario.ts`)
+
+- `EconShock`: one kind for now, `{ kind: 'benchmarkRate', shockBp }`, bounded to −500…+500 bp.
+- `ScenarioOutcome<R>`: `ready` (result plus report), `needsInput` (what is missing, in words) or `unavailable` (why the case is not modeled). A calculation never runs on missing or invalid assumptions. Invalid values are asked for again and never clamped.
+- `ScenarioReport`: what changed, what stayed constant, the user's assumptions, what was calculated, and what the model cannot establish. Each entry carries a provenance: `reported` (the filing's figure, unchanged, with its date), `entered` (a figure in the module that does not match a filing), `assumed` (supplied by the student), `held` or `calculated`.
+- `ScenarioModule` names Vantage and M&A as implemented, and Accounting Lab, MonteVue, Ledger and Screener as future users. Nothing is wired to those four.
+- **There is no global shock.** Each module keeps its own assumptions under `spire:economics.scenarios`: `{ vantage, mna }`, revived strictly. Neither adapter reads the Playground's stored choices, and changing one module's scenario never changes another's.
+- Both adapters reuse the engine rather than copy it. `exposureChange` and `borrowingRateChangeOf` in `rates.ts` now also back the Playground's own rate experiment. M&A uses the existing `runMna` unchanged.
+
+### 8.2 Vantage: interest rate exposure (`companyRates.ts`, `CompanyRateExperiment.tsx`)
+
+The experiment sits on the Health tab, inside the Leverage card, as a closed disclosure.
+
+```
+borrowing rate change = shock (bp) ÷ 10,000 × pass-through
+floating debt         = debt × floating share          fixed debt = debt − floating debt
+Δ interest a year     = floating debt × borrowing rate change
+per basis point       = floating debt × pass-through ÷ 10,000
+scenario interest     = interest expense + Δ interest       (only when interest expense is available; hypothetical)
+Δ net income          = −Δ interest × (1 − tax rate)        (only with a tax rate, available net income, and the debt and net-income dates ≤ 100 days apart)
+```
+
+- **Exposure is never inferred.** The floating share and the pass-through start empty for every company. The result reads "Not calculated yet" until the student types both. Neither industry, debt size nor company name sets them.
+- **Provenance.** When the company came from a ticker, the panel reads the same local filing file Vantage fills from. A figure is "reported" only if Vantage's value equals the filed value, and it carries the filing date (a balance is "at" a date, a flow is "for the period to" it). A figure the student has edited is "entered". A figure withheld by the data pipeline (for example AAPL interest expense, last reported 1,119 days before the rest of the filing) is shown as unavailable, with the pipeline's reason.
+- **Missing debt.** The experiment asks for a clearly labelled hypothetical balance. A student may also choose a hypothetical balance over reported debt. It is stored only with the experiment's assumptions; the company's figures are never written.
+- **Missing interest expense.** The change is still shown, but no "scenario interest expense" is produced.
+- **Not applied** to banks, insurers and broker-dealers: rates move their asset income as well, and their funding is not ordinary debt.
+- **Nothing else moves:** not the statements, WACC, the DCF, the LBO, the share price, growth or saved assumptions. The report says so.
+- **Isolation.** Assumptions are stamped with the company key (`ticker:XYZ`, or `vantage:manual`). They are cleared whenever another company loads (ticker, preset, reset). Assumptions stamped for another company are never applied, even if storage is edited. A unit change in Settings converts the hypothetical balance like every other statement figure. Clear all data removes it.
+
+### 8.3 M&A: financing rate sensitivity (`dealRates.ts`, `DealRateExperiment.tsx`)
+
+The experiment sits in its own full-width row below the deal and result, as a closed disclosure.
+
+```
+Δ debt rate  = shock ÷ 10,000 × pass-through to debt       (default 100%)
+Δ cash rate  = shock ÷ 10,000 × pass-through to cash       (default 0%: the return given up on cash is held)
+scenario deal = original deal with only debtRate and cashRate replaced; runMna(acquirer, target, scenario deal)
+reconciliation: Δ pre-tax cost = debt consideration × Δ debt rate + cash consideration × Δ cash rate
+                Δ earnings = −Δ pre-tax cost × (1 − tax rate);  Δ EPS = Δ earnings ÷ pro-forma shares
+                (equals the difference between the two engine runs; shares and offer value do not change)
+```
+
+- **Defaults, by hand.** The offer is 25 × 0.5 = 12.5. Debt 2.5 at 6% → 7%, so financing cost goes from 0.225 to 0.250. EPS 5.1833 → 5.1667, and accretion +3.67% → +3.33%. The EPS change is −0.0167 = −0.025 × 0.75 ÷ 1.125.
+- **What is held:** the offer, the financing mix, synergies, the tax rate, both companies' figures, and the return on cash unless its own pass-through is raised. The original deal is never modified, and there is no "apply" button.
+- **Edge cases:**
+  - Zero debt: no change, with a notice.
+  - A structurally invalid deal: unavailable, with the engine's own reason.
+  - A rate pushed below zero: not modeled.
+  - Acquirer EPS ≤ 0: EPS still reconciles, but accretion is "not defined" and its change is null, never zero.
+  - A verdict flip is described as EPS arithmetic, not a change in the deal's value.
+- The panel states that accretion measures EPS, not value creation.
+
+### 8.4 Remaining integration ideas (not implemented)
+
+- **Accounting Lab:** post the hypothetical interest change as an accrual in a scenario workspace, so the student sees it reach the three statements.
+- **MonteVue:** a rate scenario applied to the bond sleeve through duration (needs a duration assumption per holding).
+- **Ledger:** the Playground's inflation assumption reaching the real value of a savings goal (E1, E2).
+- **Screener:** list companies by interest coverage after a hypothetical shock. This would still need a disclosed floating share per company, which the data does not have, so it would remain user-entered.
+- **Vantage DCF:** an explicit, opt-in link from the benchmark change to the risk-free rate in WACC. Deliberately not done: 6B must not change valuations.
+- **M&A:** a refinancing-date schedule (part-year effect), and the target's own floating debt.

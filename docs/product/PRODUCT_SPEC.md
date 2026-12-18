@@ -6,7 +6,7 @@
 - [REMEDIATION_PLAN.md](REMEDIATION_PLAN.md): the prioritised changes, module specifications, cross-module plan and roadmap
 - [EDUCATIONAL_CONTENT_SPEC.md](EDUCATIONAL_CONTENT_SPEC.md): how every metric and result is explained
 - [ACCOUNTING_LAB_SPEC.md](ACCOUNTING_LAB_SPEC.md): the proposed new module
-- [ECONOMICS_SPEC.md](ECONOMICS_SPEC.md): the Economics Playground (Phase 6A)
+- [ECONOMICS_SPEC.md](ECONOMICS_SPEC.md): the Economics Playground (Phase 6A) and its first integrations (Phase 6B)
 - [../finance/CALCULATION_SPEC.md](../finance/CALCULATION_SPEC.md): formulas and methodology
 - [../finance/TESTING_STRATEGY.md](../finance/TESTING_STRATEGY.md): verification
 
@@ -176,7 +176,7 @@ Internal identifiers (`stress` module id, `StressTest.tsx`) can stay; they are n
 | Phase | Scope |
 |---|---|
 | 6A | Independent Economics Playground (done) |
-| 6B | Economic scenarios and cross-module integration |
+| 6B | Economic transmission, first integrations: Vantage interest rate exposure and M&A financing rate sensitivity (done; ECONOMICS_SPEC §8) |
 | 6C | Remaining financial functionality and correctness review |
 | 7 | Comprehensive design and interaction overhaul |
 | 8 | Academic evaluation, final verification and release |

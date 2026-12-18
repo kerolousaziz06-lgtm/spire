@@ -36,7 +36,11 @@ function overall(all: Metric[]): Health {
 
 const HEALTH_WORD: Record<Health, string> = { good: 'Financially healthy', ok: 'Mixed health', bad: 'Financially strained' };
 
-export function HealthTab({ input, group = null, ticker = null }: { input: CompanyInput; group?: FinancialGroup | null; ticker?: string | null }) {
+export function HealthTab({ input, group = null, ticker = null, rateExperiment = null }: {
+  input: CompanyInput; group?: FinancialGroup | null; ticker?: string | null;
+  /** Phase 6B: the optional interest rate experiment, shown closed inside the Leverage card. */
+  rateExperiment?: ReactNode;
+}) {
   const ctx = useMemo(() => ({ group }), [group]);
   const issues = useMemo(() => reconcile(input), [input]);
   const prof = useMemo(() => applyReconciliation(assessProfitability(input, ctx), issues), [input, issues, ctx]);
@@ -125,7 +129,10 @@ export function HealthTab({ input, group = null, ticker = null }: { input: Compa
       <Section title="Liquidity" note="Can it cover its short-term bills?" metrics={liq} delay={2}
         extra={<Explain trigger="Paying near-term bills" concept={CONCEPTS.liquidity} context={explainLiquidity(liq, group)} />} />
       <Section title="Leverage" note="How much debt — and can it handle it?" metrics={lev} delay={3}
-        extra={<Explain trigger="Debt and solvency" concept={CONCEPTS.solvency} context={explainSolvency(lev, group)} />} />
+        extra={<>
+          <Explain trigger="Debt and solvency" concept={CONCEPTS.solvency} context={explainSolvency(lev, group)} />
+          {rateExperiment}
+        </>} />
       <Section title="Efficiency & Cash Quality" note="Is it well-run, and is profit backed by real cash?" metrics={eff} delay={4}
         extra={<Explain trigger="Is profit backed by cash?" concept={CONCEPTS.cashQuality} context={explainCashQuality(eff, input, group)} />} />
 

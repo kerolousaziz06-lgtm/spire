@@ -21,11 +21,21 @@ import {
   rateToBp, readInflation, readMarket, readPricing, readRates, reviveEconPrefs, runInflation, runMarket, runPricing, runRates, validate, valuesOf,
   DEFAULT_ECON_PREFS, ECON_BANNED, ECON_CATEGORIES, ECON_EXPERIMENTS, INFLATION_VARIABLES, MARKET_BASE, MARKET_VARIABLES, PRICING_VARIABLES, RATE_VARIABLES,
   type DebtProfile, type EconPrefs, type Market, type PricingInputs, type Values,
+  assumptionsFor, companyKeyOf, companyRateScenario, dealRateScenario, reviveCompanyRateAssumptions, reviveEconScenarioPrefs,
+  DEFAULT_COMPANY_RATE_ASSUMPTIONS, DEFAULT_DEAL_RATE_ASSUMPTIONS, IMPLEMENTED_SCENARIO_MODULES,
+  type CompanyRateAssumptions, type CompanyRateBaseline, type DealInputs, type FiledFigure, type ScenarioOutcome,
 } from '../src/lib/economics';
 import { Economics } from '../src/modules/Economics';
+import { runMna } from '../src/lib/mna';
+import { SAMPLE_INPUT } from '../src/lib/analysis';
+import { STORAGE_KEYS } from '../src/lib/persist';
+import { HealthTab } from '../src/modules/HealthTab';
+import { Mna, DEFAULT_MNA } from '../src/modules/Mna';
+import { CompanyRateExperiment, CompanyRatePanel } from '../src/components/economics/CompanyRateExperiment';
+import { DealRatePanel } from '../src/components/economics/DealRateExperiment';
 
-// 95 assertions at Phase 6A. Raise it when checks are added; a drop means a check was removed or skipped.
-const MIN_ASSERTIONS = 95;
+// 95 assertions at Phase 6A, 143 at Phase 6B. Raise it when checks are added; a drop means a check was removed or skipped.
+const MIN_ASSERTIONS = 143;
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
 const say = (name: string, ok: boolean, detail = '') => console.log(`  ${h.check(name, ok)}  ${name}${ok || !detail ? '' : `   [${detail}]`}`);
@@ -309,8 +319,9 @@ section('F  catalogue, saved choices and readings');
     && experimentById('rates').variables.find((v) => v.key === 'benchmarkRate')!.help.includes('not a current market rate'));
   const files = readdirSync('src/lib/economics').map((f) => readFileSync(`src/lib/economics/${f}`, 'utf8')).join('\n');
   const imports = [...files.matchAll(/from '([^']+)'/g)].map((m) => m[1]).filter((p) => !p.startsWith('./'));
-  say('the engine is independent: no React, storage, network or other module; only the retirement engine’s exact inflation helpers',
-    json([...new Set(imports)]) === json(['../retirement']) && !/localStorage|fetch\(|XMLHttpRequest|react/.test(files));
+  // Phase 6B adds the scenario adapters: the deal engine (reused, not copied), the shared date helpers and the financial-sector type.
+  say('the engine is independent: no React, storage or network; only the retirement helpers and, for the 6B adapters, the deal engine, dates and the sector type',
+    json([...new Set(imports)].sort()) === json(['../dates', '../financialSector', '../mna', '../retirement']) && !/localStorage|fetch\(|XMLHttpRequest|react/.test(files));
 }
 
 // ------------------------------------------------------------------
@@ -331,6 +342,242 @@ section('G  rendered module');
   say('no valid equilibrium renders as “None” with the reason, and no equilibrium marker', noEq.includes('No valid equilibrium') && noEq.includes('no equilibrium at a positive price') && !noEq.includes('data-marker="eqAfter"'));
   const pr = html({ ...DEFAULT_ECON_PREFS, active: 'pricing', fixedCostsModeled: true });
   say('pricing with fixed costs shows operating profit; without, “Not modeled”', pr.includes('$1,300.00 → $1,354.16') && each[2].includes('Not modeled → Not modeled'));
+}
+
+// ------------------------------------------------------------------
+// Phase 6B: the Vantage and M&A rate scenarios. Hand figures are worked out
+// in the comments; the engine is reached only through the adapters.
+// ------------------------------------------------------------------
+const deepFreeze = <T,>(x: T): T => { if (x && typeof x === 'object') { Object.values(x as object).forEach(deepFreeze); Object.freeze(x); } return x; };
+const company = (o: Partial<CompanyRateBaseline> = {}): CompanyRateBaseline => ({
+  companyKey: 'ticker:TEST', companyName: 'Test Co', group: null,
+  debt: { inVantage: 600, filed: { value: 600, asOf: '2026-09-30' } },
+  interestExpense: { inVantage: 30, filed: { value: 30, asOf: '2026-09-30' } },
+  netIncome: { inVantage: 100, filed: { value: 100, asOf: '2026-09-30' } }, ...o,
+});
+const assume = (o: Partial<CompanyRateAssumptions> = {}): CompanyRateAssumptions => ({ ...DEFAULT_COMPANY_RATE_ASSUMPTIONS, companyKey: 'ticker:TEST', ...o });
+const ready = <R,>(o: ScenarioOutcome<R>): R | null => (o.state === 'ready' ? o.result : null);
+
+section('H  Vantage interest rate exposure (Phase 6B)');
+{
+  // 600 of debt, 40% floating = 240; +250 bp with 50% pass-through moves the rate 1.25 points; 240 × 0.0125 = 3.0. Per bp: 240 × 0.5 / 10,000 = 0.012.
+  const r = ready(companyRateScenario(company(), assume({ shockBp: 250, floatingShare: 0.4, passThrough: 0.5 })));
+  say('hand benchmark: 600 debt, 40% floating, +250 bp, 50% pass-through → +3.0 a year, 0.012 per bp, 240 floating / 360 fixed',
+    !!r && close(r.exposure.interestChange, 3) && close(r.exposure.perBasisPoint, 0.012) && close(r.exposure.floatingDebt, 240) && close(r.exposure.fixedDebt, 360) && close(r.exposure.borrowingRateChange, 0.0125));
+  say('…interest expense 30 → 33.0, labelled reported for the period to 2026-09-30; debt reported at 2026-09-30',
+    !!r && r.interest.baseline.kind === 'reported' && close(r.interest.scenario, 33) && r.debt.source === 'reported' && r.debt.asOf === '2026-09-30');
+  // −100 bp, 100% floating, full pass-through on 50: 50 × −0.01 = −0.5.
+  const neg = ready(companyRateScenario(company({ debt: { inVantage: 50, filed: null } }), assume({ shockBp: -100, floatingShare: 1, passThrough: 1 })));
+  say('negative shock: 50 debt, all floating, −100 bp, full pass-through → −0.5 (a saving), debt “entered”', !!neg && close(neg.exposure.interestChange, -0.5) && neg.debt.source === 'entered');
+  const zero = ready(companyRateScenario(company(), assume({ shockBp: 0, floatingShare: 0.7, passThrough: 1 })));
+  say('zero shock: no change, scenario interest equals the baseline', !!zero && zero.exposure.interestChange === 0 && zero.interest.scenario === 30);
+  const none = ready(companyRateScenario(company(), assume({ shockBp: 300, floatingShare: 0, passThrough: 1 })));
+  say('0% floating: no change, all 600 fixed, and a notice says fixed debt reprices only when refinanced', !!none && none.exposure.interestChange === 0 && none.exposure.fixedDebt === 600 && none.notices.some((n) => n.includes('refinanced')));
+  const all = ready(companyRateScenario(company(), assume({ shockBp: 300, floatingShare: 1, passThrough: 1 })));
+  say('100% floating: 600 × 3.00 points = +18.0', !!all && close(all.exposure.interestChange, 18) && all.exposure.fixedDebt === 0);
+  // 25% pass-through of +200 bp = 0.5 points on 600 × 0.5 = 300 → 1.5.
+  const part = ready(companyRateScenario(company(), assume({ shockBp: 200, floatingShare: 0.5, passThrough: 0.25 })));
+  const noPass = ready(companyRateScenario(company(), assume({ shockBp: 200, floatingShare: 0.5, passThrough: 0 })));
+  say('partial pass-through: 25% of +200 bp on 300 floating → +1.5; 0% pass-through → 0 with a notice', !!part && close(part.exposure.interestChange, 1.5) && !!noPass && noPass.exposure.interestChange === 0 && noPass.notices.some((n) => n.includes('pass-through')));
+
+  const blank = companyRateScenario(company(), assume({ shockBp: 100 }));
+  say('exposure is never inferred: with no floating share or pass-through entered, nothing is calculated and both are asked for',
+    blank.state === 'needsInput' && blank.missing.length === 2 && blank.missing[0].includes('floating') && blank.missing[1].includes('pass-through'));
+  say('…the defaults and a revived empty store leave both empty, for any company, debt size or sector',
+    DEFAULT_COMPANY_RATE_ASSUMPTIONS.floatingShare === null && DEFAULT_COMPANY_RATE_ASSUMPTIONS.passThrough === null
+    && reviveCompanyRateAssumptions({}).floatingShare === null && reviveCompanyRateAssumptions(null).passThrough === null
+    && [company({ companyName: 'Floating Rate Holdings' }), company({ debt: { inVantage: 1e6, filed: null } })].every((b) => companyRateScenario(b, assume()).state === 'needsInput'));
+
+  const withheld = company({ debt: { inVantage: null, filed: { withheld: 'last reported 2023-09-30' } } });
+  const w = companyRateScenario(withheld, assume({ floatingShare: 0.5, passThrough: 1 }));
+  say('missing debt: asks for a hypothetical balance and gives the filing’s reason', w.state === 'needsInput' && w.missing.some((m) => m.includes('hypothetical debt') && m.includes('2023-09-30')));
+  const frozen = deepFreeze(company({ debt: { inVantage: null, filed: { withheld: 'last reported 2023-09-30' } } }));
+  const hyp = ready(companyRateScenario(frozen, deepFreeze(assume({ floatingShare: 0.5, passThrough: 1, hypotheticalDebt: 80 }))));
+  say('…with a hypothetical 80: +0.4, labelled hypothetical, listed as your assumption, and the company’s data still null',
+    !!hyp && close(hyp.exposure.interestChange, 0.4) && hyp.debt.source === 'hypothetical' && hyp.debt.asOf === null && frozen.debt.inVantage === null);
+  const hypOut = companyRateScenario(company(), assume({ floatingShare: 0.5, passThrough: 1, useHypotheticalDebt: true, hypotheticalDebt: 10 }));
+  say('choosing a hypothetical balance over reported debt: uses it, and the report lists it as assumed, not reported',
+    hypOut.state === 'ready' && hypOut.result.debt.value === 10 && hypOut.report.supplied.some((e) => e.key === 'debt' && e.provenance === 'assumed') && !hypOut.report.constant.some((e) => e.key === 'debt'));
+  const noInt = ready(companyRateScenario(company({ interestExpense: { inVantage: null, filed: { withheld: 'last reported 2023-09-30, 1119 days behind' } } }), assume({ floatingShare: 0.5, passThrough: 1 })));
+  say('missing interest expense: the change is still calculated, the baseline is “missing” with the reason, and no scenario interest is invented',
+    !!noInt && close(noInt.exposure.interestChange, 3) && noInt.interest.baseline.kind === 'missing' && noInt.interest.baseline.reason.includes('1119 days') && noInt.interest.scenario === null);
+  const edited = ready(companyRateScenario(company({ debt: { inVantage: 601, filed: { value: 600, asOf: '2026-09-30' } } }), assume({ floatingShare: 0.5, passThrough: 1 })));
+  say('a figure changed in Vantage is “entered”, not reported, even when the filing is loaded', !!edited && edited.debt.source === 'entered' && edited.debt.asOf === null);
+
+  const noTax = ready(companyRateScenario(company(), assume({ floatingShare: 0.5, passThrough: 1 })));
+  // +100 bp on 300 floating = 3.0; after 25% tax, net income falls 2.25: 100 → 97.75.
+  const tax = ready(companyRateScenario(company(), assume({ floatingShare: 0.5, passThrough: 1, taxRate: 0.25 })));
+  const stale = ready(companyRateScenario(company({ netIncome: { inVantage: 100, filed: { value: 100, asOf: '2026-03-31' } } }), assume({ floatingShare: 0.5, passThrough: 1, taxRate: 0.25 })));
+  say('earnings: no tax rate → not shown; 25% → 100 → 97.75 (−3.0 × 0.75); net income 183 days from the debt date → not shown',
+    noTax?.earnings.state === 'notShown' && tax?.earnings.state === 'shown' && close(tax.earnings.change, -2.25) && close(tax.earnings.scenario, 97.75)
+    && stale?.earnings.state === 'notShown' && stale.earnings.reason.includes('183 days'));
+  say('a bank, an insurer and a broker-dealer: not applied, with the reason',
+    (['bank', 'insurer', 'broker'] as const).every((g) => { const o = companyRateScenario(company({ group: g }), assume({ floatingShare: 0.5, passThrough: 1 })); return o.state === 'unavailable' && o.reason.includes('interest expense'); }));
+
+  // Units: the same company in thousands instead of millions (every money figure × 1000) gives every money output × 1000 and the same rates.
+  const k = (b: CompanyRateBaseline): CompanyRateBaseline => {
+    const f = (x: { inVantage: number | null; filed: FiledFigure }) => ({ inVantage: x.inVantage === null ? null : x.inVantage * 1000, filed: x.filed && 'value' in x.filed ? { ...x.filed, value: x.filed.value * 1000 } : x.filed });
+    return { ...b, debt: f(b.debt), interestExpense: f(b.interestExpense), netIncome: f(b.netIncome) };
+  };
+  const u1 = ready(companyRateScenario(company(), assume({ floatingShare: 0.4, passThrough: 0.5, shockBp: 250, taxRate: 0.2 })));
+  const u2 = ready(companyRateScenario(k(company()), assume({ floatingShare: 0.4, passThrough: 0.5, shockBp: 250, taxRate: 0.2 })));
+  say('unit consistency: every money figure × 1000 scales every money output × 1000; the rate change and sources are identical',
+    !!u1 && !!u2 && close(u2.exposure.interestChange, u1.exposure.interestChange * 1000) && close(u2.exposure.perBasisPoint, u1.exposure.perBasisPoint * 1000)
+    && close(u2.interest.scenario, (u1.interest.scenario as number) * 1000) && u2.earnings.state === 'shown' && u1.earnings.state === 'shown' && close(u2.earnings.change, u1.earnings.change * 1000)
+    && u1.exposure.borrowingRateChange === u2.exposure.borrowingRateChange && u1.debt.source === u2.debt.source);
+
+  const b0 = company(), a0 = assume({ floatingShare: 0.4, passThrough: 0.5, taxRate: 0.3 });
+  const before = json([b0, a0]);
+  let threw = false; try { companyRateScenario(deepFreeze(b0), deepFreeze(a0)); } catch { threw = true; }
+  say('no baseline mutation: a deep-frozen company and frozen assumptions run without error and are unchanged', !threw && json([b0, a0]) === before);
+
+  // Company isolation: assumptions entered for AAA do not reach BBB.
+  const forA: CompanyRateAssumptions = { ...DEFAULT_COMPANY_RATE_ASSUMPTIONS, companyKey: 'ticker:AAA', floatingShare: 0.9, passThrough: 1, hypotheticalDebt: 5, useHypotheticalDebt: true, taxRate: 0.21 };
+  const onB = companyRateScenario(company({ companyKey: 'ticker:BBB' }), forA);
+  const fresh = assumptionsFor(forA, 'ticker:BBB');
+  say('company isolation: AAA’s 90% floating, pass-through, hypothetical debt and tax are not applied to BBB, which starts empty',
+    onB.state === 'needsInput' && fresh.companyKey === 'ticker:BBB' && fresh.floatingShare === null && fresh.passThrough === null && fresh.hypotheticalDebt === null && fresh.taxRate === null && !fresh.useHypotheticalDebt
+    && assumptionsFor(forA, 'ticker:AAA') === forA && companyKeyOf('aapl') === 'ticker:AAPL' && companyKeyOf(null) === 'vantage:manual' && companyKeyOf('') === 'vantage:manual');
+
+  const rnd = mulberry32(6201);
+  let lin = true, signOk = true, bounded = true;
+  for (let i = 0; i < 500; i++) {
+    const debt = rnd() * 5000, fs = rnd(), pt = rnd(), bp = Math.round(rnd() * 1000) - 500;
+    const o = ready(companyRateScenario(company({ debt: { inVantage: debt, filed: null } }), assume({ shockBp: bp, floatingShare: fs, passThrough: pt })));
+    if (!o) { lin = false; continue; }
+    // Independent route: the change per basis point times the number of basis points.
+    if (!close(o.exposure.interestChange, debt * fs * pt * bp / 10000, 1e-9)) lin = false;
+    if (Math.sign(o.exposure.interestChange) !== (debt * fs * pt === 0 ? 0 : Math.sign(bp))) signOk = false;
+    if (Math.abs(o.exposure.interestChange) > debt * Math.abs(bp) / 10000 + 1e-9) bounded = false;
+  }
+  say('500 seeded cases (seed 6201): change = debt × floating share × pass-through × bp ÷ 10,000; sign follows the shock; never more than all debt repricing fully', lin && signOk && bounded);
+
+  const rep = companyRateScenario(company(), assume({ floatingShare: 0.4, passThrough: 0.5, taxRate: 0.25 }));
+  say('the report states what changed, what was held (including WACC, DCF and share price), your assumptions, what was calculated and four things it cannot establish',
+    rep.state === 'ready' && rep.report.module === 'vantage' && rep.report.changed.length === 2 && rep.report.constant.some((e) => e.key === 'valuation')
+    && rep.report.supplied.map((e) => e.key).join() === 'shockBp,floatingShare,passThrough,taxRate' && rep.report.supplied.every((e) => e.provenance === 'assumed')
+    && rep.report.calculated.every((e) => e.provenance === 'calculated') && rep.report.cannot.length === 4 && rep.report.cannot[0].includes('Test Co'));
+  say('invalid assumptions are asked for again, never clamped: 150% floating, −10% pass-through, 900 bp, 75% tax',
+    [assume({ floatingShare: 1.5, passThrough: 1 }), assume({ floatingShare: 0.5, passThrough: -0.1 }), assume({ shockBp: 900, floatingShare: 0.5, passThrough: 1 }), assume({ floatingShare: 0.5, passThrough: 1, taxRate: 0.75 }), assume({ floatingShare: NaN as unknown as number, passThrough: 1 })]
+      .every((x) => companyRateScenario(company(), x).state === 'needsInput'));
+}
+
+section('I  M&A financing rate sensitivity (Phase 6B)');
+{
+  const base = (): DealInputs => ({ acquirer: { ...DEFAULT_MNA.acquirer.company }, target: { ...DEFAULT_MNA.target.company }, deal: { ...DEFAULT_MNA.deal } });
+  // Default deal: offer 25 × 0.5 shares = 12.5; debt 20% = 2.5 at 6% → 0.15; cash 30% = 3.75 at 2% → 0.075; stock 50% = 6.25 ÷ 50 = 0.125 new shares.
+  // Pro-forma NI = 5 + 1 − 0.225 × 0.75 = 5.83125; shares 1.125; EPS 5.18333; accretion 3.667%.
+  // +100 bp fully passed to debt: 2.5 × 7% = 0.175 → NI 5.8125 → EPS 5.16667 → 3.333%. EPS change = −0.025 × 0.75 ÷ 1.125 = −0.016667.
+  const o = dealRateScenario(base(), DEFAULT_DEAL_RATE_ASSUMPTIONS);
+  const r = ready(o);
+  say('hand benchmark (default deal, +100 bp, full pass-through to debt, cash held): debt rate 6% → 7%, financing cost 0.225 → 0.250',
+    !!r && close(r.scenarioDeal.debtRate, 0.07) && r.scenarioDeal.cashRate === 0.02 && close(r.financingCost.baseline, 0.225) && close(r.financingCost.scenario, 0.25));
+  say('…EPS 5.18333 → 5.16667, accretion +3.667% → +3.333%, −0.333 points',
+    !!r && close(r.baseline.proFormaEps, 5.83125 / 1.125) && close(r.scenario.proFormaEps, 5.8125 / 1.125) && close(r.baseline.accretion, 5.83125 / 1.125 / 5 - 1) && close(r.accretionChange, (5.8125 - 5.83125) / 1.125 / 5));
+  say('reconciliation: 2.5 × 1 point = +0.025 interest; × (1 − 25%) = −0.01875 earnings; ÷ 1.125 shares = −0.016667 EPS, equal to the engine’s own difference',
+    !!r && close(r.reconciliation.debtInterestChange, 0.025) && r.reconciliation.cashReturnChange === 0 && close(r.reconciliation.afterTaxEarningsChange, -0.01875)
+    && close(r.reconciliation.epsChange, -0.01875 / 1.125) && close(r.reconciliation.engineEpsChange, r.reconciliation.epsChange, 1e-9));
+  const zero = ready(dealRateScenario(base(), { ...DEFAULT_DEAL_RATE_ASSUMPTIONS, shockBp: 0 }));
+  say('zero shock: the scenario equals the original run exactly (identical outputs when no change is applied)', !!zero && json(zero.scenario) === json(runMna(DEFAULT_MNA.acquirer.company, DEFAULT_MNA.target.company, DEFAULT_MNA.deal)) && json(zero.baseline) === json(zero.scenario));
+  // −200 bp, 50% to debt and 100% to cash: debt rate 6% → 5%, cash 2% → 0%. Interest −0.025, interest given up on cash −0.075 → cost −0.1, earnings +0.075.
+  const cut = ready(dealRateScenario(base(), { shockBp: -200, passThrough: 0.5, cashPassThrough: 1 }));
+  say('negative shock with partial pass-through to debt and full to cash: −0.025 and −0.075, earnings +0.075, EPS +0.0667',
+    !!cut && close(cut.scenarioDeal.debtRate, 0.05) && close(cut.scenarioDeal.cashRate, 0) && close(cut.reconciliation.debtInterestChange, -0.025) && close(cut.reconciliation.cashReturnChange, -0.075)
+    && close(cut.reconciliation.afterTaxEarningsChange, 0.075) && close(cut.reconciliation.engineEpsChange, 0.075 / 1.125, 1e-9));
+  const below = dealRateScenario(base(), { shockBp: -500, passThrough: 1, cashPassThrough: 1 });
+  say('a rate pushed below zero is not modeled and says why (no negative borrowing rate)', below.state === 'unavailable' && below.reason.includes('below zero'));
+  const noDebt = base(); noDebt.deal = { ...noDebt.deal, pctDebt: 0, pctCash: 0.5 };
+  const nd = ready(dealRateScenario(noDebt, DEFAULT_DEAL_RATE_ASSUMPTIONS));
+  say('zero debt: no change in EPS or accretion, and a notice says the rate does not reach this deal', !!nd && nd.reconciliation.engineEpsChange === 0 && nd.accretionChange === 0 && nd.notices.some((n) => n.includes('no new debt')));
+  const loss = base(); loss.acquirer = { ...loss.acquirer, netIncome: -1 };
+  const ls = ready(dealRateScenario(loss, DEFAULT_DEAL_RATE_ASSUMPTIONS));
+  say('non-positive acquirer EPS: EPS still changes by the reconciled amount, but accretion is not defined in either run and its change is null',
+    !!ls && ls.baseline.accretion === null && ls.scenario.accretion === null && ls.accretionChange === null && close(ls.reconciliation.engineEpsChange, ls.reconciliation.epsChange, 1e-9));
+  const bad = base(); bad.deal = { ...bad.deal, pctStock: 0.6 };
+  const bd = dealRateScenario(bad, DEFAULT_DEAL_RATE_ASSUMPTIONS);
+  const missing = dealRateScenario(base(), { shockBp: 100, passThrough: NaN, cashPassThrough: 2 });
+  say('a mix that does not sum to 100% is “unavailable” with the engine’s own reason; invalid pass-through values are asked for, not clamped',
+    bd.state === 'unavailable' && bd.reason.length > 40 && missing.state === 'needsInput' && missing.missing.length === 2);
+
+  const d0 = base(), a0 = { ...DEFAULT_DEAL_RATE_ASSUMPTIONS };
+  const before = json([d0, a0]);
+  let threw = false; try { dealRateScenario(deepFreeze(d0), deepFreeze(a0)); } catch { threw = true; }
+  say('the original deal is never modified: a deep-frozen deal runs without error and is unchanged; offer, mix, synergies and tax are held in the scenario deal',
+    !threw && json([d0, a0]) === before && !!r && (['offerPricePerShare', 'pctStock', 'pctCash', 'pctDebt', 'taxRate', 'synergies'] as const).every((k) => r.scenarioDeal[k] === DEFAULT_MNA.deal[k]));
+
+  const rnd = mulberry32(6202);
+  let rec = true, n = 0;
+  for (let i = 0; i < 500; i++) {
+    const s = rnd() * 0.6, c = rnd() * (1 - s);
+    const d: DealInputs = {
+      acquirer: { netIncome: rnd() * 20 - 2, sharesOutstanding: 0.1 + rnd() * 5, sharePrice: 5 + rnd() * 200 },
+      target: { netIncome: rnd() * 5 - 1, sharesOutstanding: 0.05 + rnd() * 2, sharePrice: 5 + rnd() * 100 },
+      deal: { offerPricePerShare: 5 + rnd() * 150, pctStock: s, pctCash: c, pctDebt: 1 - s - c, debtRate: 0.05 + rnd() * 0.07, cashRate: 0.05 + rnd() * 0.03, taxRate: rnd() * 0.4, synergies: rnd() * 2 },
+    };
+    const x = ready(dealRateScenario(d, { shockBp: Math.round(rnd() * 1000) - 500, passThrough: rnd(), cashPassThrough: rnd() }));
+    if (!x) continue;
+    n++;
+    // Independent route: the hand reconciliation equals the difference between the two engine runs.
+    const hand = -(x.baseline.debtConsideration * x.debtRateChange + x.baseline.cashConsideration * x.cashRateChange) * (1 - d.deal.taxRate) / x.baseline.proFormaShares;
+    if (!close(x.reconciliation.engineEpsChange, hand, 1e-9) || x.scenario.proFormaShares !== x.baseline.proFormaShares || x.scenario.offerValue !== x.baseline.offerValue) rec = false;
+  }
+  say(`500 seeded deals (seed 6202), ${n} evaluable: the EPS change always reconciles to the financing-cost change; shares and offer value never move`, rec && n > 300);
+
+  say('the report holds the offer, mix, synergies and tax constant, and says accretion is not value creation',
+    o.state === 'ready' && ['offer', 'mix', 'synergies', 'tax'].every((k) => o.report.constant.some((e) => e.key.toLowerCase().includes(k)))
+    && o.report.cannot.some((t) => /value/i.test(t)) && o.report.module === 'mna');
+  const flip = base(); flip.deal = { ...flip.deal, offerPricePerShare: 33, pctStock: 0.2, pctCash: 0.1, pctDebt: 0.7 };
+  const fl = ready(dealRateScenario(flip, { shockBp: 500, passThrough: 1, cashPassThrough: 0 }));
+  say('when the rate change turns accretion into dilution, the notice calls it EPS arithmetic, not a change in value',
+    !!fl && fl.baseline.accretion !== null && fl.scenario.accretion !== null && fl.baseline.accretion > 0 && fl.scenario.accretion < 0 && fl.notices.some((t) => t.includes('not in the deal’s value')));
+}
+
+section('J  shared scenario architecture and stored assumptions (Phase 6B)');
+{
+  say('two modules implemented (Vantage, M&A); Accounting Lab, MonteVue, Ledger and Screener are named for later, not wired',
+    json(IMPLEMENTED_SCENARIO_MODULES) === json(['vantage', 'mna']) && !/economics\/(companyRates|dealRates|scenario)|CompanyRateExperiment|DealRateExperiment/.test(
+      ['AccountingLab', 'MonteVue', 'Ledger', 'Screener'].map((m) => { try { return readFileSync(`src/modules/${m}.tsx`, 'utf8'); } catch { return ''; } }).join('')));
+  say('no global shock: neither adapter reads the Playground’s stored choices, and App passes each module only its own assumptions',
+    !/economics\.playground|EconPrefs/.test(readFileSync('src/lib/economics/companyRates.ts', 'utf8') + readFileSync('src/lib/economics/dealRates.ts', 'utf8'))
+    && /rateAssumptions=\{econScenarios\.vantage\}/.test(readFileSync('src/App.tsx', 'utf8')) && /rateAssumptions=\{econScenarios\.mna\}/.test(readFileSync('src/App.tsx', 'utf8')));
+  const good = { vantage: { companyKey: 'ticker:MSFT', shockBp: -75, floatingShare: 0.2, passThrough: 0.8, useHypotheticalDebt: true, hypotheticalDebt: 12.5, taxRate: 0.21 }, mna: { shockBp: 150, passThrough: 0.5, cashPassThrough: 0.25 } };
+  say('stored assumptions round-trip exactly', json(reviveEconScenarioPrefs(JSON.parse(json(good)))) === json(good));
+  const junk = reviveEconScenarioPrefs({ vantage: { companyKey: 7, shockBp: 9999, floatingShare: 2, passThrough: '1', useHypotheticalDebt: 'yes', hypotheticalDebt: -4, taxRate: 0.9 }, mna: { shockBp: NaN, passThrough: -1, cashPassThrough: 3 } });
+  say('corrupt stored values are dropped (empty or default), never clamped; a non-object store is rejected',
+    !!junk && json(junk.vantage) === json(DEFAULT_COMPANY_RATE_ASSUMPTIONS) && json(junk.mna) === json(DEFAULT_DEAL_RATE_ASSUMPTIONS)
+    && reviveEconScenarioPrefs('x') === null && reviveEconScenarioPrefs([1]) === null && STORAGE_KEYS.econScenarios === 'spire:economics.scenarios');
+  const app = readFileSync('src/App.tsx', 'utf8');
+  say('Clear all data resets them; a unit change converts the hypothetical debt like the company figures', /resetEconScenarios\(\)/.test(app) && /hypotheticalDebt: convertUnits\(hd, from, to\)/.test(app));
+  say('Vantage clears the rate assumptions when another company loads (and they are keyed to the company regardless)',
+    /onRateAssumptions\(DEFAULT_COMPANY_RATE_ASSUMPTIONS\)/.test(readFileSync('src/modules/Vantage.tsx', 'utf8')));
+  say('the scenario adapters write nothing: no storage, network or setter; Vantage’s panel only fetches the filing to label provenance',
+    !/localStorage|fetch\(|set[A-Z]\w*\(/.test(readFileSync('src/lib/economics/companyRates.ts', 'utf8') + readFileSync('src/lib/economics/dealRates.ts', 'utf8'))
+    && !/onInput|onDcf|onLbo|onState/.test(readFileSync('src/components/economics/CompanyRateExperiment.tsx', 'utf8') + readFileSync('src/components/economics/DealRateExperiment.tsx', 'utf8')));
+}
+
+section('K  rendered integrations (Phase 6B)');
+{
+  const vHtml = renderToStaticMarkup(createElement(HealthTab, { input: SAMPLE_INPUT, rateExperiment: createElement(CompanyRateExperiment, { input: SAMPLE_INPUT, ticker: null, group: null, assumptions: DEFAULT_COMPANY_RATE_ASSUMPTIONS, onAssumptions: () => {} }) }));
+  const vNone = renderToStaticMarkup(createElement(HealthTab, { input: SAMPLE_INPUT }));
+  say('Vantage: the experiment is one closed disclosure inside the Leverage card; nothing of it renders until opened',
+    (vHtml.match(/>Interest rate experiment<\/button>/g) ?? []).length === 1 && /aria-expanded="false"/.test(vHtml) && !vHtml.includes('data-experiment="vantage-rates"')
+    && vHtml.replace(/<button[^>]*lx-trigger[\s\S]*?Interest rate experiment[\s\S]*?<\/button>/, '').length > 0 && vNone.length < vHtml.length);
+  const vOpen = renderToStaticMarkup(createElement(CompanyRatePanel, { input: SAMPLE_INPUT, ticker: null, group: null, assumptions: DEFAULT_COMPANY_RATE_ASSUMPTIONS, onAssumptions: () => {} }));
+  say('…opened with no exposure entered: “Not calculated yet”, both required fields empty, no dollar result', vOpen.includes('Not calculated yet') && (vOpen.match(/· required/g) ?? []).length === 2 && !/a year</.test(vOpen));
+  const vReady = renderToStaticMarkup(createElement(CompanyRatePanel, { input: { ...SAMPLE_INPUT, totalDebt: 600, interestExpense: 30 }, ticker: null, group: null, assumptions: { ...DEFAULT_COMPANY_RATE_ASSUMPTIONS, companyKey: 'vantage:manual', shockBp: 250, floatingShare: 0.4, passThrough: 0.5 }, onAssumptions: () => {} }));
+  say('…with exposure entered: one prominent result (+3.00 a year), the exposure bar, baseline against scenario, “Hypothetical”, and closed detail',
+    /rx-result-big[^>]*>\+\$3\.00[^<]*a year/.test(vReady) && vReady.includes('rx-exposure') && vReady.includes('With the change (hypothetical)') && vReady.includes('Entered in Vantage')
+    && (vReady.match(/aria-expanded="false"/g) ?? []).length === 3);
+  const mHtml = renderToStaticMarkup(createElement(Mna, { state: DEFAULT_MNA, onState: () => {}, onReset: () => {}, presets: [], currentCompany: SAMPLE_INPUT, rateAssumptions: DEFAULT_DEAL_RATE_ASSUMPTIONS, onRateAssumptions: () => {} }));
+  const mNone = renderToStaticMarkup(createElement(Mna, { state: DEFAULT_MNA, onState: () => {}, onReset: () => {}, presets: [], currentCompany: SAMPLE_INPUT }));
+  say('M&A: one closed disclosure in its own full-width row; the deal and result cards render exactly as without it',
+    mHtml.includes('class="mna-rates-row"') && (mHtml.match(/>Financing rate experiment<\/button>/g) ?? []).length === 1 && !mHtml.includes('data-experiment="mna-rates"')
+    && (() => { const i = mHtml.indexOf('<div class="mna-rates-row">'); return i > 0 && mHtml.slice(0, i) === mNone.slice(0, i) && /^(<\/div>)+$/.test(mNone.slice(i)); })());
+  const mOpen = renderToStaticMarkup(createElement(DealRatePanel, { deal: { acquirer: DEFAULT_MNA.acquirer.company, target: DEFAULT_MNA.target.company, deal: DEFAULT_MNA.deal }, assumptions: DEFAULT_DEAL_RATE_ASSUMPTIONS, onAssumptions: () => {} }));
+  say('…opened: +3.67% → +3.33%, the reconciliation to −$0.017 per share, and “Accretion measures EPS, not value”',
+    /rx-result-big[^>]*>\+3\.67% → \+3\.33%/.test(mOpen) && mOpen.includes('−$0.017') && mOpen.includes('Accretion measures EPS, not value') && mOpen.includes('The deal you built is unchanged'));
+  const texts = [vOpen, vReady, mOpen].join(' ').replace(/<[^>]+>/g, ' ');
+  say('no rendered text judges, advises or shows a non-number', !ECON_BANNED.test(texts) && !/NaN|Infinity|undefined/.test(texts));
 }
 
 const summary = h.finish(MIN_ASSERTIONS);

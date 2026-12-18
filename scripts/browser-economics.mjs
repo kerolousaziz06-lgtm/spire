@@ -17,6 +17,11 @@
 // hand calculations in ECONOMICS_SPEC.md, refuses an invalid entry, shows
 // a market with no valid equilibrium, checks labels, disclosures, layout
 // stability, persistence after a reload, and the phone width.
+//
+// Phase 6B: the rate experiments in Vantage (Health tab, Leverage card) and
+// M&A: closed by default, opened by keyboard, figures against the hand
+// benchmarks, no other card resized, the company and the deal unchanged,
+// assumptions not carried to another company, and the phone width.
 // ============================================================
 import puppeteer from 'puppeteer-core';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -270,6 +275,106 @@ try {
   }
   check('at 390px the chart still fits its card', await page.$eval('.ec-chart svg', (s) => s.getBoundingClientRect().width <= s.closest('.ec-card').getBoundingClientRect().width));
   await shot('06-phone');
+  await page.setViewport({ width: 1440, height: 900 });
+
+  // ---------------- Phase 6B: the rate experiments in Vantage and M&A ----------------
+  const trigger = (label) => page.evaluateHandle((l) => [...document.querySelectorAll('.lx-trigger')].find((b) => b.textContent.trim().endsWith(l)), label);
+  const expanded = async (label) => (await trigger(label)).evaluate((b) => b?.getAttribute('aria-expanded'));
+  const storedRaw = (key) => page.evaluate((k) => localStorage.getItem(k), key);
+  const heights = (sel) => page.$$eval(sel, (xs) => xs.map((x) => { const r = x.getBoundingClientRect(); return `${Math.round(r.width)}x${Math.round(r.height)}`; }));
+  async function typeRx(labelStart, value) {
+    const el = await page.$(`.rx input[aria-label^="${labelStart}"]`);
+    await el.click({ clickCount: 3 });
+    await page.keyboard.press('Backspace');
+    if (value !== '') await page.keyboard.type(String(value));
+    await page.keyboard.press('Tab');
+    await settle();
+  }
+  async function fillTicker(t, name) {
+    await page.click('.tf-input', { clickCount: 3 });
+    await page.keyboard.type(t);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction((n) => document.querySelector('.tf-name')?.textContent.toLowerCase().includes(n.toLowerCase()), { timeout: 10000 }, name);
+    await settle();
+  }
+  const bigText = () => text('.rx-result-big');
+
+  log('Vantage: interest rate experiment (Phase 6B)');
+  await page.click('button[aria-label="Vantage"]');
+  await page.waitForSelector('.health');
+  await fillTicker('AAPL', 'Apple');
+  check('the experiment is closed by default, inside the Leverage card, and renders nothing until opened',
+    (await expanded('Interest rate experiment')) === 'false' && !(await page.$('[data-experiment="vantage-rates"]'))
+    && await (await trigger('Interest rate experiment')).evaluate((b) => !!b.closest('.health') && /Leverage/i.test(b.closest('section, .card, [class*="card"]')?.textContent ?? '')));
+  const companyBefore = await storedRaw('spire:vantage.company');
+  const others0 = await page.$$eval('.health > *', (xs) => xs.filter((x) => !x.textContent.includes('Interest rate experiment')).map((x) => `${Math.round(x.getBoundingClientRect().width)}x${Math.round(x.getBoundingClientRect().height)}`));
+  await (await trigger('Interest rate experiment')).focus();
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('[data-experiment="vantage-rates"]');
+  const others1 = await page.$$eval('.health > *', (xs) => xs.filter((x) => !x.textContent.includes('Interest rate experiment')).map((x) => `${Math.round(x.getBoundingClientRect().width)}x${Math.round(x.getBoundingClientRect().height)}`));
+  check('Enter on the trigger opens it; no other Health card changes size', (await expanded('Interest rate experiment')) === 'true' && JSON.stringify(others0) === JSON.stringify(others1), `${others0} → ${others1}`);
+  check('with no exposure entered, nothing is calculated: “Not calculated yet”, asking for the floating share and the pass-through',
+    (await bigText()) === 'Not calculated yet' && (await text('.rx-missing')).includes('floating') && (await text('.rx-missing')).includes('pass-through'));
+  check('the debt is labelled reported, with its balance date', /Reported, balance at \d{4}-\d{2}-\d{2}/.test(await text('.rx-debt-line')), await text('.rx-debt-line'));
+  await page.focus('#rx-vantage-shock');
+  for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowRight');
+  await settle();
+  check('ArrowRight ×5 on the benchmark slider: +125 bp, announced in words', (await page.$eval('#rx-vantage-shock', (e) => e.value)) === '125' && (await page.$eval('#rx-vantage-shock', (e) => e.getAttribute('aria-valuetext'))).includes('+125 bp'));
+  for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowLeft');
+  await typeRx('Share of debt at a floating rate', 30);
+  await typeRx('Pass-through to the borrowing rate', 100);
+  const debt = Number((await text('.rx-debt-line .tabular')).match(/\$([\d.]+)B/)?.[1]);
+  const res = Number((await bigText()).match(/^\+\$([\d.]+)B a year$/)?.[1]);
+  check('30% floating, 100% pass-through, +100 bp: the result is reported debt × 30% × 1 point, as a change a year', Number.isFinite(debt) && Math.abs(res - debt * 0.003) <= 0.0006, `${debt} → ${await bigText()}`);
+  check('…interest expense withheld from the filing is said so, and the change is still shown; the scenario column is “hypothetical”',
+    (await text('tr[data-row="interest"]')).includes('withheld') && (await text('.rx-compare thead')).toLowerCase().includes('hypothetical'));
+  check('…the fixed and floating bar is shown with a text alternative', /Fixed-rate debt .* floating-rate debt .* \(30% floating\)/.test(await page.$eval('.rx-exposure', (e) => e.getAttribute('aria-label'))));
+  await page.click('.rx-check input');
+  await settle();
+  await typeRx('Hypothetical debt', 10);
+  check('a hypothetical balance of 10: +$0.0300B a year, and the company’s stored figures are unchanged', (await bigText()) === '+$0.0300B a year' && (await storedRaw('spire:vantage.company')) === companyBefore, await bigText());
+  const sc = JSON.parse((await storedRaw('spire:economics.scenarios')) ?? 'null');
+  check('the assumptions are stored under spire:economics.scenarios, stamped with the company', sc?.data?.vantage?.companyKey === 'ticker:AAPL' && sc.data.vantage.floatingShare === 0.3 && sc.data.vantage.hypotheticalDebt === 10, JSON.stringify(sc?.data?.vantage));
+  await page.setViewport({ width: 390, height: 844 });
+  await settle();
+  check('at 390px with the experiment open: no sideways scrolling', await noSideways());
+  await shot('07-vantage-phone');
+  await page.setViewport({ width: 1440, height: 900 });
+  await fillTicker('MSFT', 'Microsoft');
+  const after = JSON.parse((await storedRaw('spire:economics.scenarios')) ?? 'null');
+  check('loading another company does not reuse Apple’s exposure: nothing calculated, and the stored set is cleared',
+    (await bigText()) === 'Not calculated yet' && after?.data?.vantage?.floatingShare === null && after.data.vantage.companyKey === null, JSON.stringify(after?.data?.vantage));
+  await page.focus('#rx-vantage-shock');
+  await page.keyboard.press('Escape');
+  await settle();
+  check('Escape inside the panel closes it and returns focus to the trigger', (await expanded('Interest rate experiment')) === 'false' && await page.evaluate(() => document.activeElement?.classList.contains('lx-trigger')));
+
+  log('M&A: financing rate experiment (Phase 6B)');
+  await page.click('button[aria-label="M&A"]');
+  await page.waitForSelector('.mna-grid');
+  const dealBefore = await storedRaw('spire:mna.deal');
+  check('the experiment is closed by default, in its own row below the deal', (await expanded('Financing rate experiment')) === 'false' && !(await page.$('[data-experiment="mna-rates"]')) && !!(await page.$('.mna-grid > .mna-rates-row')));
+  const cards0 = await heights('.mna-grid > :not(.mna-rates-row)');
+  await (await trigger('Financing rate experiment')).focus();
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('[data-experiment="mna-rates"]');
+  const cards1 = await heights('.mna-grid > :not(.mna-rates-row)');
+  check('opening it changes neither the size of the company, deal nor result cards', JSON.stringify(cards0) === JSON.stringify(cards1), `${cards0} → ${cards1}`);
+  check('default deal, +100 bp, full pass-through: accretion +3.67% → +3.33%; EPS $5.183 → $5.167', (await bigText()) === '+3.67% → +3.33%' && (await text('tr[data-row="eps"]')).includes('$5.183') && (await text('tr[data-row="eps"]')).includes('$5.167'), await bigText());
+  check('…the reconciliation ends at the same EPS change (−$0.017 per share)', (await text('.rx-recon')).includes('−$0.017') && (await text('tr[data-row="eps"]')).includes('−$0.017'));
+  await page.focus('#rx-mna-shock');
+  for (let i = 0; i < 20; i++) await page.keyboard.press('ArrowLeft');
+  await settle();
+  check('ArrowLeft ×20 to 0 bp: the scenario equals the deal (+3.67% → +3.67%)', (await bigText()) === '+3.67% → +3.67%', await bigText());
+  await typeRx('Pass-through to the return on cash', 100);
+  await page.focus('#rx-mna-shock');
+  for (let i = 0; i < 20; i++) await page.keyboard.press('ArrowRight');
+  await settle();
+  check('the deal you built is never changed by the experiment (stored deal identical)', (await storedRaw('spire:mna.deal')) === dealBefore);
+  await page.setViewport({ width: 390, height: 844 });
+  await settle();
+  check('at 390px with the experiment open: no sideways scrolling', await noSideways());
+  await shot('08-mna-phone');
   await page.setViewport({ width: 1440, height: 900 });
 
   log('Isolation and errors');

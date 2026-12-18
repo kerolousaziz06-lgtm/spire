@@ -8,3 +8,7 @@ export * from './pricing';
 export * from './catalogue';
 export * from './format';
 export * from './interpret';
+export * from './scenario';
+export * from './companyRates';
+export * from './dealRates';
+export * from './scenarioPrefs';

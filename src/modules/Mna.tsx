@@ -21,6 +21,8 @@ import { anySign, fractionBetween, nonNegative, positive } from '../lib/numberIn
 import { Explain } from '../components/learn/Explain';
 import { CONCEPTS } from '../lib/learn/concepts';
 import { explainAccretion, explainFinancing, explainModelLimits, explainPremium, explainSynergies } from '../lib/learn/decisions';
+import { DealRateExperiment } from '../components/economics/DealRateExperiment';
+import type { DealRateAssumptions } from '../lib/economics';
 import './Mna.css';
 
 export type MnaSide = { label: string; company: MnaCompany };
@@ -66,9 +68,12 @@ type Props = {
   onReset: () => void;
   presets: CompanyPreset[];
   currentCompany: CompanyInput;
+  /** Phase 6B: the financing rate experiment's own assumptions. It never writes the deal. */
+  rateAssumptions?: DealRateAssumptions;
+  onRateAssumptions?: (next: DealRateAssumptions) => void;
 };
 
-export function Mna({ state, onState, onReset, presets, currentCompany }: Props) {
+export function Mna({ state, onState, onReset, presets, currentCompany, rateAssumptions, onRateAssumptions }: Props) {
   const { acquirer, target, deal } = state;
   const r = useMemo(() => runMna(acquirer.company, target.company, deal), [acquirer, target, deal]);
 
@@ -258,6 +263,10 @@ export function Mna({ state, onState, onReset, presets, currentCompany }: Props)
             <Explain trigger="What this model leaves out" concept={CONCEPTS.mnaLimits} context={explainModelLimits(r)} />
           </div>
         </Card>
+
+        {rateAssumptions && onRateAssumptions && (
+          <DealRateExperiment deal={{ acquirer: acquirer.company, target: target.company, deal }} assumptions={rateAssumptions} onAssumptions={onRateAssumptions} />
+        )}
       </div>
     </div>
   );

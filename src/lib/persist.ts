@@ -93,6 +93,8 @@ export const STORAGE_KEYS = {
   accountingExperiments: `${PREFIX}:accounting.experiments`,
   // Phase 6A: the Economics Playground's choices (open experiment, assumption values, toggles).
   economics: `${PREFIX}:economics.playground`,
+  // Phase 6B: the rate scenarios' assumptions for Vantage (stamped with the company) and M&A.
+  econScenarios: `${PREFIX}:economics.scenarios`,
 } as const;
 
 type Envelope = { version: number; data: unknown };

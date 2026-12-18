@@ -335,6 +335,96 @@ Phases 5E.2 and 5E.3 are implemented (§4.11, §4.12), and the D14 hierarchy pas
 - **Browser (`scripts/browser-economics.mjs`):** opening from the landing page and the sidebar; category tabs by arrow keys, Home and roving tab index; sliders by keyboard; typed fields; an out-of-bounds entry refused with the bounds and the value still used; the no-equilibrium state; the chart, figures, reading and results keeping their heights while the price moves (space is reserved for wording and font differences between systems, found when CI fonts wrapped a line differently); labels and help on every input; chart text alternative and 12px tick labels; disclosures by keyboard; each experiment's figures against the hand calculations; persistence per experiment after a reload, and a stored invalid value dropped not clamped; one column at 1000px; no sideways scroll at 390px for all four; no external requests; no console errors.
 - **Mutations:** removing pass-through from the rate change, removing it from the per-bp figure, accepting a non-interior equilibrium, a perturbed demand curve, and simple instead of compound deflating were all caught. Clamping the intersection quantity at zero survives because it is equivalent: such a market is already reported as no trade.
 
+### 4.17 Economic transmission, first integrations (Phase 6B)
+
+**Status: implemented.**
+- `verify:economics`: 143 assertions, minimum 143; 48 are new in sections H–K.
+- `browser:economics`: 82 checks; 20 are new.
+- Both run in CI. The hand figures are in ECONOMICS_SPEC §8.2–8.3.
+
+**H Vantage**
+- Hand benchmark: 600 debt, 40% floating, +250 bp, 50% pass-through gives +3.0 a year and 0.012 per bp.
+- Shocks: negative, zero, 0% and 100% floating, partial and zero pass-through.
+- Exposure is never inferred: defaults and the reviver leave it empty, for any company name, debt size or sector.
+- Missing data:
+  - Missing debt gives a hypothetical balance, with the company's data untouched.
+  - A hypothetical balance chosen over reported debt is listed as assumed.
+  - Missing interest expense still shows the change, with no invented scenario figure.
+- Provenance: an edited figure is "entered", not reported.
+- Earnings: shown only with a tax rate and compatible periods.
+- Banks, insurers and brokers are excluded.
+- Unit consistency: every money figure × 1000 gives every output × 1000.
+- No baseline mutation: deep-frozen inputs.
+- Company isolation: AAA's assumptions are never applied to BBB.
+- 500 seeded cases (seed 6201): linearity, sign, bound.
+- The five-part report; invalid assumptions asked for again.
+
+**I M&A**
+- Hand benchmark at the defaults: financing cost, EPS, accretion and the reconciliation line by line.
+- A zero shock gives output identical to `runMna` on the original deal.
+- Shocks: negative, with partial pass-through to debt and full to cash.
+- Edge cases:
+  - A negative rate is not modeled.
+  - Zero debt.
+  - Non-positive acquirer EPS: accretion null, never 0.
+  - An invalid mix.
+  - Invalid pass-through.
+- The deep-frozen deal is unchanged.
+- 500 seeded deals (seed 6202): the EPS change equals the engine difference; shares and offer value never move.
+- The report holds offer, mix, synergies and tax.
+- A verdict flip is described as arithmetic, not value.
+
+**J Architecture**
+- Only Vantage and M&A are wired; the other modules are untouched.
+- No global shock (each module gets only its own assumptions).
+- Stored round trip; corrupt values dropped.
+- Clear all data and the unit conversion.
+- Reset on company change.
+- The adapters write nothing.
+
+**K Rendered**
+- Closed by default in both modules.
+- "Not calculated yet" without exposure.
+- The prominent result, exposure bar and hypothetical labels.
+- The M&A markup above the new row is identical with and without it.
+- The opened M&A panel at the defaults.
+- No judging words or non-numbers.
+
+**Browser**
+- Vantage with AAPL:
+  - Closed inside the Leverage card.
+  - Enter opens it with no other Health card resizing.
+  - "Not calculated yet" until exposure is typed.
+  - Reported debt with its balance date.
+  - The slider by keyboard.
+  - The result equals reported debt × 30% × 1 point.
+  - Withheld interest stated.
+  - Bar text alternative.
+  - A hypothetical balance leaves the stored company untouched.
+  - Assumptions stored with the company key.
+  - No sideways scroll at 390px.
+  - Loading MSFT clears Apple's exposure.
+  - Escape closes the panel and returns focus.
+- M&A:
+  - Closed, in its own row.
+  - Opening it resizes no card. The deal and result row is now content-sized; before, it stretched to fill the window, so anything below would have shrunk it.
+  - The defaults' accretion and EPS, and the reconciliation.
+  - 0 bp equals the deal.
+  - The stored deal is unchanged.
+  - 390px.
+
+**Mutations.** Ten deliberate faults were each injected in the working copy, run, and restored; every one made `verify:economics` exit 1:
+- Pass-through ignored.
+- The change applied to all debt.
+- Tax shield ignored.
+- The period check removed.
+- A missing floating share tolerated.
+- Financial companies not excluded.
+- The cash leg left out of the reconciliation.
+- Synergies silently changed in the scenario.
+- Undefined accretion treated as zero.
+- The reviver clamping instead of dropping.
+
 ## 5. Test catalogue for confirmed findings
 
 Each test must fail on the current code and pass after the fix. "Fixture" means a synthetic `CompanyInput` or holdings object in the test.

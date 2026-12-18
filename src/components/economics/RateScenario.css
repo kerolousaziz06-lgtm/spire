@@ -1,0 +1,78 @@
+/* ============================================================
+   RateScenario.css -- the Vantage and M&A rate experiments (Phase 6B).
+   Existing tokens, no animation. One prominent result, compact controls,
+   baseline against scenario, deeper detail behind closed disclosures.
+   The result block has a fixed minimum height so moving a control does
+   not move what is below it.
+   ============================================================ */
+.rx { display: flex; flex-direction: column; gap: var(--s3); padding: var(--s3) 0 var(--s2); min-width: 0; }
+.rx button:focus-visible, .rx input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rx-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.rx-question { margin: 0; font-size: var(--fs-sm); color: var(--text-secondary); max-width: 70ch; }
+
+.rx-result { border-left: 2px solid var(--accent); padding: 2px 0 2px var(--s3); min-height: 64px; display: flex; flex-direction: column; gap: 4px; }
+.rx-result.is-needs { border-left-color: var(--border-strong); }
+.rx-result.is-unavailable { border-left-color: var(--text-muted); }
+.rx-result-big { font-size: var(--fs-xl); font-weight: 600; color: var(--text-primary); line-height: 1.2; }
+.rx-result.is-needs .rx-result-big, .rx-result.is-unavailable .rx-result-big { font-size: var(--fs-lg); color: var(--text-secondary); }
+.rx-result-sub { font-size: var(--fs-sm); color: var(--text-secondary); max-width: 72ch; }
+.rx-missing { margin: 0 0 0 18px; padding: 0; font-size: var(--fs-sm); color: var(--text-secondary); }
+
+.rx-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--s3) var(--s4); align-items: start; }
+.rx-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.rx-field--shock { grid-column: span 2; }
+.rx-field--inline { flex-direction: row; align-items: center; flex-wrap: wrap; gap: var(--s2); }
+.rx-label { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-muted); }
+.rx-req { text-transform: none; letter-spacing: 0; }
+.rx-hint { font-size: var(--fs-xs); color: var(--text-muted); line-height: 1.4; }
+.rx-shock-row { display: flex; align-items: center; gap: var(--s2); }
+.rx-shock-row input[type=range] { flex: 1 1 auto; min-width: 0; accent-color: var(--accent); height: 24px; }
+.rx-num-wrap { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.rx .rx-num { width: 84px; background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--r-sm); padding: 6px 8px; color: var(--text-primary); font-size: var(--fs-sm); text-align: right; }
+.rx .num-input-msg { flex-basis: 100%; font-size: var(--fs-xs); color: var(--loss); }
+.rx-unit { font-size: var(--fs-xs); color: var(--text-muted); }
+
+.rx-debt { display: flex; flex-direction: column; gap: var(--s2); font-size: var(--fs-sm); color: var(--text-secondary); }
+.rx-debt-line { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: baseline; }
+.rx-src { display: block; font-size: var(--fs-xs); color: var(--text-muted); font-weight: 400; }
+.rx-debt-line .rx-src { display: inline; margin-left: var(--s2); }
+.rx-check { display: flex; gap: var(--s2); align-items: center; font-size: var(--fs-sm); color: var(--text-secondary); }
+
+.rx-exposure { display: flex; flex-direction: column; gap: 6px; }
+.rx-exposure-bar { display: flex; height: 10px; border: 1px solid var(--border); border-radius: 2px; overflow: hidden; background: var(--bg-panel); }
+.rx-exposure-fixed { background: repeating-linear-gradient(135deg, var(--text-muted) 0 2px, transparent 2px 6px); }
+.rx-exposure-floating { background: var(--accent); }
+.rx-exposure-legend { display: flex; flex-wrap: wrap; gap: 4px var(--s4); font-size: var(--fs-xs); color: var(--text-secondary); }
+.rx-dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+.rx-dot.is-fixed { background: var(--text-muted); }
+.rx-dot.is-floating { background: var(--accent); }
+
+.rx-compare { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.rx-compare th, .rx-compare td { text-align: left; padding: 6px 8px 6px 0; border-bottom: 1px solid var(--border); vertical-align: top; }
+.rx-compare thead th { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); font-weight: 400; }
+.rx-compare tbody th { font-weight: 400; color: var(--text-secondary); }
+.rx-compare td { color: var(--text-primary); }
+.rx-na { color: var(--text-muted) !important; font-size: var(--fs-xs); }
+
+.rx-recon { font-size: var(--fs-sm); color: var(--text-secondary); display: flex; flex-direction: column; gap: 6px; }
+.rx-attr { display: flex; flex-direction: column; gap: 4px; max-width: 520px; }
+.rx-recon ol, .rx-steps { margin: 6px 0 0 18px; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-sm); color: var(--text-secondary); }
+.rx-note, .rx-foot { margin: 0; font-size: var(--fs-xs); color: var(--text-muted); max-width: 80ch; }
+
+.rx-report { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--s3) var(--s4); }
+.rx-report-title { margin: 0 0 4px; font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-muted); font-weight: 400; }
+.rx-report ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-xs); }
+.rx-report li { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; }
+.rx-report-label { color: var(--text-secondary); }
+.rx-report-value { color: var(--text-primary); }
+.rx-report-note { color: var(--text-muted); }
+.rx-tag { font-size: 10px; color: var(--text-muted); border: 1px solid var(--border); border-radius: 999px; padding: 0 6px; }
+.rx-tag.is-reported { color: var(--text-primary); border-color: var(--border-strong); }
+.rx-tag.is-assumed { color: var(--accent); border-color: var(--accent); }
+.rx-cannot { margin: 0 0 0 18px; padding: 0; font-size: var(--fs-xs); color: var(--text-secondary); display: flex; flex-direction: column; gap: 4px; }
+
+@media (max-width: 600px) {
+  .rx-field--shock { grid-column: auto; }
+  .rx-compare thead th:nth-child(4), .rx-compare td:nth-child(4) { display: none; }
+  .rx-result-big { font-size: var(--fs-lg); }
+}

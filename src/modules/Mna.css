@@ -5,16 +5,21 @@
   grid-template-columns: 1fr 1fr;
   grid-template-areas:
     "acquirer target"
-    "deal     result";
+    "deal     result"
+    "xrates   xrates";
   gap: var(--grid-gap);
   flex: 1; min-height: 0;
-  grid-template-rows: minmax(min-content, auto) minmax(min-content, 1fr);
+  /* Phase 6B: content-sized rows. The deal and result row used to take the leftover height (1fr), so anything below it
+     (the rate experiment opening) would have shrunk both cards. */
+  grid-template-rows: auto auto auto; align-content: start;
   overflow-y: auto;
 }
 .mna-side:nth-of-type(1) { grid-area: acquirer; }
 .mna-side:nth-of-type(2) { grid-area: target; }
 .mna-deal { grid-area: deal; }
 .mna-result { grid-area: result; }
+/* Phase 6B: the rate experiment, closed by default, in its own full-width row so opening it resizes neither card above. */
+.mna-rates-row { grid-area: xrates; min-width: 0; padding: 0 var(--card-pad, 16px); }
 
 /* ---- a company ---- */
 .mna-side-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--s3); }
@@ -151,7 +156,7 @@
 .mna-breakeven-note { font-size: 10.5px; color: var(--text-muted); line-height: 1.5; }
 
 @media (max-width: 1100px) {
-  .mna-grid { grid-template-columns: 1fr; grid-template-areas: "acquirer" "target" "deal" "result"; }
+  .mna-grid { grid-template-columns: 1fr; grid-template-areas: "acquirer" "target" "deal" "result" "xrates"; grid-template-rows: none; }
   .mna-rates, .mna-breakevens { grid-template-columns: 1fr; }
 }
 

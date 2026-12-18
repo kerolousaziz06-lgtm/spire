@@ -26,7 +26,7 @@ import { Ledger } from './modules/Ledger';
 import { Screener } from './modules/Screener';
 import { AccountingLab } from './modules/AccountingLab';
 import { Economics } from './modules/Economics';
-import { DEFAULT_ECON_PREFS, reviveEconPrefs, type EconPrefs } from './lib/economics';
+import { DEFAULT_ECON_PREFS, DEFAULT_ECON_SCENARIO_PREFS, reviveEconPrefs, reviveEconScenarioPrefs, type EconPrefs, type EconScenarioPrefs } from './lib/economics';
 import {
   DEFAULT_LAB_DOCUMENT, loadLabDocument, loadLabScenarios, saveLabDocument, saveLabScenarios,
   DEFAULT_EXPERIMENT_PREFS, reviveExperimentPrefs, type ExperimentPrefs,
@@ -191,6 +191,11 @@ export default function App() {
   // Phase 6A: the Economics Playground's choices. Independent of every other module (no cross-module link until 6B).
   const [econ, setEcon, resetEcon] = usePersistedState<EconPrefs>(STORAGE_KEYS.economics, DEFAULT_ECON_PREFS, (raw) => reviveEconPrefs(raw));
 
+  // Phase 6B: the rate scenarios' own assumptions (Vantage, stamped with the company; M&A). They never write the
+  // company figures, the deal or any other module's assumptions.
+  const [econScenarios, setEconScenarios, resetEconScenarios] = usePersistedState<EconScenarioPrefs>(
+    STORAGE_KEYS.econScenarios, DEFAULT_ECON_SCENARIO_PREFS, (raw) => reviveEconScenarioPrefs(raw));
+
   const planLinks: PlanLinks = useMemo(() => linksFor(holdings, { months: budget.months, cashOnHand: null }),
     [budget.months, holdings]);
 
@@ -209,6 +214,9 @@ export default function App() {
       setMna(convertMnaState(mna, from, to));
       if (dcf.normalizedFcf !== null) setDcf({ ...dcf, normalizedFcf: convertUnits(dcf.normalizedFcf, from, to) });
       if (lbo.ebitdaOverride !== null) setLbo({ ...lbo, ebitdaOverride: convertUnits(lbo.ebitdaOverride, from, to) });
+      // A hypothetical debt balance is statement-scale, like the company figures it stands in for.
+      const hd = econScenarios.vantage.hypotheticalDebt;
+      if (hd !== null) setEconScenarios({ ...econScenarios, vantage: { ...econScenarios.vantage, hypotheticalDebt: convertUnits(hd, from, to) } });
     }
     setSettings(next);
   }
@@ -248,6 +256,7 @@ export default function App() {
     setLabHistory({ past: [], future: [] });
     resetLabExperiments();
     resetEcon();
+    resetEconScenarios();
     // Last, so the two writes above do not survive in storage.
     clearAllPersisted();
     labCanSave.current = { doc: true, scenarios: true };
@@ -273,6 +282,8 @@ export default function App() {
             onRenamePreset={(id, name) => setPresets(renamePreset(presets, id, name))}
             autoFillTicker={pendingTicker}
             onAutoFilled={() => setPendingTicker(null)}
+            rateAssumptions={econScenarios.vantage}
+            onRateAssumptions={(v) => setEconScenarios({ ...econScenarios, vantage: v })}
           />
         );
       case 'screener':
@@ -292,6 +303,8 @@ export default function App() {
             onReset={() => setMna(defaultDeal())}
             presets={presets}
             currentCompany={company}
+            rateAssumptions={econScenarios.mna}
+            onRateAssumptions={(m) => setEconScenarios({ ...econScenarios, mna: m })}
           />
         );
       case 'ledger':

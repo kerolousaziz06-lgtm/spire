@@ -57,12 +57,29 @@ export type RateEffect = {
   notices: string[];
 };
 
+/**
+ * The transmission step every rate scenario shares (Phase 6B): how much of a benchmark change reaches a borrowing rate.
+ * shock (bp ÷ 10,000) × pass-through. The Playground, Vantage and M&A all call this one function.
+ */
+export function borrowingRateChangeOf(s: RateShock): number {
+  return bpToRate(s.shockBp) * s.passThrough;
+}
+
+/** Fixed and floating parts of a principal and the change in one year's interest on it. Any money unit, used consistently. */
+export type Exposure = { fixedDebt: number; floatingDebt: number; borrowingRateChange: number; interestChange: number; perBasisPoint: number };
+
+/** The rate engine's core without rate levels: only the floating part reprices, by the pass-through share of the shock. */
+export function exposureChange(totalDebt: number, floatingShare: number, s: RateShock): Exposure {
+  const floatingDebt = totalDebt * floatingShare;
+  const fixedDebt = totalDebt - floatingDebt;
+  const borrowingRateChange = borrowingRateChangeOf(s);
+  return { fixedDebt, floatingDebt, borrowingRateChange, interestChange: floatingDebt * borrowingRateChange, perBasisPoint: floatingDebt * s.passThrough / 10000 };
+}
+
 /** The effect of a benchmark change on one year's interest expense. Inputs are assumed valid (see RATE_VARIABLES). */
 export function rateShockEffect(d: DebtProfile, s: RateShock): RateEffect {
-  const floatingDebt = d.totalDebt * d.floatingShare;
-  const fixedDebt = d.totalDebt - floatingDebt;
+  const { floatingDebt, fixedDebt, borrowingRateChange, perBasisPoint } = exposureChange(d.totalDebt, d.floatingShare, s);
   const shock = bpToRate(s.shockBp);
-  const borrowingRateChange = shock * s.passThrough;
   const floatingRateBefore = d.benchmarkRate + d.floatingSpread;
   const floatingRateAfter = floatingRateBefore + borrowingRateChange;
   const fixedInterest = fixedDebt * d.fixedRate;
@@ -82,7 +99,7 @@ export function rateShockEffect(d: DebtProfile, s: RateShock): RateEffect {
     floatingRateBefore, floatingRateAfter, fixedInterest, floatingInterestBefore, floatingInterestAfter,
     interestBefore, interestAfter, interestChange: interestAfter - interestBefore,
     averageRateBefore: avg(interestBefore), averageRateAfter: avg(interestAfter),
-    perBasisPoint: floatingDebt * s.passThrough / 10000, notices,
+    perBasisPoint, notices,
   };
 }
 

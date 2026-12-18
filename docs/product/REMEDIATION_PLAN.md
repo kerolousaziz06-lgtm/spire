@@ -405,6 +405,12 @@ Accounting Lab 5E.5 and 5E.6 (multi-period accounting, bonds, leases, deferred t
 - **Implements:** economic scenarios that feed other modules through the playground's input types (for example a rate scenario reaching a company's interest expense, inflation reaching Ledger and MonteVue), together with the earlier cross-module items: E1 (dollars), E2 (contributions), E4 (DCF reference in M&A), E3 extension (sector), then E5 (comparison) after approval.
 - **Dependencies:** 6A; 2d, 2f, 4a; routing decision for sharing.
 - **Done when:** integration tests in TESTING_STRATEGY §4.6 pass.
+- **Status (Phase 6B): first integrations done**, deliberately limited to Vantage and M&A:
+  - Vantage: an interest rate exposure experiment.
+  - M&A: a financing rate sensitivity.
+  - A shared scenario interface with no global shock.
+  - As built: ECONOMICS_SPEC §8. Verification: TESTING_STRATEGY §4.17 (143 assertions, 82 browser checks).
+  - The remaining items above (E1–E5, inflation reaching Ledger and MonteVue) are not done; the further ideas are listed in ECONOMICS_SPEC §8.4.
 
 ### Phase 6C: Remaining financial functionality and correctness review
 
