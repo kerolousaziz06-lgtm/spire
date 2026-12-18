@@ -69,10 +69,13 @@ jobs:
       - name: Accounting Lab interface (Phase 5C)
         run: npm run verify:accounting-lab
 
+      - name: Economics Playground engine and module (Phase 6A)
+        run: npm run verify:economics
+
       - name: Build
         run: npm run build
 
-  # The Accounting Lab in a real browser, against the production build served
+  # The Accounting Lab and the Economics Playground in a real browser, against the production build served
   # locally. Chrome is the exact headless build the installed puppeteer-core
   # pins (scripts/browser-install.mjs), cached between runs; the script blocks
   # and fails on any request that leaves the local server. On failure the
@@ -108,6 +111,9 @@ jobs:
 
       - name: Accounting Lab browser checks (Phases 5C and 5D)
         run: npm run browser:accounting-lab
+
+      - name: Economics Playground browser checks (Phase 6A)
+        run: npm run browser:economics
 
       - name: Upload failure diagnostics
         if: failure()

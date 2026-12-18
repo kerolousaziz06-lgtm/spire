@@ -6,6 +6,7 @@
 - [REMEDIATION_PLAN.md](REMEDIATION_PLAN.md): the prioritised changes, module specifications, cross-module plan and roadmap
 - [EDUCATIONAL_CONTENT_SPEC.md](EDUCATIONAL_CONTENT_SPEC.md): how every metric and result is explained
 - [ACCOUNTING_LAB_SPEC.md](ACCOUNTING_LAB_SPEC.md): the proposed new module
+- [ECONOMICS_SPEC.md](ECONOMICS_SPEC.md): the Economics Playground (Phase 6A)
 - [../finance/CALCULATION_SPEC.md](../finance/CALCULATION_SPEC.md): formulas and methodology
 - [../finance/TESTING_STRATEGY.md](../finance/TESTING_STRATEGY.md): verification
 
@@ -164,6 +165,24 @@ Internal identifiers (`stress` module id, `StressTest.tsx`) can stay; they are n
 
 ---
 
+### 2.11 Economics Playground
+
+**Decision (Phase 6A):** add a distinct Economics module with Microeconomics and Macroeconomics categories and four experiments: supply and demand, price elasticity and pricing, interest rates and monetary policy, inflation and purchasing power. It teaches through curiosity, not curriculum: no textbook, mandatory course, quizzes or forecasting.
+
+**Implications:** see [ECONOMICS_SPEC.md](ECONOMICS_SPEC.md). A pure engine in `src/lib/economics/` (reusing the retirement planner's exact inflation helpers), a module that holds no calculation, persisted choices under `spire:economics.playground`. Models with stated assumptions, not forecasts: no live or current macroeconomic data (no Federal Reserve data is fetched), no econometrics or DSGE. Not connected to Vantage, MonteVue, M&A, Ledger, Screener or the Accounting Lab, and independent of the Settings inflation; cross-module scenarios are Phase 6B. No existing model or dataset was changed.
+
+### 2.12 Revised roadmap (decided at the start of Phase 6A)
+
+| Phase | Scope |
+|---|---|
+| 6A | Independent Economics Playground (done) |
+| 6B | Economic scenarios and cross-module integration |
+| 6C | Remaining financial functionality and correctness review |
+| 7 | Comprehensive design and interaction overhaul |
+| 8 | Academic evaluation, final verification and release |
+
+**Deferred accounting ambitions.** Accounting Lab Phases 5E.5 and 5E.6 and the later Tier 4 work are deferred: multi-period accounting, bonds, leases, deferred taxes, manufacturing, acquisitions and goodwill. They remain future ambitions with their specifications kept (ACCOUNTING_LAB_ROADMAP), and are not release prerequisites. REMEDIATION_PLAN §F records the phases in detail.
+
 ## 3. Module overview
 
 | Module | Core question | Main concepts |
@@ -173,7 +192,8 @@ Internal identifiers (`stress` module id, `StressTest.tsx`) can stay; they are n
 | M&A | Does this deal raise or lower the buyer's earnings per share, and why? | EPS, P/E, premium, financing mix, cost of debt, opportunity cost of cash, synergies, break-even |
 | Ledger | Where does my money go, and will my savings last? | Income, expenses, savings rate, fixed vs variable costs, runway, inflation, retirement sustainability |
 | Screener | Which companies match what I'm looking for, and how do they compare to their sector? | Ratios across companies, sector percentiles, TTM vs fiscal year, data coverage |
-| Accounting Lab (proposed) | How does one transaction change all three statements? | Accounting equation, double entry, accrual vs cash, the three statements |
+| Accounting Lab | How does one transaction change all three statements? | Accounting equation, double entry, accrual vs cash, the three statements |
+| Economics | What does a simple model imply when one economic assumption changes? | Supply, demand and equilibrium; price elasticity, revenue and contribution profit; benchmark and borrowing rates, basis points, pass-through; inflation, real return and purchasing power |
 
 Detailed module specifications: REMEDIATION_PLAN §C.
 
@@ -202,7 +222,8 @@ Detailed module specifications: REMEDIATION_PLAN §C.
 - Real-time or intraday market data.
 - Expanding the company universe beyond 189.
 - Lessons, quizzes, curricula, grading, streaks or badges.
-- Visual redesign (scheduled last; see REMEDIATION_PLAN roadmap Phase 7).
+- Economic forecasting, live macroeconomic data, econometrics or DSGE models (the Economics Playground shows models with stated assumptions only).
+- Visual redesign (Phase 7, before the final evaluation and release in Phase 8; see §2.12).
 - Investment advice. Spire never recommends buying or selling a real security; valuation outputs are framed as the result of the student's assumptions.
 
 

@@ -5,7 +5,7 @@
 // (Future modules just add one entry to the NAV array below —
 // this is the "platform that could grow" structure.)
 // ============================================================
-import { LogoMark, IconStress, IconMerge, IconValuation, IconFlow, IconSettings, IconScreener, IconLedgerBook } from './Icons';
+import { LogoMark, IconStress, IconMerge, IconValuation, IconFlow, IconSettings, IconScreener, IconLedgerBook, IconEconomics } from './Icons';
 import './Sidebar.css';
 
 // Each nav item: an id, a label (for the tooltip + accessibility),
@@ -17,6 +17,7 @@ const NAV = [
   { id: 'ledger',    label: 'Ledger',     Icon: IconFlow,      enabled: true  },
   { id: 'screener',  label: 'Screener',   Icon: IconScreener,    enabled: true  },
   { id: 'accounting', label: 'Accounting Lab', Icon: IconLedgerBook, enabled: true },
+  { id: 'economics', label: 'Economics', Icon: IconEconomics, enabled: true },
 ];
 
 type SidebarProps = {

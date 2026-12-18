@@ -25,6 +25,8 @@ import { DEFAULT_LBO_ASSUMPTIONS, reviveLboAssumptions, type LboAssumptions } fr
 import { Ledger } from './modules/Ledger';
 import { Screener } from './modules/Screener';
 import { AccountingLab } from './modules/AccountingLab';
+import { Economics } from './modules/Economics';
+import { DEFAULT_ECON_PREFS, reviveEconPrefs, type EconPrefs } from './lib/economics';
 import {
   DEFAULT_LAB_DOCUMENT, loadLabDocument, loadLabScenarios, saveLabDocument, saveLabScenarios,
   DEFAULT_EXPERIMENT_PREFS, reviveExperimentPrefs, type ExperimentPrefs,
@@ -186,6 +188,9 @@ export default function App() {
   // business: previews never write here or to the document, and a malformed stored value falls back to the defaults.
   const [labExperiments, setLabExperiments, resetLabExperiments] = usePersistedState<ExperimentPrefs>(STORAGE_KEYS.accountingExperiments, DEFAULT_EXPERIMENT_PREFS, (raw) => reviveExperimentPrefs(raw));
 
+  // Phase 6A: the Economics Playground's choices. Independent of every other module (no cross-module link until 6B).
+  const [econ, setEcon, resetEcon] = usePersistedState<EconPrefs>(STORAGE_KEYS.economics, DEFAULT_ECON_PREFS, (raw) => reviveEconPrefs(raw));
+
   const planLinks: PlanLinks = useMemo(() => linksFor(holdings, { months: budget.months, cashOnHand: null }),
     [budget.months, holdings]);
 
@@ -242,6 +247,7 @@ export default function App() {
     setLabScenarios([]);
     setLabHistory({ past: [], future: [] });
     resetLabExperiments();
+    resetEcon();
     // Last, so the two writes above do not survive in storage.
     clearAllPersisted();
     labCanSave.current = { doc: true, scenarios: true };
@@ -316,6 +322,9 @@ export default function App() {
             onExperimentPrefs={setLabExperiments}
           />
         );
+
+      case 'economics':
+        return <Economics prefs={econ} onPrefs={setEcon} />;
 
       case 'settings':
         return (

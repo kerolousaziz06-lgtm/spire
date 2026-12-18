@@ -64,23 +64,25 @@ Original scope, for reference:
 - **Depends on:** 5E.3; D10, D11, **D14** (whether a narrow hierarchy pass on the existing screen comes first, because this phase adds the most controls).
 - **Acceptance criteria:** ANALYSIS_SPEC §5 in full, including the preview non-mutation property test and the slider-never-posts browser check; every experiment's expected values at three settings; no rating, score or banned word anywhere in analysis output.
 
-### 5E.5 Multi-period core
+> **Deferred (decided at the start of Phase 6A).** 5E.5, 5E.6 and the Tier 4 work below (multi-period accounting, bonds, leases, deferred taxes, manufacturing, acquisitions and goodwill) are deferred. They remain future ambitions, are not release prerequisites, and their specifications stay as written. The roadmap now continues with Phases 6A–8 (PRODUCT_SPEC §2.12).
+
+### 5E.5 Multi-period core (deferred)
 
 - **Implements:** dated mode, horizon and conversion; range reports and comparatives; the virtual close and retained earnings roll-forward; period invariants; tax per fiscal year; period-end adjustment proposals; recurrences; interest from the principal timeline; debt repayment plans; aging; checkpoints and limits; trends (PERIODS_SPEC; ANALYSIS_SPEC §3.7).
 - **Depends on:** 5E.4 (or 5E.3 if analysis is deferred); D3, D4, D5, D13, D18.
 - **Acceptance criteria:** every invariant of PERIODS_SPEC §4.5 over seeded multi-year sequences; conversion gives an identical Year 1; monthly flows add up to annual flows line by line; an edit in Year 1 re-flows later years deterministically; locks refuse edits inside a locked year; the performance budget measured and reported; migration tests of PERIODS_SPEC §8.3.
 
-### 5E.6 Tier 3 mechanics (one sub-phase each)
+### 5E.6 Tier 3 mechanics (one sub-phase each; deferred)
 
 - **Bonds** (ACCOUNTS_SPEC §4.11), **leases** (§4.12), **deferred taxes** (§4.13), with the real estate template once leases or the mortgage schedule exist and the tax depreciation experiment.
 - **Depends on:** 5E.5.
 - **Acceptance criteria:** the bond, lease and deferred tax benchmarks; schedules close to zero at maturity or term; effective interest true-up exact; deferred tax = rate × temporary difference at every step.
 
-### Later: Tier 4 and integrations
+### Later: Tier 4 and integrations (deferred)
 
 - Manufacturing (§4.16), over-time revenue (§4.17), acquisitions and goodwill (§4.15); then the Vantage and M&A integrations in roadmap Phase 6 (ANALYSIS_SPEC §4).
 
-### Phase 7 (unchanged position)
+### Phase 7 (after 6A–6C)
 
 The design direction and Financial Motion recorded in EXPANSION_SPEC §7 and REMEDIATION_PLAN Phase 7. Browser checks from every 5E phase must keep passing through the redesign.
 

@@ -6,7 +6,7 @@ carries the same section.
 
 ## After every completed development phase
 
-1. **Commit** all verified changes. Verified means every `verify:*` suite, the browser suite, `npx tsc -b` and `npm run build` pass.
+1. **Commit** all verified changes. Verified means every `verify:*` suite, every `browser:*` suite, `npx tsc -b` and `npm run build` pass.
 2. **Push to the existing GitHub feature branch**, fast-forward only. Run `git fetch`, confirm
    `git merge-base --is-ancestor origin/<branch> HEAD`, then `git push origin HEAD:refs/heads/<branch>`. Never force-push.
 3. **Confirm remote CI passes** on the pushed commit (`gh run list`, `gh run watch`). A phase is not done before this.

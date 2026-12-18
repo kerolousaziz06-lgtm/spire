@@ -390,17 +390,31 @@ Split into independent pieces:
 - **Status (Phase 5D): education and verification done.** Optional explanations for eleven accounting ideas, five optional editable experiments, and browser checks in CI (ACCOUNTING_LAB_SPEC §13).
 - **Status (Phase 5E.1): expansion specified, not implemented.** Research, architecture assessment, proposed accounts and mechanics, multi-period architecture, experiments and analysis, and a phased roadmap (5E.2 onward) with acceptance criteria and decisions D1–D19 for approval: [ACCOUNTING_LAB_ROADMAP.md](ACCOUNTING_LAB_ROADMAP.md) and the documents it references.
 
-### Phase 6: Cross-module experiences
+### Roadmap revision (start of Phase 6A)
 
-- **Implements:** E1 (dollars), E2 (contributions), E4 (DCF reference in M&A), E3 extension (sector), then E5 (comparison) after approval.
-- **Dependencies:** 2d, 2f, 4a; routing decision for sharing.
+Accounting Lab 5E.5 and 5E.6 (multi-period accounting, bonds, leases, deferred taxes) and the Tier 4 work (manufacturing, acquisitions, goodwill) are deferred: future ambitions, not release prerequisites (ACCOUNTING_LAB_ROADMAP). Phase 6 is split into 6A–6C, and Phase 8 is added (PRODUCT_SPEC §2.12).
+
+### Phase 6A: Independent Economics Playground
+
+- **Implements:** a distinct Economics module, Microeconomics and Macroeconomics, four experiments (supply and demand, price elasticity and pricing, interest rates and monetary policy, inflation and purchasing power) on a pure, reusable engine. No connection to other modules; no live data or forecasts.
+- **Done when:** `verify:economics` and `browser:economics` pass in CI with every earlier suite.
+- **Status (Phase 6A): done.** As built: [ECONOMICS_SPEC.md](ECONOMICS_SPEC.md); verification: TESTING_STRATEGY §4.16 (95 assertions, 62 browser checks).
+
+### Phase 6B: Economic scenarios and cross-module integration
+
+- **Implements:** economic scenarios that feed other modules through the playground's input types (for example a rate scenario reaching a company's interest expense, inflation reaching Ledger and MonteVue), together with the earlier cross-module items: E1 (dollars), E2 (contributions), E4 (DCF reference in M&A), E3 extension (sector), then E5 (comparison) after approval.
+- **Dependencies:** 6A; 2d, 2f, 4a; routing decision for sharing.
 - **Done when:** integration tests in TESTING_STRATEGY §4.6 pass.
+
+### Phase 6C: Remaining financial functionality and correctness review
+
+- **Implements:** the remaining financial functionality and a correctness review across modules, before the redesign.
 
 ### Phase 7: Visual redesign
 
 - **Implements:** the later redesign phase, informed by usability findings from the audit (deep links, Vantage Health scroll length, slider accessible names, frontier legend).
 - **Why last:** layout should be designed around corrected content and complete functionality.
-- **Dependencies:** Phases 1–6.
+- **Dependencies:** Phases 1–6C.
 - **Done when:** defined by the redesign brief (not in scope here). Browser tests from earlier phases must keep passing.
 
 #### Approved design direction (recorded in Phase 5E.1)
@@ -442,6 +456,12 @@ Recorded in Phase 5D for Phase 7. It applies across modules (PRODUCT_SPEC §5.1)
 - Stable numerical widths, and reduced-motion accessibility (`prefers-reduced-motion`).
 - Direction of change shown separately from whether the change is desirable.
 - Previews of a transaction and slider movements must never post a journal entry.
+
+
+### Phase 8: Academic evaluation, final verification and release
+
+- **Implements:** academic evaluation of the content, final verification across every suite and browser check, and the release.
+- **Dependencies:** Phase 7.
 
 ## G. Backlog found during implementation
 

@@ -91,6 +91,8 @@ export const STORAGE_KEYS = {
   accountingScenariosV3Unreadable: `${PREFIX}:accounting.scenarios.v3-unreadable`,
   // Phase 5E.4A: the experiment workspace's choices (experiment, assumption values, baselines). Never the business.
   accountingExperiments: `${PREFIX}:accounting.experiments`,
+  // Phase 6A: the Economics Playground's choices (open experiment, assumption values, toggles).
+  economics: `${PREFIX}:economics.playground`,
 } as const;
 
 type Envelope = { version: number; data: unknown };

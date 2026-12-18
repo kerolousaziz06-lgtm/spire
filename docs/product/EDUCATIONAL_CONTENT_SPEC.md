@@ -403,6 +403,17 @@ The analysis workspace (ACCOUNTING_LAB_SPEC §20) helps a student see what happe
 - Comparisons name their baseline and the kind of difference (activity, measurement, counterfactual, payment timing); comparison-only treatments are labelled as such.
 - The banned-word list of §11.7a is extended with distress, fail, danger and "red flag", and is asserted over every analysis text.
 
+### 11.7c Economics Playground (Phase 6A)
+
+The Economics module (ECONOMICS_SPEC) teaches through curiosity, not curriculum: no lessons, quizzes, scores, required order or forecasts. Each experiment is one question, one chart, at most four primary assumptions, the figures before and after, and a short reading. Secondary assumptions, the method, the model's assumptions and omissions, and definitions sit behind closed disclosures. Content rules specific to the playground:
+
+- **Model outputs, not predictions.** The header says the experiments are models with stated assumptions, not forecasts. Readings describe what the model implies ("adds $1.50 million a year to interest expense"), never what will happen. No live or current data is shown or fetched.
+- **Assumptions are named as assumptions.** Inflation is "an assumption you set, held constant every year. It is not measured inflation and not a forecast." Elasticity is "an assumption, not an estimate." The benchmark rate is "not a current market rate."
+- **Distinctions the screens keep apart:** the benchmark rate and the contractual borrowing rate (with explicit pass-through); fixed and floating exposure; nominal and real values (exact Fisher relation, and the 1% approximation shown not to hold); movement along a curve, a shift of a curve, and a change in equilibrium (drawn differently: the price guide, a dashed old curve with an arrow, two equilibrium points); revenue, contribution profit, operating profit (only when fixed costs are included) and net income (not modeled).
+- **Honest unavailable states.** A market without a valid interior equilibrium says so and why, with no equilibrium drawn; an average borrowing cost with no debt is "not defined"; operating profit without fixed costs is "Not modeled".
+- **No unsupported causal claims or advice.** A reading may give the mechanism inside the model ("each coffee carries $3.20 over its variable cost instead of $2.80, and the number sold changes too"); it does not claim what a central bank, market or business will do, and never recommends a price, investment or policy. The banned list `ECON_BANNED` (good, bad, better, worse, best, worst, optimal, should, must buy, recommend, always, never, guarantee, will rise/fall/happen, safe, risky, healthy, strong, weak) is asserted over every reading, notice, help text, method line, assumption and definition across 200 seeded cases; "good" as the economist's noun ("the good's own price") is allowed.
+- **Notices, not warnings.** Unusual settings (deflation, a negative benchmark, a price below variable cost, a large price change for constant elasticity, zero pass-through) add a plain sentence explaining what the model does there.
+
 ### 11.8 Limitations
 
 - Settings has no explanations.
@@ -413,3 +424,4 @@ The analysis workspace (ACCOUNTING_LAB_SPEC §20) helps a student see what happe
 - Stale data is described in words; the explainers do not read filing dates.
 - Content has not had the finance review in §10.
 - Panels are long on narrow screens; layout is deferred to Phase 7.
+- Economics Playground: the sources in ECONOMICS_SPEC §6 were not re-checked online in Phase 6A, and the content has not had the review in §10.
