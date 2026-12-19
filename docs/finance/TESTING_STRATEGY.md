@@ -339,7 +339,7 @@ Phases 5E.2 and 5E.3 are implemented (§4.11, §4.12), and the D14 hierarchy pas
 
 **Status: implemented.**
 - `verify:economics`: 143 assertions, minimum 143; 48 are new in sections H–K.
-- `browser:economics`: 82 checks; 20 are new.
+- `browser:economics`: 102 checks; 40 are new (20 of them added by the numeric input correction below).
 - Both run in CI. The hand figures are in ECONOMICS_SPEC §8.2–8.3.
 
 **H Vantage**
@@ -412,6 +412,12 @@ Phases 5E.2 and 5E.3 are implemented (§4.11, §4.12), and the D14 hierarchy pas
   - 0 bp equals the deal.
   - The stored deal is unchanged.
   - 390px.
+
+**Numeric input correction (CI run 50199449132).** Two Vantage checks showed “$0.0B a year” in CI and passed locally.
+- **Cause:** `NumericInput` and the Vantage sidebar selected the field's text one animation frame after focus. A frame landing after the first keystroke selected what had just been typed, so the next key replaced it, and “100” was stored as 0. Not a calculation fault. It affected every numeric field, not only the new ones, and could also lose a fast user's keystrokes.
+- **Correction:** the edit text is written and selected inside the focus event (`src/components/selectOnFocus.ts`); the focusing click's mouse-up is cancelled so it cannot drop the selection.
+- **A second race found by the same work:** before the filing had loaded, the experiment called filed figures “not matched to a filing”. It now says it is reading the filing and labels nothing until it has.
+- **Browser checks:** typing with animation frames held, so the failing order is exact rather than left to timing; clearing, replacing, rapid and mid-text editing; explicit 0 against empty and incomplete entries; click-to-replace; the loading state with the filing request held open. The Vantage result is also compared with the figure computed from the filing file.
 
 **Mutations.** Ten deliberate faults were each injected in the working copy, run, and restored; every one made `verify:economics` exit 1:
 - Pass-through ignored.

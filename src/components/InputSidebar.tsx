@@ -9,6 +9,7 @@
 import { useState } from 'react';
 import { FIELD_HINTS, FIELD_LABELS, OPTIONAL_FIELDS, reconcile, type CompanyInput, type CompanyField } from '../lib/analysis';
 import { TickerFill } from './TickerFill';
+import { useSelectOnFocus } from './selectOnFocus';
 import { decideInput, editValue, fmtFieldValue, fieldUnitLabel } from '../lib/format';
 import './InputSidebar.css';
 
@@ -68,6 +69,7 @@ export function InputSidebar({ input, onChange, onReset, collapsed, onToggle, au
   // An entry that could not be read, per field, shown in place of the
   // field's hint until it is corrected. The stored value is left alone.
   const [unread, setUnread] = useState<Partial<Record<CompanyField, string>>>({});
+  const focus = useSelectOnFocus();
   const setUnreadFor = (key: CompanyField, message: string | null) =>
     setUnread((u) => {
       const next = { ...u };
@@ -183,14 +185,12 @@ export function InputSidebar({ input, onChange, onReset, collapsed, onToggle, au
                     ? editing.draft
                     : (input[key] === null ? '' : fmtFieldValue(input[key] as number))
                 }
+                {...focus.pointer}
                 onFocus={(e) => {
-                  // Swapping the string on focus re-renders and discards
-                  // the browser's selection, so click-and-type landed
-                  // inside the old value rather than replacing it.
-                  // Re-select once the swap has painted.
-                  const el = e.currentTarget;
-                  setEditing({ key, draft: input[key] === null ? '' : editValue(input[key] as number) });
-                  requestAnimationFrame(() => el.select());
+                  // Click-and-type replaces the value (selectOnFocus.ts).
+                  const text = input[key] === null ? '' : editValue(input[key] as number);
+                  focus.selectAll(e.currentTarget, text);
+                  setEditing({ key, draft: text });
                 }}
                 onBlur={(e) => finishField(key, e.currentTarget.value)}
                 onChange={(e) => {

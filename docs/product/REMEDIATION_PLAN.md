@@ -409,7 +409,7 @@ Accounting Lab 5E.5 and 5E.6 (multi-period accounting, bonds, leases, deferred t
   - Vantage: an interest rate exposure experiment.
   - M&A: a financing rate sensitivity.
   - A shared scenario interface with no global shock.
-  - As built: ECONOMICS_SPEC §8. Verification: TESTING_STRATEGY §4.17 (143 assertions, 82 browser checks).
+  - As built: ECONOMICS_SPEC §8. Verification: TESTING_STRATEGY §4.17 (143 assertions, 102 browser checks).
   - The remaining items above (E1–E5, inflation reaching Ledger and MonteVue) are not done; the further ideas are listed in ECONOMICS_SPEC §8.4.
 
 ### Phase 6C: Remaining financial functionality and correctness review

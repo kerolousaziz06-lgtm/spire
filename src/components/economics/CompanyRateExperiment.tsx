@@ -60,14 +60,19 @@ export function CompanyRatePanel({ input, ticker, group, assumptions, onAssumpti
   const set = (patch: Partial<CompanyRateAssumptions>) => onAssumptions({ ...a, ...patch, companyKey });
 
   // The filing, for provenance only. Loaded when the panel opens; nothing is written back.
-  const [filed, setFiled] = useState<{ ticker: string; company: FetchedCompany; scaled: CompanyInput } | null>(null);
+  // `data: null` once a lookup has failed, so "still loading" and "no filing to match" stay different.
+  const [filed, setFiled] = useState<{ ticker: string; data: { company: FetchedCompany; scaled: CompanyInput } | null } | null>(null);
   useEffect(() => {
     let live = true;
     if (!ticker) { setFiled(null); return; }
-    fetchTicker(ticker).then((res) => { if (live && res.ok) setFiled({ ticker, company: res.company, scaled: scaleToDisplayUnits(res.company.input) }); });
+    const failed = { ticker, data: null };
+    fetchTicker(ticker).then(
+      (res) => { if (live) setFiled(res.ok ? { ticker, data: { company: res.company, scaled: scaleToDisplayUnits(res.company.input) } } : failed); },
+      () => { if (live) setFiled(failed); });
     return () => { live = false; };
   }, [ticker]);
-  const f = filed && filed.ticker === ticker ? filed : null;
+  const loading = !!ticker && filed?.ticker !== ticker;
+  const f = !loading ? filed?.data ?? null : null;
 
   const baseline: CompanyRateBaseline = useMemo(() => ({
     companyKey, companyName: f?.company.name ?? null, group,
@@ -79,6 +84,16 @@ export function CompanyRatePanel({ input, ticker, group, assumptions, onAssumpti
 
   if (out.state === 'unavailable') {
     return <div className="rx" data-experiment="vantage-rates"><ResultBlock tone="unavailable" big="Not applied to this company" sub={out.reason} /></div>;
+  }
+
+  // Until the filing is read, nothing can honestly be labelled "reported" or "not matched", so nothing is shown as either.
+  if (loading) {
+    return (
+      <div className="rx" data-experiment="vantage-rates" aria-busy="true">
+        <p className="rx-question">If the benchmark interest rate moves, how much does this company’s annual interest expense change?</p>
+        <ResultBlock tone="needs" big="Reading the filing data…" sub="It says which of the company’s figures are reported and as of when." />
+      </div>
+    );
   }
 
   const companyDebt = baseline.debt.inVantage;

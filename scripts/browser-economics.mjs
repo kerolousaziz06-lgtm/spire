@@ -24,7 +24,7 @@
 // assumptions not carried to another company, and the phone width.
 // ============================================================
 import puppeteer from 'puppeteer-core';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { preview } from 'vite';
 import { join } from 'node:path';
 
@@ -58,9 +58,13 @@ page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text(
 page.on('pageerror', (e) => consoleErrors.push(String(e)));
 const external = [];
 await page.setRequestInterception(true);
+// A test can hold the filing file open to look at the loading state.
+let holdFiling = false;
+const held = [];
 page.on('request', (r) => {
   const u = r.url();
-  if (u.startsWith('data:') || u.startsWith('blob:') || new URL(u).origin === ORIGIN) r.continue();
+  if (holdFiling && u.endsWith('/data/companies/AAPL.json')) held.push(r);
+  else if (u.startsWith('data:') || u.startsWith('blob:') || new URL(u).origin === ORIGIN) r.continue();
   else { external.push(u); r.abort(); }
 });
 const save = async (name) => {
@@ -290,14 +294,21 @@ try {
     await page.keyboard.press('Tab');
     await settle();
   }
+  // An open experiment reads the company's filing before it shows anything about it: wait for that state, not for time.
+  const filingRead = () => page.waitForFunction(() => !document.querySelector('.rx[aria-busy="true"]'), { timeout: 10000 });
   async function fillTicker(t, name) {
     await page.click('.tf-input', { clickCount: 3 });
     await page.keyboard.type(t);
     await page.keyboard.press('Enter');
     await page.waitForFunction((n) => document.querySelector('.tf-name')?.textContent.toLowerCase().includes(n.toLowerCase()), { timeout: 10000 }, name);
     await settle();
+    await filingRead();
   }
   const bigText = () => text('.rx-result-big');
+
+  // Worked out from the filing file, not from the screen: debt × 30% floating × 100% pass-through × 1 point, in $ billions.
+  const aaplDebt = JSON.parse(readFileSync('public/data/companies/AAPL.json', 'utf8')).input.totalDebt;
+  const expectedAapl = `+$${(aaplDebt * 0.3 * 1 * 0.01 / 1e9).toFixed(3)}B a year`;
 
   log('Vantage: interest rate experiment (Phase 6B)');
   await page.click('button[aria-label="Vantage"]');
@@ -308,9 +319,16 @@ try {
     && await (await trigger('Interest rate experiment')).evaluate((b) => !!b.closest('.health') && /Leverage/i.test(b.closest('section, .card, [class*="card"]')?.textContent ?? '')));
   const companyBefore = await storedRaw('spire:vantage.company');
   const others0 = await page.$$eval('.health > *', (xs) => xs.filter((x) => !x.textContent.includes('Interest rate experiment')).map((x) => `${Math.round(x.getBoundingClientRect().width)}x${Math.round(x.getBoundingClientRect().height)}`));
+  holdFiling = true;
   await (await trigger('Interest rate experiment')).focus();
   await page.keyboard.press('Enter');
   await page.waitForSelector('[data-experiment="vantage-rates"]');
+  const busy = await text('[data-experiment="vantage-rates"]');
+  check('while the filing is still loading, the panel says so and labels nothing “reported” or “not matched”',
+    held.length === 1 && busy.includes('Reading the filing data') && !/not matched|Entered in Vantage|Reported,/.test(busy) && !(await page.$('.rx-controls')), `${held.length}: ${busy}`);
+  holdFiling = false;
+  held.splice(0).forEach((r) => r.continue());
+  await filingRead();
   const others1 = await page.$$eval('.health > *', (xs) => xs.filter((x) => !x.textContent.includes('Interest rate experiment')).map((x) => `${Math.round(x.getBoundingClientRect().width)}x${Math.round(x.getBoundingClientRect().height)}`));
   check('Enter on the trigger opens it; no other Health card changes size', (await expanded('Interest rate experiment')) === 'true' && JSON.stringify(others0) === JSON.stringify(others1), `${others0} → ${others1}`);
   check('with no exposure entered, nothing is calculated: “Not calculated yet”, asking for the floating share and the pass-through',
@@ -325,7 +343,7 @@ try {
   await typeRx('Pass-through to the borrowing rate', 100);
   const debt = Number((await text('.rx-debt-line .tabular')).match(/\$([\d.]+)B/)?.[1]);
   const res = Number((await bigText()).match(/^\+\$([\d.]+)B a year$/)?.[1]);
-  check('30% floating, 100% pass-through, +100 bp: the result is reported debt × 30% × 1 point, as a change a year', Number.isFinite(debt) && Math.abs(res - debt * 0.003) <= 0.0006, `${debt} → ${await bigText()}`);
+  check('30% floating, 100% pass-through, +100 bp: the result is reported debt × 30% × 1 point, as a change a year', Number.isFinite(debt) && Math.abs(res - debt * 0.003) <= 0.0006 && (await bigText()) === expectedAapl, `${debt} → ${await bigText()} (expected ${expectedAapl})`);
   check('…interest expense withheld from the filing is said so, and the change is still shown; the scenario column is “hypothetical”',
     (await text('tr[data-row="interest"]')).includes('withheld') && (await text('.rx-compare thead')).toLowerCase().includes('hypothetical'));
   check('…the fixed and floating bar is shown with a text alternative', /Fixed-rate debt .* floating-rate debt .* \(30% floating\)/.test(await page.$eval('.rx-exposure', (e) => e.getAttribute('aria-label'))));
@@ -376,6 +394,144 @@ try {
   check('at 390px with the experiment open: no sideways scrolling', await noSideways());
   await shot('08-mna-phone');
   await page.setViewport({ width: 1440, height: 900 });
+
+  // ---------------- Numeric inputs: typing, clearing, replacing, rapid editing ----------------
+  log('Numeric inputs: typing, clearing, replacing, rapid editing');
+  const vantageStore = () => page.evaluate(() => JSON.parse(localStorage.getItem('spire:economics.scenarios') ?? 'null')?.data?.vantage);
+  const companyStore = () => page.evaluate(() => JSON.parse(localStorage.getItem('spire:vantage.company') ?? 'null')?.data);
+  const rxField = (labelStart) => page.$(`.rx input[aria-label^="${labelStart}"]`);
+  const shownIn = (el) => el.evaluate((e) => e.value);
+  const tab = async () => { await page.keyboard.press('Tab'); await settle(); };
+  const selectAllKey = process.platform === 'darwin' ? 'Meta' : 'Control';
+  async function clearAndType(el, value) {
+    await el.focus();
+    await page.keyboard.down(selectAllKey);
+    await page.keyboard.press('KeyA', { commands: ['selectAll'] });
+    await page.keyboard.up(selectAllKey);
+    await page.keyboard.press('Backspace');
+    if (value !== '') await page.keyboard.type(value);
+  }
+  // Animation frames are held while typing starts and released after the first key: the exact order
+  // in which a select-all deferred to the next frame overwrites what was just typed. No timing involved.
+  async function typeAcrossFrame(el, value) {
+    await page.evaluate(() => { window.__raf = window.requestAnimationFrame; window.__held = []; window.requestAnimationFrame = (cb) => window.__held.push(cb); });
+    await el.focus();
+    await page.keyboard.type(value[0]);
+    await page.evaluate(() => window.__held.splice(0).forEach((cb) => cb(performance.now())));
+    await page.keyboard.type(value.slice(1));
+    const shown = await shownIn(el);
+    await page.evaluate(() => { window.requestAnimationFrame = window.__raf; window.__held.splice(0).forEach((cb) => window.requestAnimationFrame(cb)); });
+    await tab();
+    return shown;
+  }
+
+  await page.click('button[aria-label="Vantage"]');
+  await page.waitForSelector('.health');
+  await fillTicker('AAPL', 'Apple');
+  await (await trigger('Interest rate experiment')).click();
+  await page.waitForSelector('[data-experiment="vantage-rates"] .rx-controls');
+  const share = await rxField('Share of debt at a floating rate');
+  const pass = await rxField('Pass-through to the borrowing rate');
+
+  let shown = await typeAcrossFrame(share, '30');
+  check('a frame landing after the first key does not replace it: floating share typed “30” reads 30 and stores 30%', shown === '30' && (await vantageStore()).floatingShare === 0.3, `${shown}, ${(await vantageStore()).floatingShare}`);
+  shown = await typeAcrossFrame(pass, '100');
+  check('…pass-through typed “100” reads 100 and stores 100%, not 0', shown === '100' && (await vantageStore()).passThrough === 1, `${shown}, ${(await vantageStore()).passThrough}`);
+  check('…and the result is the filing’s debt × 30% × 1 point', (await bigText()) === expectedAapl, `${await bigText()} ≠ ${expectedAapl}`);
+
+  await clearAndType(share, '');
+  await tab();
+  check('clearing a required field empties it: stored as none, “Not calculated yet”', (await shownIn(share)) === '' && (await vantageStore()).floatingShare === null && (await bigText()) === 'Not calculated yet', `${await shownIn(share)} / ${await bigText()}`);
+  await clearAndType(share, '0');
+  await tab();
+  check('an explicit 0 is a value, not empty: stays “0”, stores 0 and calculates a zero change with its reason',
+    (await shownIn(share)) === '0' && (await vantageStore()).floatingShare === 0 && (await bigText()) === '$0.0B a year' && (await text('[data-experiment="vantage-rates"]')).includes('With no floating-rate debt'), `${await shownIn(share)} / ${await bigText()}`);
+  await clearAndType(share, '');
+  await share.focus();
+  await page.keyboard.type('.');
+  await tab();
+  check('an incomplete entry (“.”) is not 0: nothing stored, refused with a reason, still “Not calculated yet”',
+    (await vantageStore()).floatingShare === null && (await text('.rx .num-input-msg')).includes('Still using no value') && (await bigText()) === 'Not calculated yet', `${(await vantageStore()).floatingShare} / ${await bigText()}`);
+  await clearAndType(share, '30');
+  await tab();
+  await clearAndType(share, '-');
+  await tab();
+  // Clearing on the way to the incomplete entry is itself a committed “empty”.
+  check('clearing then leaving “-” keeps the field empty, not 0', (await vantageStore()).floatingShare === null && (await bigText()) === 'Not calculated yet', `${(await vantageStore()).floatingShare}`);
+  await share.focus();
+  await page.keyboard.type('30');
+  await tab();
+  await share.focus();
+  await page.keyboard.type('.');
+  await tab();
+  check('replacing “30” with an incomplete “.” keeps 30% in use and says so', (await vantageStore()).floatingShare === 0.3 && (await shownIn(share)) === '30' && (await text('.rx .num-input-msg')).includes('Still using 30'), `${(await vantageStore()).floatingShare}`);
+
+  await share.focus();
+  for (const k of ['2', '5']) await page.keyboard.type(k);
+  await page.keyboard.press('Backspace');
+  await page.keyboard.type('3');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.type('40');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.type('.5');
+  const edited = await shownIn(share);
+  await tab();
+  check('rapid typing, deleting and editing in the middle ends at exactly what is on screen (4.50%)', edited === '4.50' && (await vantageStore()).floatingShare === 0.045, `${edited} / ${(await vantageStore()).floatingShare}`);
+  for (const v of ['10', '75', '30']) { await clearAndType(share, v); await tab(); }
+  check('repeated replacement leaves only the last value', (await vantageStore()).floatingShare === 0.3 && (await shownIn(share)) === '30' && (await bigText()) === expectedAapl, await bigText());
+
+  // A real click: focus arrives on mouse-down and the mouse-up comes after a painted frame.
+  await share.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+  await settle();
+  const box = await share.boundingBox();
+  await page.evaluate(() => { window.__mouseups = []; window.__onUp = (e) => window.__mouseups.push(e.defaultPrevented); window.addEventListener('mouseup', window.__onUp); });
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await settle();
+  await page.mouse.up();
+  const sel = await share.evaluate((e) => [e.selectionStart, e.selectionEnd, e.value.length]);
+  await page.keyboard.type('55');
+  check('clicking into a field selects its value (the mouse-up keeps it), so typing replaces it', sel[0] === 0 && sel[1] === sel[2] && (await shownIn(share)) === '55', `${sel} → ${await shownIn(share)}`);
+  await page.mouse.down();
+  await page.mouse.up();
+  const caret = await share.evaluate((e) => [e.selectionStart, e.selectionEnd]);
+  check('…a second click inside the focused field places a caret for editing', caret[0] === caret[1], `${caret}`);
+  const ups = await page.evaluate(() => { window.removeEventListener('mouseup', window.__onUp); return window.__mouseups; });
+  check('only the focusing click’s mouse-up is cancelled, so it cannot drop the selection in any browser', JSON.stringify(ups) === '[true,false]', JSON.stringify(ups));
+  await tab();
+  await clearAndType(share, '30');
+  await tab();
+
+  const shock = await rxField('Benchmark rate change, exact value');
+  await clearAndType(shock, '0');
+  await tab();
+  check('an explicit 0 bp is kept and calculates a zero change', (await vantageStore()).shockBp === 0 && (await shownIn(shock)) === '0' && (await bigText()) === '$0.0B a year', await bigText());
+  await clearAndType(shock, '');
+  await tab();
+  check('…emptying it keeps the value in use and asks for one', (await vantageStore()).shockBp === 0 && (await shownIn(shock)) === '0', `${(await vantageStore()).shockBp}`);
+  shown = await typeAcrossFrame(shock, '-75');
+  check('a negative typed across a frame is stored as typed (−75 bp)', shown === '-75' && (await vantageStore()).shockBp === -75, `${shown} / ${(await vantageStore()).shockBp}`);
+
+  // The Vantage sidebar has its own input and the same rule.
+  await page.evaluate(() => [...document.querySelectorAll('.isb-group-tab')].find((b) => b.textContent.startsWith('Income')).click());
+  const interest = await page.$('.isb-input[aria-describedby="hint-interestExpense"]');
+  shown = await typeAcrossFrame(interest, '100');
+  check('sidebar: a frame after the first key does not replace it (interest expense “100”)', shown === '100' && (await companyStore()).interestExpense === 100, `${shown} / ${(await companyStore()).interestExpense}`);
+  await clearAndType(interest, '0');
+  await tab();
+  const zeroStored = (await companyStore()).interestExpense;
+  await clearAndType(interest, '');
+  await tab();
+  check('sidebar: an explicit 0 is stored as 0; cleared is stored as none', zeroStored === 0 && (await companyStore()).interestExpense === null, `${zeroStored} / ${(await companyStore()).interestExpense}`);
+
+  // M&A uses the shared NumericInput for the deal itself.
+  await page.click('button[aria-label="M&A"]');
+  await page.waitForSelector('.mna-grid');
+  const offer = await page.$('input[aria-label^="Offer per share"]');
+  shown = await typeAcrossFrame(offer, '30');
+  const offerStored = await page.evaluate(() => JSON.parse(localStorage.getItem('spire:mna.deal')).data.deal.offerPricePerShare);
+  check('M&A deal field: “30” typed across a frame stores 30', shown === '30' && offerStored === 30, `${shown} / ${offerStored}`);
 
   log('Isolation and errors');
   check('nothing was requested from outside the server under test (no live data)', external.length === 0, external.slice(0, 3).join(' '));

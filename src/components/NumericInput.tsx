@@ -17,6 +17,7 @@
 import { useState } from 'react';
 import { decideInput, editValue, fmtFieldValue } from '../lib/format';
 import type { Validator } from '../lib/numberInput';
+import { useSelectOnFocus } from './selectOnFocus';
 import './NumericInput.css';
 
 type Props = {
@@ -46,6 +47,7 @@ export function NumericInput({
 }: Props) {
   const [draft, setDraft] = useState<string | null>(null);
   const [message, setMessageState] = useState<string | null>(null);
+  const focus = useSelectOnFocus();
   const setMessage = (m: string | null) => { setMessageState(m); onMessage?.(m); };
 
   const shown = (v: number) => (format ? format(v) : fmtFieldValue(percent ? v * 100 : v));
@@ -79,10 +81,11 @@ export function NumericInput({
         aria-label={ariaLabel}
         aria-describedby={ariaDescribedBy}
         aria-invalid={message ? true : undefined}
+        {...focus.pointer}
         onFocus={(e) => {
-          const el = e.currentTarget;
-          setDraft(value === null ? '' : editValue(value, percent));
-          requestAnimationFrame(() => el.select());
+          const text = value === null ? '' : editValue(value, percent);
+          focus.selectAll(e.currentTarget, text);
+          setDraft(text);
         }}
         onChange={(e) => change(e.target.value)}
         onBlur={blur}

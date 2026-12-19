@@ -190,6 +190,7 @@ scenario interest     = interest expense + Δ interest       (only when interest
 
 - **Exposure is never inferred.** The floating share and the pass-through start empty for every company. The result reads "Not calculated yet" until the student types both. Neither industry, debt size nor company name sets them.
 - **Provenance.** When the company came from a ticker, the panel reads the same local filing file Vantage fills from. A figure is "reported" only if Vantage's value equals the filed value, and it carries the filing date (a balance is "at" a date, a flow is "for the period to" it). A figure the student has edited is "entered". A figure withheld by the data pipeline (for example AAPL interest expense, last reported 1,119 days before the rest of the filing) is shown as unavailable, with the pipeline's reason.
+- **While the filing is loading**, the panel says so and shows no figure or source label.
 - **Missing debt.** The experiment asks for a clearly labelled hypothetical balance. A student may also choose a hypothetical balance over reported debt. It is stored only with the experiment's assumptions; the company's figures are never written.
 - **Missing interest expense.** The change is still shown, but no "scenario interest expense" is produced.
 - **Not applied** to banks, insurers and broker-dealers: rates move their asset income as well, and their funding is not ordinary debt.
