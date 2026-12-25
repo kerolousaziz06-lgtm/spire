@@ -415,6 +415,7 @@ Accounting Lab 5E.5 and 5E.6 (multi-period accounting, bonds, leases, deferred t
 ### Phase 6C: Remaining financial functionality and correctness review
 
 - **Implements:** the remaining financial functionality and a correctness review across modules, before the redesign.
+- **Phase 6C.1 (audit): done, for owner review.** Findings, grades, the classification of every item in §G and a proposed Phase 6C.2 plan: [PRE_REDESIGN_AUDIT.md](../finance/PRE_REDESIGN_AUDIT.md). Documentation only; no finding is corrected yet.
 
 ### Phase 7: Visual redesign
 
