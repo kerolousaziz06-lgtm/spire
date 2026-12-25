@@ -14,7 +14,7 @@
 // defaults. A module-level mutable config would have been less typing and
 // exactly the kind of hidden state that let the correlation bug live.
 // ============================================================
-import type { AssetOverrides } from './assets';
+import type { AssetOverrides, AssetStats } from './assets';
 
 // ---- Return distribution and rebalancing (Phase 3G) ----------------
 // Fat-tail severity used to set the degrees of freedom of Student-t log
@@ -139,6 +139,15 @@ export const PATH_CHOICES = [1000, 5000, 10000] as const;
 export function clamp(v: number, { min, max }: { min: number; max: number }): number {
   if (!Number.isFinite(v)) return min;
   return Math.min(max, Math.max(min, v));
+}
+
+/** The overrides with one figure set, or removed (null): the asset then uses its built-in value. An asset with none left has no entry. */
+export function withAssetOverride(all: AssetOverrides, id: string, key: keyof AssetStats, value: number | null): AssetOverrides {
+  const { [id]: was, ...others } = all;
+  const { [key]: _, ...rest } = was ?? {};
+  const entry = value === null ? rest : { ...was, [key]: value };
+  if (Object.keys(entry).length === 0) return others;
+  return { ...all, [id]: entry };
 }
 
 // ---- Persistence reviver --------------------------------------------

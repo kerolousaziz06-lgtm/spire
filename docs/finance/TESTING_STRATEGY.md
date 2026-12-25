@@ -184,7 +184,7 @@ Table-driven tests of the number parser (CALCULATION_SPEC §8.1) in both formats
 | LBO methodology (140 assertions, Phase 3F) | `npm run verify:lbo` | Reference deals: leveraged, debt-free, 3/5/7-year holds (A), entry EBITDA from OI + D&A, missing D&A, typed EBITDA (B), sources and uses, fees (C), annual debt and cash reconciliation over a 288-deal grid, no over-repayment, excess cash (D), shortfalls: revolver, unfunded, infeasible (E), exit bridge and complete loss (F), MOIC and annualised return, invalid equity and holding periods (G), attribution reconciles (H), millions vs billions (I), financial sector (J), saved assumptions (K), interface source checks (L). Reference values from an independent Python model | Verify workflow, every push |
 | DCF methodology (120 assertions, Phase 3E) | `npm run verify:dcf` | Reference valuations (A), FCFF, interest and tax (B), bridge and missing debt, cash, shares (C), negative and normalised cash flows (D), terminal value and spread (E), negative equity value (F), classification band (G), market price (H), Valuation/Summary source of truth (I), millions vs billions (J), financial sector (K). Reference values computed independently in Python | Verify workflow, every push |
 | Financial ratio correctness (150 assertions, Phase 3D) | `npm run verify:ratios` | Value states (S), negative equity (Q), reconciliation (R), cash conversion (C), interest coverage (I), ROIC (O), multiples and legitimate zeros (V), financial-sector applicability by SIC (F), Screener filters (X), peer samples and risk labels (P). Fixtures plus the committed public/data files | Verify workflow, every push |
-| Input parsing, units and dates (176 assertions, Phase 3C; 200 since Phase 6C.2A.1) | `npm run verify:inputs` | Number parsing in both formats (P), empty against zero and field rules (E), formatters and unit labels (F), unit conversion keeping economic value (U), M&A monetary scale (M), dates and runtime price age (D). Fixed "today", time zones set explicitly | Verify workflow, every push |
+| Input parsing, units and dates (176 assertions, Phase 3C; 200 since Phase 6C.2A.1, 226 since its supplement) | `npm run verify:inputs` | Number parsing in both formats (P), empty against zero and field rules (E), formatters and unit labels (F), unit conversion keeping economic value (U), M&A monetary scale (M), dates and runtime price age (D). Fixed "today", time zones set explicitly | Verify workflow, every push |
 | Publication gate (CI) | `publish-gate` job | Writes a valid and a broken synthetic dataset (`npm run fixture:dataset`) to the runner's temp directory; runs the refresh workflow's `validate:data` command on both: the broken one must exit exactly 1, the valid one must pass before a dry-run publish step | Verify workflow, every push; read-only, no secrets, no database |
 
 Export rules (`scripts/verify/data-checks.ts`, one assertion per rule over the whole dataset; offenders are listed):
@@ -456,7 +456,7 @@ Phases 5E.2 and 5E.3 are implemented (§4.11, §4.12), and the D14 hierarchy pas
 | Screener | Minimum and maximum of every limit | A margin floor |
 | Accounting Lab | Transaction amounts, manual entry lines, opening balances and records, tax rate, experiment assumptions | An amount, units returned, a balance, the tax rate, an assumption |
 | Economics | Every assumption | Price |
-| Settings | None: its asset cells are a separate control, not corrected here (REMEDIATION_PLAN, Phase 6C.2A.1) | — |
+| Settings (supplement) | Expected return and volatility of all 13 assets | S&P 500 return and volatility (in depth), a Nasdaq return, Cash volatility |
 
 **What `browser:inputs` covers**
 - The audit's example, with the deal result and a reload compared before and after.
@@ -475,6 +475,16 @@ Phases 5E.2 and 5E.3 are implemented (§4.11, §4.12), and the D14 hierarchy pas
 - `browser:economics`: clearing 30% and leaving "-" left the field empty; now 30%. The original assertion is kept as a second check, with the clearing finished first.
 
 One more (an incomplete "." after clearing) keeps its assertion and now finishes the clearing first. `fillTicker` in `browser:economics` now waits for the ticker field, which appears once the company list has loaded; without that, the suite stopped when three browsers ran at once.
+
+**Supplement: Settings asset return and volatility.** `verify:inputs` 226 (was 200; section S) and `browser:inputs` 203 (was 135; four groups). Both minimums were raised to match. No existing check changed.
+- **Covered:**
+  - `1e9` and `1e` over a saved 8%, and other unreadable entries.
+  - Both limits of each range and values just outside them; an explicit zero.
+  - Clearing, against clearing and then leaving something unfinished.
+  - Escape, Enter, leaving, a reload during an edit, pasting, rapid replacement and the European format.
+  - Row reset during an edit, clicked with the mouse, and the full reset.
+- **Downstream:** all the text and chart lines of MonteVue and the text of the Ledger are compared before and after a refused entry. A valid 9% must change them. Section S compares the simulation, risk metrics and retirement projection in the same way.
+- **Detects the defect:** on the build of `d6c4a41`, 50 of the 203 browser checks fail.
 
 ## 5. Test catalogue for confirmed findings
 

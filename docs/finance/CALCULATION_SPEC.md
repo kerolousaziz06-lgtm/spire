@@ -784,7 +784,12 @@ It never holds anything else, at any keystroke. Nothing has to be put right on l
 - **State that follows a number.** Where one number changes others, the parent restores them all with the baseline (`onEditStart`): a refund typed beside the units returned, and the Lab's undo history for the tax rate. One edit of that rate is now one Undo step.
 - **Accessibility.** The message is announced (`role="alert"`), tied to the field (`aria-describedby`), and the field is marked `aria-invalid`.
 
-**Not covered: Settings, asset return and volatility.** These are separate `type="number"` cells that clamp as they are typed. See REMEDIATION_PLAN, Phase 6C.2A.1.
+**Settings, asset return and volatility** (since the Phase 6C.2A.1 supplement). These cells follow the same contract:
+- **Ranges, unchanged:** return −20% to 30%, volatility 0.1% to 100%. An entry outside them is refused with the range in the message. It is no longer moved to the nearest limit.
+- **Blank** means "use the built-in value". Only clearing the cell and leaving it, or a reset, removes an override. A refused entry in a blank cell says "Still using the built-in 15.5%".
+- **Zero** is a valid return. It is below the lowest volatility allowed, so it is refused there. Cash's built-in volatility is 0%; clear the cell to return to it.
+- **Reset** on a row restores that asset's two built-in values and ends any edit open on the row.
+- Stored overrides are still limited to the ranges when settings load (`reviveSettings`, unchanged). No entry can now store a value outside them.
 
 ### 8.2 Display units (V16, A1)
 

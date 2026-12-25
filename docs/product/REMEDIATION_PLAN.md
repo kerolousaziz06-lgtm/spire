@@ -440,7 +440,8 @@ Limits set with them:
   - A company arriving in M&A undid edits made to the deal while it loaded, because the load put back the state from when it began. Vantage's DCF assumptions had the same path.
   - Previewing "units returned" overwrote a refund typed beside it.
   - Each keystroke in the Lab's tax rate was its own Undo step.
-- **Open, needs an owner decision: Settings, asset return and volatility.** These cells do not use the shared control. With 8% stored, typing `1e9` stores 30% (the maximum) and typing `1e` removes the override, both without a message. The recommended correction is to move them to the shared control with the same ranges. Out-of-range entries would then be refused with a message; today they are silently changed to the nearest limit. Phase 3C had assigned this to the asset-assumption work (§G).
+- **Settings, asset return and volatility: corrected in the supplement (Option A, approved 2026-12-25).** These cells were browser number fields that stored every keystroke, moved to the nearest limit. With 8% saved, `1e9` stored 30% and `1e` removed the override, both without a message. A volatility typed as `0.1` was stored as 0.11%. They now use the shared control with the same ranges, units and defaults (CALCULATION_SPEC §8.1.1).
+- **Open, needs an owner decision: "Reset to defaults" (Settings, Data).** Its description lists only assumptions, but it also returns units, number format, currency symbol and reduced motion to their defaults. Recommended: reset only what the description lists. The alternative is to add the display settings to the description. Not changed.
 
 ### Phase 7: Visual redesign
 
@@ -476,6 +477,14 @@ Recorded after the D14 hierarchy pass and its corrective pass (ACCOUNTING_LAB_SP
 - **Stat card layout** (found in Phase 4A, still open): an open explanation in the narrow 5th-percentile card makes the cards beside it tall.
 - **Explanations.** The finance review of the educational wording (EDUCATIONAL_CONTENT_SPEC §10) is still outstanding.
 
+#### Phase 7 backlog: figures that move while a number is typed (Phase 6C.2A.1)
+
+Recorded at the owner's request; no preview behaviour was changed.
+
+- Each valid keystroke is previewed, so the figures that depend on a field pass through values nobody intended. Typing 12 for a return shows results for 1% first. Typing 1,250 over 40 shows results for 1, then for 40, then for 1,250.
+- The stored value is right once the edit ends. The issue is what a student sees on the way.
+- Decide the interaction in the redesign: for example, whether a result is marked as a preview, or updates only when the entry is finished. Keep the editing contract (CALCULATION_SPEC §8.1.1), and do not use a timing delay to decide financial correctness.
+
 #### Financial Motion (approved design concept, not implemented)
 
 Recorded in Phase 5D for Phase 7. It applies across modules (PRODUCT_SPEC §5.1):
@@ -504,7 +513,7 @@ Issues found while doing a phase, outside that phase's scope. Each item names th
 
 **Found in Phase 3C (input parsing, units and dates):**
 - **Cross-format paste confirmation (§8.1):** needs approval. In `eu` mode, pasting a US-formatted "331,839" reads as 331.839, as that format defines.
-- **Settings, asset return and volatility overrides:** still `type="number"` inputs. Empty correctly falls back to the built-in value. A non-numeric value (unreachable through a browser's number input) would clamp to the minimum. Move them to `NumericInput` with the asset-assumption work (MonteVue phase).
+- **Settings, asset return and volatility overrides:** done in the Phase 6C.2A.1 supplement.
 - **Retirement years:** fractional years are accepted, as before. Whether the engine should require whole years belongs to the retirement correction (M10).
 - **Export `ageDays` and the frozen `priceNote`** ("price is N days old" in `mapCompany`): both are ignored by the UI since Phase 3C. Drop them from the export when the schema next changes (pipeline phase).
 - **Large figures in millions or thousands:** Valuation and LBO tables show every digit ("$1,293,763M"). These values are correct, so this is a readability item for the visual redesign (Phase 7).

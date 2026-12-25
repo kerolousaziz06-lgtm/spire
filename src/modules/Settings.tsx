@@ -9,13 +9,15 @@
 // Changes apply immediately. There is no Save button, because watching a
 // number move as you change the assumption behind it is the whole point.
 // ============================================================
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { Card } from '../components/Card';
 import { ASSETS, statsFor } from '../lib/assets';
-import { fmtPct } from '../lib/format';
+import { NumericInput } from '../components/NumericInput';
+import { fmtPct, numberFormat } from '../lib/format';
+import { fractionBetween, type Validator } from '../lib/numberInput';
 import {
   BOUNDS, PATH_CHOICES, DISTRIBUTION_NOTE, REBALANCING_LABEL,
-  clamp, type Assumptions, type DisplaySettings, type Settings, type Rebalancing,
+  clamp, withAssetOverride, type Assumptions, type DisplaySettings, type Settings, type Rebalancing,
   type Units, type NumberFormat, INFLATION_NOTE } from '../lib/settings';
 import './Settings.css';
 
@@ -185,29 +187,37 @@ function AssumptionsSection({ assumptions, setA }:
 
 // ---- Assets ----------------------------------------------------------
 
+/** A percentage in the chosen number format, so an example can be typed back as shown. */
+const pctText = (fraction: number, decimals: number) => {
+  const text = fmtPct(fraction, decimals);
+  return numberFormat() === 'eu' ? text.replace('.', ',') : text;
+};
+const within = (key: 'expReturn' | 'volatility', minDecimals: number): Validator => (v) =>
+  fractionBetween(BOUNDS[key].min, BOUNDS[key].max)(v) &&
+    `Must be between ${pctText(BOUNDS[key].min, minDecimals)} and ${pctText(BOUNDS[key].max, 0)}.`;
+const ASSET_CELLS = [
+  { key: 'expReturn', label: 'Expected return', validate: within('expReturn', 0) },
+  { key: 'volatility', label: 'Volatility', validate: within('volatility', 1) },
+] as const;
+
 function AssetsSection({ assumptions, setA }:
   { assumptions: Assumptions; setA: (p: Partial<Assumptions>) => void }) {
 
-  const setOverride = (id: string, key: 'expReturn' | 'volatility', raw: string) => {
-    const next = { ...assumptions.assetOverrides };
-    const trimmed = raw.trim();
-    if (trimmed === '') {
-      // Cleared: fall back to the built-in value rather than storing 0.
-      const entry = { ...next[id] };
-      delete entry[key];
-      if (Object.keys(entry).length === 0) delete next[id];
-      else next[id] = entry;
-    } else {
-      const v = clamp(Number(trimmed) / 100, BOUNDS[key]);
-      next[id] = { ...next[id], [key]: v };
-    }
-    setA({ assetOverrides: next });
-  };
-
+  // Editing is NumericInput's (CALCULATION_SPEC §8.1.1). A refused entry is explained in a row of its own under the
+  // asset: the cells are too narrow for a sentence, and the asset's row must not move under the pointer.
+  const [messages, setMessages] = useState<Record<string, string>>({});
+  const setMessage = (cell: string, m: string | null) =>
+    setMessages((all) => {
+      if ((all[cell] ?? null) === m) return all;
+      const { [cell]: _, ...rest } = all;
+      return m ? { ...rest, [cell]: m } : rest;
+    });
+  // Counts each asset's resets: one ends any edit still open on that row.
+  const [resets, setResets] = useState<Record<string, number>>({});
   const resetRow = (id: string) => {
-    const next = { ...assumptions.assetOverrides };
-    delete next[id];
-    setA({ assetOverrides: next });
+    const { [id]: _, ...rest } = assumptions.assetOverrides;
+    setResets((n) => ({ ...n, [id]: (n[id] ?? 0) + 1 }));
+    setA({ assetOverrides: rest });
   };
 
   return (
@@ -231,40 +241,57 @@ function AssetsSection({ assumptions, setA }:
               const o = assumptions.assetOverrides[a.id];
               const live = statsFor(a, assumptions.assetOverrides);
               const edited = !!o;
+              const refused = ASSET_CELLS.filter((c) => messages[`${a.id}.${c.key}`]);
               return (
-                <tr key={a.id} className={edited ? 'is-edited' : ''}>
-                  <td>
-                    <span className="set-swatch" style={{ background: a.color }} />
-                    {a.name}
-                  </td>
-                  <td className="num">
-                    <input
-                      className="set-cell tabular" type="number" step="0.1"
-                      value={o?.expReturn !== undefined ? +(o.expReturn * 100).toFixed(2) : ''}
-                      placeholder={(a.expReturn * 100).toFixed(1)}
-                      onChange={(e) => setOverride(a.id, 'expReturn', e.target.value)}
-                      aria-label={`${a.name} expected return, percent`}
-                    />
-                  </td>
-                  <td className="num">
-                    <input
-                      className="set-cell tabular" type="number" step="0.1"
-                      value={o?.volatility !== undefined ? +(o.volatility * 100).toFixed(2) : ''}
-                      placeholder={(a.volatility * 100).toFixed(1)}
-                      onChange={(e) => setOverride(a.id, 'volatility', e.target.value)}
-                      aria-label={`${a.name} volatility, percent`}
-                    />
-                  </td>
-                  <td className="num">
-                    {edited && (
-                      <button className="set-rowreset" onClick={() => resetRow(a.id)}
-                        title={`Restore ${fmtPct(a.expReturn)} / ${fmtPct(a.volatility)}`}>
-                        reset
-                      </button>
-                    )}
-                    {!edited && <span className="set-rowhint tabular">{fmtPct(live.expReturn)}</span>}
-                  </td>
-                </tr>
+                <Fragment key={a.id}>
+                  <tr className={`${edited ? 'is-edited' : ''} ${refused.length ? 'has-message' : ''}`}>
+                    <td>
+                      <span className="set-swatch" style={{ background: a.color }} />
+                      {a.name}
+                    </td>
+                    {ASSET_CELLS.map(({ key, label, validate }) => {
+                      const cell = `${a.id}.${key}`;
+                      return (
+                        <td className="num" key={key}>
+                          {/* Cleared: the built-in value applies, rather than 0. */}
+                          <NumericInput
+                            className="set-cell tabular" percent allowEmpty validate={validate}
+                            value={o?.[key] ?? null}
+                            onCommit={(v) => setA({ assetOverrides: withAssetOverride(assumptions.assetOverrides, a.id, key, v) })}
+                            onMessage={(m) => setMessage(cell, m)}
+                            recordId={resets[a.id] ?? 0}
+                            emptyMeans={`the built-in ${pctText(a[key], 1)}`}
+                            placeholder={pctText(a[key], 1).slice(0, -1)}
+                            ariaLabel={`${a.name} ${label.toLowerCase()}, percent`}
+                            ariaDescribedBy={messages[cell] ? `set-msg-${cell}` : undefined}
+                          />
+                        </td>
+                      );
+                    })}
+                    <td className="num">
+                      {/* The press does not take focus from a cell being edited: leaving it can add or lengthen a message
+                          above this button and move it away before the click lands. */}
+                      {edited && (
+                        <button className="set-rowreset" onMouseDown={(e) => e.preventDefault()} onClick={() => resetRow(a.id)}
+                          title={`Restore ${fmtPct(a.expReturn)} / ${fmtPct(a.volatility)}`}>
+                          reset
+                        </button>
+                      )}
+                      {!edited && <span className="set-rowhint tabular">{fmtPct(live.expReturn)}</span>}
+                    </td>
+                  </tr>
+                  {refused.length > 0 && (
+                    <tr className="set-message-row">
+                      <td colSpan={4}>
+                        {refused.map(({ key, label }) => (
+                          <span className="num-input-msg" key={key} id={`set-msg-${a.id}.${key}`} role="alert">
+                            {label}: {messages[`${a.id}.${key}`]}
+                          </span>
+                        ))}
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
               );
             })}
           </tbody>

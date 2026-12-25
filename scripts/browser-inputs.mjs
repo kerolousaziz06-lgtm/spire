@@ -24,7 +24,7 @@ import { join } from 'node:path';
 const ARTIFACTS = process.env.ARTIFACT_DIR ?? 'browser-artifacts';
 const DIST = process.env.DIST ?? 'dist';
 /** A run with fewer checks than this did not cover the contract. */
-const MIN_CHECKS = 135;
+const MIN_CHECKS = 203;
 let server = null;
 let BASE = process.argv[2];
 if (!BASE) {
@@ -600,6 +600,156 @@ try {
     const was = await sv();
     await enter(el, '99');
     same('an experiment assumption: 99% is refused and the earlier value stays, not 9%', await sv(), was);
+  });
+
+  // ---- Settings: asset return and volatility (Phase 6C.2A.1 supplement). Any input type, so the same checks run on the build before it.
+  const RET = 'S&P 500 (US Large Cap) expected return', VOL = 'S&P 500 (US Large Cap) volatility';
+  const cell = async (label) => {
+    const el = await page.evaluateHandle((l) => [...document.querySelectorAll('.set-table input')].find((e) => (e.getAttribute('aria-label') ?? '').startsWith(l)) ?? null, label);
+    if (!el.asElement()) throw new Error(`no cell "${label}"`);
+    return el.asElement();
+  };
+  /** The saved overrides, in a fixed key order: the order they were entered in means nothing. */
+  const ordered = (o) => Object.fromEntries(Object.keys(o).sort().map((k) => [k, typeof o[k] === 'object' ? ordered(o[k]) : o[k]]));
+  const overrides = async () => ordered((await store('spire:settings'))?.assumptions.assetOverrides ?? {});
+  const sp = async () => (await overrides()).us_stocks ?? null;
+  const openAssets = async () => { await open('Settings'); await clickButton('Assets', '.set-rail'); };
+  /** Select what the cell shows, then type (or paste) over it. */
+  const put = async (label, s, end = 'Tab', how = type) => {
+    const el = await cell(label);
+    await el.focus(); await el.evaluate((e) => e.select()); await how(s); await settle();
+    if (end) await press(end);
+    return el;
+  };
+  const rowReset = (name) => page.evaluateHandle((n) => [...document.querySelectorAll('.set-table tr')].find((r) => r.textContent.includes(n))?.querySelector('.set-rowreset') ?? null, name);
+  /** Everything MonteVue shows from these assumptions: simulation, risk, frontier, retirement; and the Ledger's projection. */
+  const downstream = async () => {
+    await open('MonteVue'); await page.waitForSelector('.risk-value');
+    const a = await page.$eval('#root', (e) => e.textContent + [...e.querySelectorAll('svg path')].map((x) => x.getAttribute('d')).join('|'));
+    await open('Ledger');
+    return `${a}\n${await page.$eval('#root', (e) => e.textContent)}`;
+  };
+
+  await group('Settings: a refused return keeps the saved one', async () => {
+    await openAssets();
+    await put(RET, '8');
+    same('a return of 8% is stored', await sp(), { expReturn: 0.08 });
+    const at8 = await downstream();
+    await openAssets();
+    let el = await put(RET, '1e9');
+    same('1e9 over a saved 8%: 8% stays, not the 30% maximum', await sp(), { expReturn: 0.08 });
+    same('…and the cell shows 8', await shown(el), '8');
+    check('…with the reason and the value in use', /Couldn't read this number.*Still using 8\./.test(await message(el)) && await invalid(el), await message(el));
+    check('…every simulation, risk, frontier, retirement and Ledger figure is as it was', (await downstream()) === at8);
+    await openAssets();
+    el = await put(RET, '1e');
+    same('1e over a saved 8%: the override is not deleted', [await sp(), await shown(await cell(RET))], [{ expReturn: 0.08 }, '8']);
+    check('…with a message', /Still using 8\./.test(await message(el)), await message(el));
+    check('…and every downstream figure is as it was', (await downstream()) === at8);
+    await reload('Settings'); await clickButton('Assets', '.set-rail');
+    same('…and 8% is what a reload brings back', [await sp(), await shown(await cell(RET))], [{ expReturn: 0.08 }, '8']);
+    await put(RET, '9');
+    check('(a valid 9% does change the downstream figures, so the comparison can fail)', (await downstream()) !== at8);
+    await openAssets(); await put(RET, '8');
+    for (const t of ['-', '.', '1.2.3', '8x', '7,5', '$8']) {
+      await put(RET, t);
+      same(`“${t}” over 8%: 8% stays`, await sp(), { expReturn: 0.08 });
+    }
+    await put(RET, '1e', null);
+    await page.reload({ waitUntil: 'networkidle0' });
+    same('a reload with “1e” still on screen keeps 8%', await sp(), { expReturn: 0.08 });
+    await openAssets();
+  });
+
+  await group('Settings: ranges, zero and volatility', async () => {
+    await openAssets();
+    for (const [t, v] of [['-20', -0.2], ['30', 0.3], ['0', 0], ['7.5', 0.075], ['6.25%', 0.0625], ['-3', -0.03]]) {
+      await put(RET, t);
+      same(`return ${t} is accepted`, (await sp()).expReturn, v);
+    }
+    await put(RET, '0');
+    same('an entered 0% return is an override, not a blank', [await sp(), await shown(await cell(RET))], [{ expReturn: 0 }, '0']);
+    await put(RET, '8');
+    for (const t of ['30.1', '-20.1', '31', '150', '-25']) {
+      const el = await put(RET, t);
+      same(`return ${t} is refused and 8% stays, not the nearest limit`, await sp(), { expReturn: 0.08 });
+      check('…naming the range', (await message(el)).includes('Must be between -20% and 30%. Still using 8.'), await message(el));
+    }
+    for (const [t, v] of [['0.1', 0.001], ['100', 1], ['0.05', 1], ['0', 1], ['-5', 1], ['100.1', 1], ['12.5', 0.125], ['1e1', 0.125], ['12.5.1', 0.125], ['250', 0.125]]) {
+      await put(VOL, t);
+      same(`volatility ${t}: ${v * 100}% is stored`, await sp(), { expReturn: 0.08, volatility: v });
+    }
+    const vol = await put(VOL, '0');
+    check('a volatility of 0 is refused with the range', (await message(vol)).includes('Must be between 0.1% and 100%. Still using 12.5.'), await message(vol));
+    const cash = await put('Cash (Checking) volatility', '0');
+    check('a refused entry in a blank cell names the built-in value it still uses', (await message(cash)).includes('Still using the built-in 0.0%.'), await message(cash));
+    same('…and stores nothing for that asset', (await overrides()).cash ?? null, null);
+  });
+
+  await group('Settings: clearing and restoring', async () => {
+    await openAssets();
+    await put(RET, '8'); await put(VOL, '12.5');
+    let el = await cell(RET);
+    await el.focus(); await el.evaluate((e) => e.select()); await page.keyboard.press('Backspace'); await press('Tab');
+    same('clearing the return and leaving removes that override only', await sp(), { volatility: 0.125 });
+    same('…the cell is blank over the built-in 7.0, with no complaint', [await shown(el), await el.evaluate((e) => e.placeholder), await invalid(el)], ['', '7.0', false]);
+    await put(RET, '8');
+    el = await cell(RET);
+    await el.focus(); await el.evaluate((e) => e.select()); await page.keyboard.press('Backspace'); await type('1e'); await press('Tab');
+    same('clearing and then leaving “1e” is not a clearing: 8% stays', await sp(), { expReturn: 0.08, volatility: 0.125 });
+    el = await cell(RET);
+    await el.focus(); await el.evaluate((e) => e.select()); await page.keyboard.press('Backspace'); await press('Escape');
+    same('clearing and then Escape brings 8% back', await sp(), { expReturn: 0.08, volatility: 0.125 });
+    await press('Escape');
+    // A real click on Reset while another row holds an unfinished entry: the message must not move the button away.
+    await put('Nasdaq 100 (QQQ) expected return', '9');
+    await put(RET, '-', null);
+    const nq = (await rowReset('Nasdaq 100')).asElement(); await nq.click(); await settle();
+    same('Reset on one row works on the first click during an edit on another, and touches only its own row', await overrides(), { us_stocks: { expReturn: 0.08, volatility: 0.125 } });
+    await press('Tab');
+    await put(RET, '1e9', null);
+    await (await rowReset('S&P 500')).asElement().click(); await settle();
+    same('Reset on the row being edited restores the built-in values', await overrides(), {});
+    el = await cell(RET);
+    same('…and drops the refused draft and its message', [await shown(el), await invalid(el)], ['', false]);
+    await press('Tab');
+    same('…leaving the cell does not bring anything back', await overrides(), {});
+    await put(RET, '8'); await put(VOL, '20');
+    await clickButton('Data', '.set-rail'); await clickButton('Reset to defaults');
+    same('Reset to defaults removes every override', await overrides(), {});
+    await clickButton('Assets', '.set-rail');
+    same('…and the cells are blank', [await shown(await cell(RET)), await shown(await cell(VOL))], ['', '']);
+  });
+
+  await group('Settings: keys, pasting, rapid replacement and formats', async () => {
+    await openAssets();
+    await put(RET, '8');
+    const el = await put(RET, '9', 'Enter');
+    same('Enter commits a valid 9%', [await sp(), await focused(el)], [{ expReturn: 0.09 }, false]);
+    await put(RET, '9e', 'Enter');
+    same('Enter refuses 9e and keeps 9%', await sp(), { expReturn: 0.09 });
+    await put(RET, '12', null); await press('Escape');
+    same('Escape after a valid 12 restores 9% and stays in the cell', [await sp(), await shown(el), await focused(el)], [{ expReturn: 0.09 }, '9', true]);
+    await press('Tab');
+    const n = await writes('spire:settings');
+    await put(RET, '1e9', 'Tab', paste);
+    same('a pasted 1e9 is refused without a single write', [await sp(), (await writes('spire:settings')) - n], [{ expReturn: 0.09 }, 0]);
+    await put(RET, '11.5%', 'Tab', paste);
+    same('a pasted 11.5% is stored', await sp(), { expReturn: 0.115 });
+    for (const t of ['10', '1e9', '6', '45', '7.25', '7.25.']) await put(RET, t);
+    same('ten, refused, six, refused, 7.25, refused: 7.25% remains', [await sp(), await shown(el)], [{ expReturn: 0.0725 }, '7.25']);
+    await clickButton('Display', '.set-rail'); await page.evaluate(() => [...document.querySelectorAll('.set-choice')].find((b) => /1\.234/.test(b.textContent)).click()); await settle();
+    await clickButton('Assets', '.set-rail');
+    const eu = await cell(RET);
+    same('European format: 7,25 is shown, over a 15,5 placeholder for volatility', [await shown(eu), await (await cell(VOL)).evaluate((e) => e.placeholder)], ['7,25', '15,5']);
+    await put(RET, '8,5');
+    same('8,5 is 8.5%', await sp(), { expReturn: 0.085 });
+    await put(RET, '9.5');
+    same('9.5 is refused in that format and 8,5 stays', [await sp(), await shown(eu)], [{ expReturn: 0.085 }, '8,5']);
+    check('…with the European example', (await message(eu)).includes('7,5 format') && (await message(eu)).includes('Still using 8,5.'), await message(eu));
+    const v = await put(VOL, '0,05');
+    check('…and a range written the same way', (await message(v)).includes('Must be between 0,1% and 100%.'), await message(v));
+    await clickButton('Data', '.set-rail'); await clickButton('Reset to defaults');
   });
 
   await group('European number format', async () => {

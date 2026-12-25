@@ -12,6 +12,7 @@
 //   P  number parsing (CALCULATION_SPEC §8.1, T-V1), both number formats
 //   E  empty versus zero, partial entries, field rules, percentages
 //   X  the editing contract, keystroke by keystroke (X-01, §8.1.1)
+//   S  Settings asset overrides: refusal, ranges, clearing, engines unchanged
 //   F  formatters and unit labels (T-A1, T-V16)
 //   U  unit conversion and economic value (§8.2)
 //   M  M&A monetary scale
@@ -21,7 +22,11 @@ import { readFileSync } from 'node:fs';
 import { createHarness, EXIT_ABORTED } from './verify/harness';
 import { decide, editString, resolveEdit, type EditBaseline, fractionBetween, nonNegative, parseFinal, parseNumber, positive, anySign } from '../src/lib/numberInput';
 import { fieldUnitLabel, fmtPerShare, fmtStatement, moneyUnitLabel, setDisplaySettings, editValue } from '../src/lib/format';
-import { DEFAULT_DISPLAY, type DisplaySettings, type Units } from '../src/lib/settings';
+import { BOUNDS, DEFAULT_ASSUMPTIONS, DEFAULT_DISPLAY, withAssetOverride, type DisplaySettings, type Units } from '../src/lib/settings';
+import { ASSETS, statsFor, type AssetOverrides, type Holding } from '../src/lib/assets';
+import { runSimulation } from '../src/lib/montecarlo';
+import { computeRiskProfile } from '../src/lib/risk';
+import { DEFAULT_PLAN, projectPlan } from '../src/lib/retirement';
 import { convertCompanyInput, convertMnaState, convertUnits } from '../src/lib/units';
 import { dupont, SAMPLE_INPUT, SAMPLE_UNITS, type CompanyInput } from '../src/lib/analysis';
 import { runMna, type MnaCompany, type MnaDeal } from '../src/lib/mna';
@@ -30,7 +35,7 @@ import { ageOf, daysBetween, describeAge, isoOf, localToday, parseIsoDate, PRICE
 import { reviveFetched, scaleToDisplayUnits } from '../src/lib/tickerFetch';
 import { latestPriceDate } from '../src/lib/screenerData';
 
-const MIN_ASSERTIONS = 200;
+const MIN_ASSERTIONS = 226;
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
 const say = (name: string, ok: boolean) => console.log(`  ${h.check(name, ok)}  ${name}`);
@@ -160,6 +165,49 @@ console.log('X. the editing contract');
   };
   go('');
   say(`${tried.toLocaleString('en-US')} short entries: the model never holds anything but the finished value or the baseline, and every refusal has a reason`, bad === 0 && tried === 44440);
+}
+
+// ---- S. Settings asset overrides ---------------------------------------
+h.section('S. Settings asset overrides (X-01 supplement)');
+console.log('S. Settings asset overrides');
+{
+  type Key = 'expReturn' | 'volatility';
+  const eq = (name: string, got: unknown, want: unknown) => say(`${name} (${JSON.stringify(got)})`, JSON.stringify(got) === JSON.stringify(want));
+  /** Type into the cell one key at a time, as Settings does, and return the overrides after leaving it. */
+  const edit = (from: AssetOverrides, key: Key, text: string, format: 'us' | 'eu' = 'us') => {
+    const value = from.us_stocks?.[key] ?? null;
+    const b: EditBaseline = { value, text: value === null ? '' : editString(value * 100, format) };
+    const o = { percent: true, allowEmpty: true, format, validate: fractionBetween(BOUNDS[key].min, BOUNDS[key].max) };
+    let now = from;
+    for (let i = text === '' ? 0 : 1; i <= text.length; i++) now = withAssetOverride(now, 'us_stocks', key, resolveEdit(text.slice(0, i), b, o).value);
+    return withAssetOverride(now, 'us_stocks', key, resolveEdit(text, b, { ...o, final: true }).value);
+  };
+  const saved: AssetOverrides = { us_stocks: { expReturn: 0.08, volatility: 0.16 }, gold: { expReturn: 0.05 } };
+  const frozen = JSON.stringify(saved);
+  eq('the approved ranges are unchanged', [BOUNDS.expReturn, BOUNDS.volatility], [{ min: -0.2, max: 0.3 }, { min: 0.001, max: 1 }]);
+  for (const t of ['1e9', '1e', '-', '30.01', '-20.01', '150', '7,5']) eq(`return “${t}” over 8%: every override as saved`, edit(saved, 'expReturn', t), saved);
+  for (const t of ['0', '0.09', '100.01', '-1', '1e1', '.']) eq(`volatility “${t}” over 16%: every override as saved`, edit(saved, 'volatility', t), saved);
+  const ends = (key: Key, texts: string[]) => texts.map((t) => edit(saved, key, t).us_stocks?.[key]);
+  eq('return: both limits, zero and a negative are accepted', ends('expReturn', ['-20', '30', '0', '-3.5']), [-0.2, 0.3, 0, -0.035]);
+  eq('volatility: both limits and a value between', ends('volatility', ['0.1', '100', '22.5%']), [0.001, 1, 0.225]);
+  eq('eu: 8,5 is 8.5%; 8.5 is refused', [edit(saved, 'expReturn', '8,5', 'eu').us_stocks?.expReturn, edit(saved, 'expReturn', '8.5', 'eu').us_stocks?.expReturn], [0.085, 0.08]);
+  eq('clearing removes that override and no other', edit(saved, 'expReturn', ''), { us_stocks: { volatility: 0.16 }, gold: { expReturn: 0.05 } });
+  eq('clearing the last override of an asset removes its entry', withAssetOverride({ us_stocks: { expReturn: 0.08 } }, 'us_stocks', 'expReturn', null), {});
+  eq('a refused entry in a blank cell adds nothing', edit({}, 'expReturn', '1e9'), {});
+  eq('a cleared asset runs on its built-in figures', statsFor(ASSETS[0], withAssetOverride({ us_stocks: { expReturn: 0.08 } }, 'us_stocks', 'expReturn', null)), { expReturn: 0.07, volatility: 0.155 });
+  say('the saved overrides object is never changed in place', JSON.stringify(saved) === frozen);
+  // The engines, on the overrides left by a refused edit.
+  const holdings: Holding[] = [{ assetId: 'us_stocks', dollars: 60000 }, { assetId: 'gold', dollars: 40000 }];
+  const outputs = (assetOverrides: AssetOverrides) => {
+    const assumptions = { ...DEFAULT_ASSUMPTIONS, assetOverrides };
+    return [runSimulation({ holdings, years: 10, numPaths: 500, seed: 7, assumptions }), computeRiskProfile(holdings, assumptions),
+      projectPlan(holdings, assumptions, DEFAULT_PLAN, { portfolioTotal: 100000, annualSavings: 10000, annualExpenses: 40000 }, { seed: 7, numPaths: 500 })].map((x) => JSON.stringify(x));
+  };
+  const before = outputs(saved), refused = outputs(edit(edit(saved, 'expReturn', '1e9'), 'volatility', '0')), valid = outputs(edit(saved, 'expReturn', '9'));
+  ['simulation', 'risk metrics', 'retirement projection'].forEach((name, i) =>
+    say(`${name}: identical after refused edits, and different after a valid one`, before[i] === refused[i] && before[i] !== valid[i]));
+  const src = ['Settings', 'Vantage', 'Mna', 'StressTest'].map((f) => readFileSync(`src/modules/${f}.tsx`, 'utf8')).join('');
+  say('no module uses a browser number field, which reports a mistyped number as empty', !/type="number"/.test(src));
 }
 
 // ---- F. formatters ----------------------------------------------------

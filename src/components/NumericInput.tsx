@@ -30,6 +30,8 @@ type Props = {
   /** Empty means "no value" (committed as null). Otherwise empty keeps
    *  the last value and asks for one. */
   allowEmpty?: boolean;
+  /** What is in use while the field is empty, for the message ("Still using …"). */
+  emptyMeans?: string;
   /** Stored as a decimal, shown and typed as a percentage. */
   percent?: boolean;
   validate?: Validator;
@@ -52,7 +54,7 @@ type Props = {
 };
 
 export function NumericInput({
-  value, onCommit, allowEmpty = false, percent = false, validate, format, onMessage, onEditStart, recordId,
+  value, onCommit, allowEmpty = false, emptyMeans = 'no value', percent = false, validate, format, onMessage, onEditStart, recordId,
   className, placeholder, ariaLabel, ariaDescribedBy, inputMode = 'decimal',
 }: Props) {
   const [draft, setDraft] = useState<string | null>(null);
@@ -102,7 +104,7 @@ export function NumericInput({
   function finish(): boolean {
     if (draft === null || !baseline.current) return true;
     const r = resolveInput(draft, baseline.current, { percent, allowEmpty, validate, final: true });
-    if (r.message) setMessage(`${r.message} Still using ${r.value === null ? 'no value' : shown(r.value)}.`);
+    if (r.message) setMessage(`${r.message} Still using ${r.value === null ? emptyMeans : shown(r.value)}.`);
     return r.state === 'valid';
   }
 

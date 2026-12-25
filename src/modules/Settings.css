@@ -80,6 +80,11 @@
 .set-table tbody tr.is-active td { color: var(--text-primary); background: var(--accent-dim); }
 .set-table tbody tr.is-edited td { color: var(--text-primary); }
 
+/* A refused entry, under the row it belongs to. */
+.set-table tr.has-message td { border-bottom-color: transparent; }
+.set-table .set-message-row td { padding-top: 0; }
+.set-message-row .num-input-msg { margin-top: 0; font-size: var(--fs-sm); }
+
 .set-swatch {
   display: inline-block; width: 8px; height: 8px; border-radius: 50%;
   margin-right: var(--s2); vertical-align: middle;
