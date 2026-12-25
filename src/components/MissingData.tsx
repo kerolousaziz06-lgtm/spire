@@ -13,16 +13,19 @@ type Props = {
   /** What could not be produced, e.g. "the DCF valuation". */
   what: string;
   fields: CompanyField[];
+  /** The figures are present but fail a check, so asking for them again would be wrong. */
+  conflict?: boolean;
 };
 
-export function MissingData({ what, fields }: Props) {
+export function MissingData({ what, fields, conflict = false }: Props) {
   if (fields.length === 0) return null;
   return (
     <div className="missing" role="status">
-      <div className="missing-title">Not enough data for {what}</div>
+      <div className="missing-title">{conflict ? `${what.charAt(0).toUpperCase()}${what.slice(1)} is withheld` : `Not enough data for ${what}`}</div>
       <p className="missing-body">
-        Enter {fields.length === 1 ? 'this figure' : 'these figures'} in the sidebar and it will
-        appear. Nothing is estimated on your behalf.
+        {conflict
+          ? 'These figures are present, but a check on them does not reconcile (see above), so a verdict built on them could mislead. Nothing is adjusted on your behalf.'
+          : `Enter ${fields.length === 1 ? 'this figure' : 'these figures'} in the sidebar and it will appear. Nothing is estimated on your behalf.`}
       </p>
       <ul className="missing-list">
         {fields.map((f) => (

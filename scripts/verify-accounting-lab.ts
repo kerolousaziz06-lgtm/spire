@@ -74,7 +74,7 @@ import { AnalysisWorkspace } from '../src/components/accounting/AnalysisWorkspac
 import { NEGATIVE_EQUITY_REASON } from '../src/lib/analysis';
 import {
   ANALYSIS_BANNED, BRIDGES, COMPARISON_NOTE, DECOMPOSITION_NOTE, EXCLUDED_METRICS, FIGURES, IDENTITY_NOTE, PERIOD_NOTE, RATIOS,
-  attributeFigure, bridge, decompose, experimentColumnsComparison, findings, identityAt, labCompanyInput, labMetrics, ratioSpec, reportAt,
+  attributeFigure, bridge, cashGap, decompose, experimentColumnsComparison, findings, identityAt, labCompanyInput, labMetrics, ratioSpec, reportAt,
   scenarioComparison, sequentialRatio, splitRatio, validRange, type Comparison, type Finding, type LabMetric,
 } from '../src/lib/accountingLab';
 
@@ -84,7 +84,7 @@ import {
 // D14 corrective pass: + 2 (the journal entry is shown by default; three summaries; the two disclosures), 345 in all.
 // 5E.4A: + section T accounting experiments (72), 417 in all. Was 345.
 // 5E.4B: + section U financial analysis (66), 483 in all. Was 417.
-const MIN_ASSERTIONS = 483;
+const MIN_ASSERTIONS = 493;
 const LAB_LEGACY_DIGEST = 'dc2e8ee2f67a8d7bb3bfaabbb495ceefd6fbb1c56e6f4966ceb068b6f8088fc9';
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
@@ -2094,13 +2094,49 @@ h.section('U  financial analysis (5E.4B)');
     !!fD && fD.parts[0].text === 'Dividends of $5,000.00 exceeded net income of $0.00; retained earnings fell $5,000.00.' && !ids(fB).includes('dividendsOverIncome'));
   say('borrowing with no operating cash flow (0) is not called “financing above operations”: there is nothing to compare with',
     !ids(fx(add(SIMPLE_DOCUMENT, 'borrow', { amount: 10000, classification: 'noncurrent', annualRate: 0.05 }))).includes('financingOverOperations'));
+  // A-01: the gap between net income and operating cash flow, by kind of reconciling item (Phase 6C.2A.2).
+  const lantern = BUSINESS_TEMPLATES.find((t) => t.id === 'lanternBooks')!.document;
+  const gapOf = (doc: LabDocument) => { const run = runOf(doc); return cashGap({ a: reportAt(run, 0), b: reportAt(run, doc.transactions.length) }); };
+  const kindsOf = (g: ReturnType<typeof cashGap>) => json(g.groups.map((x) => [x.kind, x.amount]));
+  const reading = (doc: LabDocument) => fx(doc).find((f) => f.id === 'profitWithoutCash')?.parts.map((p) => p.text).join(' ') ?? '';
+  let sold = add(lantern, 'disposeAsset', { assetId: 'Shop fittings', proceeds: 40000 });
+  sold = add(sold, 'payOperatingExpense', { amount: 5000 });
+  const gSold = gapOf(sold), rSold = reading(sold);
+  say('Lantern Books sells its fittings for 40,000 and pays 5,000 of costs: net income 17,000, operating cash −5,000, all of the gap the 22,000 gain',
+    gSold.netIncome === usd(17000) && gSold.operatingCash === usd(-5000) && kindsOf(gSold) === json([['disposal', usd(-22000)]]) && gSold.main === 'disposal');
+  say('…the observation says so: the gain is in net income, the sale’s cash is in investing, and this is not called timing', /gain of \$22,000\.00/i.test(rSold) && /investing/.test(rSold) && /not a timing difference/.test(rSold) && !/timing, not the profit|customers and suppliers/.test(rSold), rSold);
+  const gP = gapOf(p1);
+  say('goods sold on credit: all of the gap is working capital, and here it is described as timing', kindsOf(gP) === json([['workingCapital', usd(-10000)]]) && gP.main === 'workingCapital' && /recorded in a different period from the cash/.test(reading(p1)), reading(p1));
+  let even = add(lantern, 'disposeAsset', { assetId: 'Shop fittings', proceeds: 40000 });
+  even = add(even, 'purchaseInventory', { units: 1000, cost: 22000, payment: 'cash' });
+  const gEven = gapOf(even);
+  say('a 22,000 gain and 22,000 of stock bought: neither is more than half, so no main driver is named', gEven.main === null && gEven.lowering === usd(44000) && /no single kind of item/i.test(reading(even)) && !/Most of/.test(reading(even)), reading(even));
+  let mix = add(lantern, 'depreciate', { assetId: 'Shop fittings', months: 12 });
+  mix = add(mix, 'disposeAsset', { assetId: 'Shop fittings', proceeds: 40000 });
+  mix = add(mix, 'purchaseInventory', { units: 1000, cost: 30000, payment: 'cash' });
+  const gMix = gapOf(mix), rMix = reading(mix);
+  say('stock 30,000, a 25,000 gain and 3,000 of depreciation: working capital is 30,000 of the 55,000 that lowered cash; the depreciation add-back is named as an offset',
+    kindsOf(gMix) === json([['workingCapital', usd(-30000)], ['disposal', usd(-25000)], ['depreciationAmortization', usd(3000)]]) && gMix.main === 'workingCapital' && gMix.lowering === usd(55000) && gMix.raising === usd(3000)
+    && /\$30,000\.00 of the \$55,000\.00/.test(rMix) && /\$25,000\.00/.test(rMix) && /other way/.test(rMix) && /\$3,000\.00/.test(rMix), rMix);
+  let off = add(lantern, 'depreciate', { assetId: 'Shop fittings', months: 12 });
+  off = add(off, 'purchaseInventory', { units: 100, cost: 3000, payment: 'cash' });
+  const pcOff = fx(off).find((f) => f.id === 'profitAndCash')!.parts[1].text;
+  say('items that cancel exactly are reported as cancelling, not as absent', gapOf(off).gap === 0 && /cancel out/.test(pcOff) && /\$3,000\.00/.test(pcOff) && !/no noncash item/.test(pcOff), pcOff);
+  const lossSale = add(lantern, 'disposeAsset', { assetId: 'Shop fittings', proceeds: 10000 });
+  const nc = fx(lossSale).find((f) => f.id === 'noncashExpenses')!.parts.map((p) => p.text).join(' ');
+  say('a disposal loss (8,000) is not described as depreciation or as cost spread over use', kindsOf(gapOf(lossSale)) === json([['disposal', usd(8000)]]) && /loss of \$8,000\.00 on disposal/i.test(nc) && !/spread/.test(nc) && /investing/.test(nc), nc);
+  const imp = add(lantern, 'testImpairment', { assetId: 'Shop fittings', undiscountedCashFlows: 15000, fairValue: 14000 });
+  say('an impairment is a noncash item of its own, apart from depreciation', kindsOf(gapOf(imp)) === json([['otherNoncash', usd(4000)]]));
+  const whole = [TIER1, B, lantern, sold, mix, ...seeded];
+  say(`the kinds add up to operating cash flow less net income on the engine’s own figures (${whole.length} businesses)`, whole.every((doc) => { const g = gapOf(doc); const rep = runOf(doc).final.report; return g.groups.reduce((s, x) => s + x.amount, 0) === g.gap && g.gap === rep.cashFlow.operatingIndirect.total - rep.incomeStatement.netIncome - (reportAt(runOf(doc), 0).cashFlow.operatingIndirect.total - reportAt(runOf(doc), 0).incomeStatement.netIncome); }));
+  say('a main driver is named only where one kind is more than half of what lowered operating cash', whole.every((doc) => { const g = gapOf(doc); const top = Math.max(0, ...g.groups.filter((x) => x.amount < 0).map((x) => -x.amount)); return g.gap >= 0 || (g.main !== null) === (top * 2 > g.lowering); }));
   const adv = add(SIMPLE_DOCUMENT, 'receiveAdvance', { amount: 12000, coverageMonths: 12 });
   say('cash received in advance (12,000): a liability, operating cash up without profit', ids(fx(adv)).includes('cashAhead') && !ids(fB).includes('cashAhead'));
   say('a baseline equal to the current point gives no observation; the opening position of the sample business gives none either', fx(B, 5, 5).length === 0 && fx(SAMPLE_BUSINESS_DOCUMENT).length === 0);
   const fRange = fx(B, 5, 11);
   say('observations follow the chosen baseline: from #5 receivables fell, so “receivables rose” does not fire there', !ids(fRange).includes('receivablesRose') && ids(fB).includes('receivablesRose'));
   // Traceability and wording over every finding produced above and over the seeded businesses.
-  const every: Finding[] = [...fB, ...fP, ...fN, ...fx(ic), ...fx(dv), ...fx(adv), ...fRange, ...seeded.flatMap((d) => fx(d))];
+  const every: Finding[] = [...fB, ...fP, ...fN, ...fx(ic), ...fx(dv), ...fx(adv), ...fRange, ...[sold, even, mix, off, lossSale, imp].flatMap((d) => fx(d)), ...seeded.flatMap((d) => fx(d))];
   const amounts = (t: string) => [...t.matchAll(/\$([\d,]+\.\d\d)/g)].map((m) => Math.round(Number(m[1].replace(/,/g, '')) * 100));
   const untraced = every.filter((f) => f.parts.filter((p) => p.kind === 'observation').some((p) => amounts(p.text).some((x) => !f.cites.some((c) => Math.abs(c.value) === x)
     && !f.cites.some((c, i) => f.cites.some((e, j) => i !== j && Math.abs(c.value) + Math.abs(e.value) === x)))));

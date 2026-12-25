@@ -123,7 +123,7 @@ export function explainRoe(roe: Metric, roa: Metric, dp: DuPont | null): Context
   } else if (a > 0) {
     const added = r - a;
     const share = added / r;
-    parts.push({ kind: 'attribution', text: `Margin × turnover is the return on assets, ${roa.display}. Assets are ${mult(em)} equity, the rest financed by liabilities, which adds ${(added * 100).toFixed(1)} percentage points: ${fmtPct(share, 0)} of this ROE comes from the equity multiplier.` });
+    parts.push({ kind: 'attribution', text: `Margin × turnover is the return on assets, ${roa.display}. Assets are ${mult(em)} equity, the rest financed by liabilities or noncontrolling interests, which adds ${(added * 100).toFixed(1)} percentage points: ${fmtPct(share, 0)} of this ROE comes from the equity multiplier.` });
     parts.push({ kind: 'interpretation', text: share > 0.5
       ? 'Most of this ROE comes from the multiplier, which can indicate returns that depend on financing as much as on the business. Liabilities include more than borrowing, and a high multiplier can magnify losses as well as gains.'
       : 'Half or more of this ROE is the return on assets itself, which can indicate that the equity multiplier plays the smaller part.' });

@@ -22,7 +22,7 @@ import { readFileSync } from 'node:fs';
 import { createHarness, EXIT_ABORTED } from './verify/harness';
 import { decide, editString, resolveEdit, type EditBaseline, fractionBetween, nonNegative, parseFinal, parseNumber, positive, anySign } from '../src/lib/numberInput';
 import { fieldUnitLabel, fmtPerShare, fmtStatement, moneyUnitLabel, setDisplaySettings, editValue } from '../src/lib/format';
-import { BOUNDS, DEFAULT_ASSUMPTIONS, DEFAULT_DISPLAY, withAssetOverride, type DisplaySettings, type Units } from '../src/lib/settings';
+import { BOUNDS, DEFAULT_ASSUMPTIONS, DEFAULT_DISPLAY, resetAssumptions, withAssetOverride, type DisplaySettings, type Settings, type Units } from '../src/lib/settings';
 import { ASSETS, statsFor, type AssetOverrides, type Holding } from '../src/lib/assets';
 import { runSimulation } from '../src/lib/montecarlo';
 import { computeRiskProfile } from '../src/lib/risk';
@@ -35,7 +35,7 @@ import { ageOf, daysBetween, describeAge, isoOf, localToday, parseIsoDate, PRICE
 import { reviveFetched, scaleToDisplayUnits } from '../src/lib/tickerFetch';
 import { latestPriceDate } from '../src/lib/screenerData';
 
-const MIN_ASSERTIONS = 226;
+const MIN_ASSERTIONS = 233;
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
 const say = (name: string, ok: boolean) => console.log(`  ${h.check(name, ok)}  ${name}`);
@@ -211,6 +211,22 @@ console.log('S. Settings asset overrides');
 }
 
 // ---- F. formatters ----------------------------------------------------
+h.section('R. Reset assumptions (Phase 6C.2A.2, option A)');
+console.log('R. Reset assumptions');
+{
+  const mine: Settings = {
+    assumptions: { riskFreeRate: 0.031, tailSeverity: 'severe', rebalancing: 'buyhold', inflation: 0.045, defaultNumPaths: 2000, assetOverrides: { us_stocks: { expReturn: 0.09 } } } as Settings['assumptions'],
+    display: { units: 'millions', numberFormat: 'eu', currencySymbol: '€', reduceMotion: true } as DisplaySettings,
+  };
+  const before = JSON.stringify(mine), r = resetAssumptions(mine);
+  say('reset returns the risk-free rate, inflation, rebalancing, path count and every asset override to the defaults',
+    r.assumptions.riskFreeRate === DEFAULT_ASSUMPTIONS.riskFreeRate && r.assumptions.inflation === DEFAULT_ASSUMPTIONS.inflation && r.assumptions.rebalancing === DEFAULT_ASSUMPTIONS.rebalancing
+    && r.assumptions.defaultNumPaths === DEFAULT_ASSUMPTIONS.defaultNumPaths && JSON.stringify(r.assumptions.assetOverrides) === '{}');
+  for (const k of ['units', 'numberFormat', 'currencySymbol', 'reduceMotion'] as const) say(`reset keeps the ${k} preference`, r.display[k] === mine.display[k]);
+  say('reset keeps a saved assumption its description does not list (the retired tail severity)', r.assumptions.tailSeverity === mine.assumptions.tailSeverity);
+  say('reset changes neither the settings it was given nor the defaults', JSON.stringify(mine) === before && JSON.stringify(DEFAULT_ASSUMPTIONS.assetOverrides) === '{}' && r.assumptions.assetOverrides !== DEFAULT_ASSUMPTIONS.assetOverrides);
+}
+
 h.section('F. formatters and unit labels (T-A1, T-V16)');
 console.log('F. formatters');
 display({});

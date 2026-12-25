@@ -11,7 +11,7 @@ import type { CompanyInput, Metric, Health } from '../lib/analysis';
 import { missingFields } from '../lib/analysis';
 import { MissingData } from '../components/MissingData';
 import { assessProfitability, assessLiquidity, assessLeverage, assessEfficiency, dupont, reconcile, applyReconciliation } from '../lib/analysis';
-import { rateable, groupLabel, type FinancialGroup } from '../lib/financialSector';
+import { rateable, groupLabel, type BalanceDates, type FinancialGroup } from '../lib/financialSector';
 import { ReconNotice } from '../components/ReconNotice';
 import { Card } from '../components/Card';
 import { MetricRow } from '../components/MetricRow';
@@ -36,13 +36,15 @@ function overall(all: Metric[]): Health {
 
 const HEALTH_WORD: Record<Health, string> = { good: 'Financially healthy', ok: 'Mixed health', bad: 'Financially strained' };
 
-export function HealthTab({ input, group = null, ticker = null, rateExperiment = null }: {
+export function HealthTab({ input, group = null, ticker = null, balanceDates, rateExperiment = null }: {
   input: CompanyInput; group?: FinancialGroup | null; ticker?: string | null;
+  /** The filed dates of the balance sheet figures, while they are unedited. */
+  balanceDates?: BalanceDates;
   /** Phase 6B: the optional interest rate experiment, shown closed inside the Leverage card. */
   rateExperiment?: ReactNode;
 }) {
   const ctx = useMemo(() => ({ group }), [group]);
-  const issues = useMemo(() => reconcile(input), [input]);
+  const issues = useMemo(() => reconcile(input, { balanceDates }), [input, balanceDates]);
   const prof = useMemo(() => applyReconciliation(assessProfitability(input, ctx), issues), [input, issues, ctx]);
   const liq = useMemo(() => applyReconciliation(assessLiquidity(input, ctx), issues), [input, issues, ctx]);
   const lev = useMemo(() => applyReconciliation(assessLeverage(input, ctx), issues), [input, issues, ctx]);
@@ -84,7 +86,7 @@ export function HealthTab({ input, group = null, ticker = null, rateExperiment =
   const goodCount = rated.filter((m) => m.health === 'good').length;
 
   // The headline is a judgement on the whole company, so it needs figures
-  // that at least describe a possible one. Any hard contradiction, or too
+  // that at least fit together. Any failed check, or too
   // little data to be meaningful, and it is withheld entirely.
   const hasError = issues.some((i) => i.severity === 'error');
   const tooThin = rated.length < 4;
@@ -98,7 +100,7 @@ export function HealthTab({ input, group = null, ticker = null, rateExperiment =
     <div className="health">
       {issues.length > 0 && <ReconNotice issues={issues} />}
 
-      {/* Headline verdict — withheld when the inputs contradict each other */}
+      {/* Headline verdict — withheld when a check on the inputs fails */}
       {hasError || tooThin || financial ? (
         <Card delay={0} className="health-headline">
           <div className="health-badge health-badge--withheld">Verdict withheld</div>
@@ -106,7 +108,7 @@ export function HealthTab({ input, group = null, ticker = null, rateExperiment =
             {financial && group
               ? `This company is ${groupLabel(group)}. Standard industrial ratios do not describe its financial health, and Spire has no bank- or insurer-specific measures yet, so no overall verdict is given. The ratios that still apply are shown below without a rating.`
               : hasError
-              ? 'These figures contradict each other, so an overall judgement would be misleading. Individual ratios still compute where they can; the ones that depend on the contradicted figures are marked unrated.'
+              ? 'A check on these figures does not reconcile (see above), so an overall judgement could mislead. Individual ratios still compute where they can; the ones that use the figures in question are marked unrated.'
               : `Only ${rated.length} ${rated.length === 1 ? 'ratio' : 'ratios'} can be computed so far. Enter more of the statement figures for an overall read.`}
           </p>
           {overview}
@@ -121,28 +123,28 @@ export function HealthTab({ input, group = null, ticker = null, rateExperiment =
         </Card>
       )}
 
-      <Section title="Profitability" note="How much profit the company squeezes from sales" metrics={prof} delay={1} learn={learn} extra={
+      <Section title="Profitability" note="What sales, assets and capital earned" metrics={prof} delay={1} learn={learn} extra={
         <div className="lx-row">
           <Explain trigger="Margins and returns" concept={CONCEPTS.marginsReturns} context={explainMargins(prof, group)} />
           <Explain trigger="Growth and peers" concept={CONCEPTS.growthPeers} context={explainGrowthPeers(prof, group, peers)} />
         </div>} />
       <Section title="Liquidity" note="Can it cover its short-term bills?" metrics={liq} delay={2}
         extra={<Explain trigger="Paying near-term bills" concept={CONCEPTS.liquidity} context={explainLiquidity(liq, group)} />} />
-      <Section title="Leverage" note="How much debt — and can it handle it?" metrics={lev} delay={3}
+      <Section title="Leverage" note="How much debt, and does income cover the interest?" metrics={lev} delay={3}
         extra={<>
           <Explain trigger="Debt and solvency" concept={CONCEPTS.solvency} context={explainSolvency(lev, group)} />
           {rateExperiment}
         </>} />
-      <Section title="Efficiency & Cash Quality" note="Is it well-run, and is profit backed by real cash?" metrics={eff} delay={4}
+      <Section title="Efficiency & Cash Quality" note="Sales per dollar of assets, and how profit compares with cash" metrics={eff} delay={4}
         extra={<Explain trigger="Is profit backed by cash?" concept={CONCEPTS.cashQuality} context={explainCashQuality(eff, input, group)} />} />
 
       {/* DuPont centerpiece */}
       <Card delay={5} className="dupont-card">
         <div className="section-head">
-          <h2 className="section-title">DuPont Breakdown — why the ROE is what it is</h2>
+          <h2 className="section-title">DuPont Breakdown — how the ROE is built</h2>
         </div>
         <p className="dupont-intro">
-          Return on equity alone hides <em>how</em> a company earns its returns. DuPont splits it into three drivers, so you can see whether ROE comes from fat margins, efficient asset use, or simply a lot of debt.
+          The same return on equity can be built in different ways. DuPont splits it into three ratios that multiply together: profit per sale, sales per dollar of assets, and assets per dollar of equity.
         </p>
 
         {dp === null ? (
@@ -158,12 +160,13 @@ export function HealthTab({ input, group = null, ticker = null, rateExperiment =
             <span className="dupont-op">{"\u00D7"}</span>
             <DuPontFactor label="Asset turnover" value={dp.assetTurnover.toFixed(2) + '\u00D7'} sub="sales per asset dollar" />
             <span className="dupont-op">{"\u00D7"}</span>
-            <DuPontFactor label="Equity multiplier" value={dp.equityMultiplier === null ? 'n/m' : dp.equityMultiplier.toFixed(2) + '\u00D7'} sub="leverage (assets/equity)" />
+            <DuPontFactor label="Equity multiplier" value={dp.equityMultiplier === null ? 'n/m' : dp.equityMultiplier.toFixed(2) + '\u00D7'} sub="assets per equity dollar" />
             <span className="dupont-op">=</span>
             <DuPontFactor label="ROE" value={dp.roe === null ? 'n/m' : (dp.roe * 100).toFixed(1) + '%'} sub="return on equity" highlight />
           </div>
 
-          <div className={`dupont-driver dupont-driver--${dp.equityMultiplier === null || dp.equityMultiplier >= 3 ? 'warn' : 'good'}`}>
+          {/* One neutral style: the text is arithmetic, not a grade. */}
+          <div className="dupont-driver">
             {dp.driver}
           </div>
           </>

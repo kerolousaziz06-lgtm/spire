@@ -8,6 +8,7 @@
 // ============================================================
 import { useState } from 'react';
 import { FIELD_HINTS, FIELD_LABELS, OPTIONAL_FIELDS, reconcile, type CompanyInput, type CompanyField } from '../lib/analysis';
+import type { BalanceDates } from '../lib/financialSector';
 import { TickerFill } from './TickerFill';
 import { NumericInput } from './NumericInput';
 import { fieldUnitLabel } from '../lib/format';
@@ -25,7 +26,7 @@ type Props = {
   /** Ticker handed over by the Screener; filled once, then cleared. */
   autoFillTicker?: string | null;
   onAutoFilled?: () => void;
-  onTicker?: (ticker: string, sic: string | null) => void;
+  onTicker?: (ticker: string, sic: string | null, balanceDates: BalanceDates) => void;
 };
 
 // Field groups mirror the real financial statements, so filling this
@@ -81,7 +82,7 @@ export function InputSidebar({ input, onChange, onReset, collapsed, onToggle, au
       const existing = flagged.get(f);
       // An error outranks a caution on the same field.
       if (!existing || (existing.severity === 'caution' && issue.severity === 'error')) {
-        flagged.set(f, { severity: issue.severity, message: issue.message });
+        flagged.set(f, { severity: issue.severity, message: issue.short ?? issue.message });
       }
     }
   }

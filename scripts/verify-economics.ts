@@ -34,8 +34,8 @@ import { Mna, DEFAULT_MNA } from '../src/modules/Mna';
 import { CompanyRateExperiment, CompanyRatePanel } from '../src/components/economics/CompanyRateExperiment';
 import { DealRatePanel } from '../src/components/economics/DealRateExperiment';
 
-// 95 assertions at Phase 6A, 143 at Phase 6B. Raise it when checks are added; a drop means a check was removed or skipped.
-const MIN_ASSERTIONS = 143;
+// 95 assertions at Phase 6A, 143 at Phase 6B, 151 at Phase 6C.2A.2. Raise it when checks are added; a drop means a check was removed or skipped.
+const MIN_ASSERTIONS = 151;
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
 const say = (name: string, ok: boolean, detail = '') => console.log(`  ${h.check(name, ok)}  ${name}${ok || !detail ? '' : `   [${detail}]`}`);
@@ -275,6 +275,31 @@ section('E  price elasticity and pricing');
   say('…the point elasticity measured from the curve equals the assumed E everywhere (constant elasticity)', point);
   say('…a price rise raises revenue when E is between −1 and 0 and lowers it below −1', rule);
   say('…and every figure is finite, with 61 points on the chart’s curve', finite);
+
+  // E-01: what a large price change does, said from the model (Phase 6C.2A.2).
+  const FALSE_RULE = /percentage change in quantity is (larger|smaller) than the percentage change in price/;
+  const words = (o: Partial<PricingInputs>) => { const res = pricingEffect(X(o)); const rd = readPricing(res); return { res, all: [rd.headline, ...rd.lines].join(' ') }; };
+  const half = words({ priceChange: 0.5 });
+  say('the case the old sentence got wrong: at −1.2, +50% sells 38.5% fewer, a smaller percentage than the price change, yet revenue falls',
+    Math.abs(half.res.quantityChange + 0.3853) < 5e-5 && Math.abs(half.res.quantityChange) < 0.5 && half.res.revenueChange < 0);
+  say('…so the reading no longer compares the two percentages', !FALSE_RULE.test(half.all), half.all);
+  say('…it says elasticity describes a very small change, and shows the multipliers: price 1.500, quantity 0.615, revenue 0.922', /very small/.test(half.all) && /1\.500/.test(half.all) && /0\.615/.test(half.all) && /0\.922/.test(half.all), half.all);
+  let shown = true, dirs = true, noFalse = true, seen = 0;
+  for (const elasticity of [-3, -1.2, -1.05, -1, -0.95, -0.5, 0]) for (const priceChange of [-0.5, -0.2, -0.01, 0.01, 0.2, 0.5, 1]) {
+    const { res, all } = words({ elasticity, priceChange }); seen++;
+    const p = 1 + priceChange, q = Math.exp(elasticity * Math.log(p));
+    if (FALSE_RULE.test(all)) noFalse = false;
+    if (elasticity !== 0 && !(all.includes(p.toFixed(3)) && all.includes(q.toFixed(3)))) shown = false;
+    const sign = elasticity === -1 ? 0 : Math.sign((1 + elasticity) * priceChange);
+    const said = /revenue is the same at every price/.test(all) ? 0 : /revenue moves opposite to the price/.test(all) ? -Math.sign(priceChange) : /revenue moves with the price/.test(all) ? Math.sign(priceChange) : NaN;
+    if (said !== sign || (sign !== 0 && Math.sign(res.revenueChange) !== sign)) dirs = false;
+  }
+  say(`price rises and cuts, elastic, unit and inelastic (${seen} cases): never the false comparison`, noFalse);
+  say('…each shows the model’s own price and quantity multipliers', shown);
+  say('…and the direction of revenue it states is the direction the model gives', dirs);
+  say('a price cut with elastic demand raises revenue; with inelastic demand it lowers it', words({ priceChange: -0.2 }).res.revenueChange > 0 && words({ priceChange: -0.2, elasticity: -0.5 }).res.revenueChange < 0);
+  const def = [PRICING_VARIABLES.find((v) => v.key === 'elasticity')!.help, ...experimentById('pricing').definitions].join(' ');
+  say('the definition is point elasticity, told apart from the ratio over a larger change and from the midpoint measure', /very small change in price/.test(def) && /point elasticity/.test(def) && /midpoint/.test(def) && /not (used|the same)/.test(def), def);
 }
 function demandAt(price: number, x: PricingInputs) { return x.quantity0 * Math.pow(price / x.price0, x.elasticity); }
 

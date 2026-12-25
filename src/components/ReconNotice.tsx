@@ -1,11 +1,12 @@
 // ============================================================
-// ReconNotice.tsx — "these figures contradict each other".
+// ReconNotice.tsx — "these figures do not fit together".
 //
-// Errors are accounting impossibilities (gross profit above revenue, a
-// balance sheet that does not balance). Cautions are unusual but possible
-// and never suppress anything. Information is a real condition worth
-// knowing, such as negative equity, and is not a fault. Both name the fields, because the point is
-// to send the user to the one number that needs fixing.
+// Errors are failed arithmetic checks on the figures given (gross profit
+// above revenue; assets, liabilities and equity that do not reconcile):
+// ratings that use them are withheld. They are not findings about a
+// filing. Cautions are unusual but possible and never suppress anything.
+// Information is a real condition worth knowing, such as negative equity,
+// and is not a fault. Each names its fields, so the user can check them.
 // ============================================================
 import { FIELD_LABELS, type ReconIssue } from '../lib/analysis';
 import './ReconNotice.css';
@@ -21,9 +22,9 @@ export function ReconNotice({ issues }: { issues: ReconIssue[] }) {
     <div className={`recon recon--${kind}`} role={kind === 'info' ? 'note' : 'alert'}>
       <div className="recon-title">
         {errors.length > 0
-          ? `${errors.length} figure${errors.length === 1 ? '' : 's'} cannot be right`
+          ? `${errors.length === 1 ? 'A check on these figures does' : `${errors.length} checks on these figures do`} not reconcile`
           : cautions.length > 0
-            ? `${cautions.length} figure${cautions.length === 1 ? '' : 's'} worth checking`
+            ? `${cautions.length === 1 ? 'One relationship' : `${cautions.length} relationships`} worth checking`
             : `${infos.length === 1 ? 'A note' : `${infos.length} notes`} on these figures`}
       </div>
       <ul className="recon-list">

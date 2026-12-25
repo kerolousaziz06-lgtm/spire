@@ -12,6 +12,7 @@
 // ============================================================
 import { useEffect, useState } from 'react';
 import { FIELD_LABELS, type CompanyInput } from '../lib/analysis';
+import type { BalanceDates } from '../lib/financialSector';
 import { fetchTicker, fetchLoadedTickers, scaleToDisplayUnits, type FetchedCompany, type LoadedTicker } from '../lib/tickerFetch';
 import { ageOf, describeAge, localToday } from '../lib/dates';
 import { fmtPerShare } from '../lib/format';
@@ -24,7 +25,7 @@ type Props = {
   autoFill?: string | null;
   onAutoFilled?: () => void;
   /** Reports which company is now on screen, so Vantage can find its sector. */
-  onTicker?: (ticker: string, sic: string | null) => void;
+  onTicker?: (ticker: string, sic: string | null, balanceDates: BalanceDates) => void;
 };
 
 export function TickerFill({ onFill, autoFill, onAutoFilled, onTicker }: Props) {
@@ -63,7 +64,8 @@ export function TickerFill({ onFill, autoFill, onAutoFilled, onTicker }: Props) 
     const scaled = scaleToDisplayUnits(res.company.input);
     setGot({ ...res.company, input: scaled });
     latest.current.onFill(scaled);
-    latest.current.onTicker?.(res.company.ticker, res.company.sic);
+    const { totalAssets, totalLiabilities, shareholdersEquity } = res.company.asOf;
+    latest.current.onTicker?.(res.company.ticker, res.company.sic, { totalAssets, totalLiabilities, shareholdersEquity });
   }
 
   // A ticker handed over from the Screener fills once on arrival.

@@ -213,6 +213,15 @@ try {
   check('the percent field takes whole percentages: typing 20 sets +20%', (await page.$eval('#ec-pricing-priceChange', (e) => e.getAttribute('aria-valuetext'))) === '20%');
   await shot('03-pricing');
   await resetCard();
+  // E-01: a large rise. The quantity falls by a smaller percentage than the price rises, and revenue still falls.
+  await typeValue('priceChange', 50);
+  const big = await reading();
+  check('+50% at −1.2: the reading gives the multipliers 1.500, 0.615 and 0.922, and does not compare the two percentages',
+    big.includes('1.500') && big.includes('0.615') && big.includes('0.922') && big.includes('38.5% fewer') && !/percentage change in quantity is (larger|smaller)/.test(big), big);
+  await typeValue('priceChange', -20); await typeValue('elasticity', -0.5);
+  const cut = await reading();
+  check('−20% at −0.5: revenue falls with the price, multipliers 0.800, 1.118 and 0.894', cut.includes('revenue falls by') && cut.includes('0.800') && cut.includes('1.118') && cut.includes('0.894') && /revenue moves with the price/.test(cut), cut);
+  await resetCard();
 
   log('Interest rates');
   await page.click('#ec-tab-macro');

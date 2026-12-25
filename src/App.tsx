@@ -43,7 +43,7 @@ import {
   reviveHoldings,
   reviveNumericRecord,
 } from './lib/persist';
-import { DEFAULT_SETTINGS, reviveSettings, type Settings as SettingsType } from './lib/settings';
+import { DEFAULT_SETTINGS, resetAssumptions, reviveSettings, type Settings as SettingsType } from './lib/settings';
 import { setDisplaySettings } from './lib/format';
 import { ASSET_BY_ID, type Holding } from './lib/assets';
 import { SAMPLE_INPUT, SAMPLE_UNITS, type CompanyInput } from './lib/analysis';
@@ -344,7 +344,7 @@ export default function App() {
           <Settings
             settings={settings}
             onSettings={applySettings}
-            onResetSettings={() => applySettings(DEFAULT_SETTINGS)}
+            onResetSettings={() => applySettings(resetAssumptions(settings))}
             onClearAllData={clearAllData}
           />
         );

@@ -74,6 +74,7 @@ Corrupted saved data did not break any module. A valid M&A offer survived a relo
 - **Why noncontrolling interest is the likely cause:** every one of the 26 gaps is positive, which is the direction noncontrolling interest produces. The individual filings were not checked. SO also has balance dates that differ.
 - **Consequence:** the student is told a real filing is impossible, and misses a core consolidation idea.
 - **Correction:** for a positive gap, explain that it is consistent with noncontrolling interests, keep the ratings, and say which equity is used. Keep the error for negative gaps. Later, collect noncontrolling interest in the pipeline.
+- **Remediation status (added later; the evidence above is unchanged):** wording corrected in Phase 6C.2A.2. The check, its tolerance and the withheld ratings are unchanged by owner decision, so the proposal above to keep the ratings was not adopted. Collecting noncontrolling interests is still open (Data).
 
 #### V-02. The DuPont sentence ignores losses and mistakes liabilities for debt
 - **Severity:** High. **Complexity:** S. **Phase:** 6C.2.
@@ -82,6 +83,7 @@ Corrupted saved data did not break any module. A valid M&A offer survived a relo
 - **Actual:** the text looks only at the multiplier.
 - **Consequence:** teaches that a high multiplier means borrowing, and that a loss can be impressive.
 - **Correction:** add a loss branch; say "liabilities" rather than "debt"; mention debt only when total debt supports it; drop "Impressive" and "riskier than it looks".
+- **Remediation status (added later; the evidence above is unchanged):** corrected in Phase 6C.2A.2.
 
 #### V-03. One set of thresholds rates every industry
 - **Severity:** High. **Complexity:** M, and the method needs approval. **Phase:** 6C.2.
@@ -102,6 +104,7 @@ Corrupted saved data did not break any module. A valid M&A offer survived a relo
 - **Actual:** the ratio text contradicts the panel.
 - **Consequence:** wrong reasoning about leverage, a central topic in corporate finance.
 - **Correction:** rewrite the three sentences. For ROA: more borrowing usually lowers it, because interest reduces net income.
+- **Remediation status (added later; the evidence above is unchanged):** corrected in Phase 6C.2A.2, in Vantage and the Screener.
 
 #### V-05. A real filing is rejected because operating income exceeds gross profit
 - **Severity:** Medium. **Complexity:** S. **Phase:** 6C.2.
@@ -110,6 +113,7 @@ Corrupted saved data did not break any module. A valid M&A offer survived a relo
 - **Actual:** an error, and gross margin is unrated.
 - **Consequence:** a student learns a rule that is not a rule.
 - **Correction:** make it a caution and name the usual cause.
+- **Remediation status (added later; the evidence above is unchanged):** corrected in Phase 6C.2A.2. It is a caution, so BA is rated again.
 
 #### V-06. A second ticker is added to the first
 - **Severity:** Medium. **Complexity:** S. **Phase:** 6C.2.
@@ -142,6 +146,7 @@ Corrupted saved data did not break any module. A valid M&A offer survived a relo
 - **Expected versus actual:** the text should define each measure; it adds a claim instead.
 - **Consequence:** these are common exam definitions, and a student may repeat them.
 - **Correction:** replace the wording as above.
+- **Remediation status (added later; the evidence above is unchanged):** corrected in Phase 6C.2A.2, with the same defects in nearby sentences.
 
 #### V-09. Growth and discount rates carry from one company to the next
 - **Severity:** Medium. **Complexity:** M. **Phase:** 6C.2.
@@ -244,6 +249,7 @@ Corrupted saved data did not break any module. A valid M&A offer survived a relo
 - **Actual:** the small-change rule is stated as a fact about the figures just above it. The direction of revenue is right.
 - **Consequence:** the page contradicts its own numbers.
 - **Correction:** say that revenue falls because demand is elastic, and that elasticity compares small changes. Mention the midpoint method for large ones.
+- **Remediation status (added later; the evidence above is unchanged):** corrected in Phase 6C.2A.2. The reading uses the model's multipliers; the midpoint method is named only as a different measure.
 
 ### 4.6 Accounting Lab
 
@@ -254,6 +260,7 @@ Corrupted saved data did not break any module. A valid M&A offer survived a relo
 - **Actual:** the rule assumes every gap comes from working capital.
 - **Consequence:** a wrong explanation of a standard cash flow topic. The figures themselves are right.
 - **Correction:** name the largest reconciling item, and use the timing sentence only when working capital is that item.
+- **Remediation status (added later; the evidence above is unchanged):** corrected in Phase 6C.2A.2 with a documented rule for the main driver (ACCOUNTING_LAB_SPEC §20.7).
 
 ### 4.7 Shared controls
 

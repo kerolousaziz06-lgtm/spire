@@ -89,7 +89,7 @@ export const PRICING_VARIABLES: EconVariable[] = [
   { key: 'priceChange', label: 'Price change', unit: 'percent', min: -0.5, max: 1, step: 0.01, default: 0.1, primary: true,
     help: 'How much the shop changes the price of a coffee.' },
   { key: 'elasticity', label: 'Assumed price elasticity of demand', unit: 'elasticity', min: -5, max: 0, step: 0.05, default: -1.2, primary: true,
-    help: 'The percentage change in quantity for a 1% price change. −1.2 means a 1% higher price sells about 1.2% fewer coffees. An assumption, not an estimate.' },
+    help: 'How strongly quantity responds to a very small change in price. −1.2 means a 1% higher price sells about 1.2% fewer coffees. An assumption, not an estimate.' },
   { key: 'unitCost', label: 'Variable cost per coffee', unit: 'price', min: 0, max: 50, step: 0.05, default: 1.2, primary: true,
     help: 'Beans, milk, cup: costs that rise with each coffee sold.' },
   { key: 'price0', label: 'Starting price', unit: 'price', min: 0.5, max: 50, step: 0.05, default: 4, primary: false,
@@ -115,7 +115,8 @@ export const PRICING_ASSUMPTIONS = [
 ];
 
 export const PRICING_DEFINITIONS = [
-  'Price elasticity of demand: the percentage change in quantity demanded divided by the percentage change in price. Demand is called elastic when the elasticity is below −1 and inelastic when it is between −1 and 0.',
+  'Price elasticity of demand: the percentage change in quantity demanded divided by the percentage change in price, for a very small change in price (point elasticity). Demand is called elastic when it is below −1 and inelastic when it is between −1 and 0.',
+  'Larger price changes: the ratio of the two percentage changes is then no longer equal to the elasticity set here. The midpoint (arc) measure in many textbooks averages over a range; it is a different measure and is not used here.',
   'Revenue: price × quantity.',
   'Contribution profit: (price − variable cost per unit) × quantity, what is left to cover fixed costs.',
   'Operating profit: contribution profit − fixed costs. Net income is different again: it also deducts interest and income tax and includes other gains and losses, none of which is modeled here.',

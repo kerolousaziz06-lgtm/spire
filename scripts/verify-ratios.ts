@@ -22,6 +22,7 @@
 //   F  financial-sector applicability by SIC (T-D5)
 //   X  Screener: negative equity and financial rows in filters (T-S1)
 //   P  peer samples and risk labels (§9.6, §9.9, D4)
+//   W  what the words claim: reconciliation, DuPont, ROIC, ROA and definitions (Phase 6C.2A.2)
 // ============================================================
 import { readFileSync } from 'node:fs';
 import { createHarness, EXIT_ABORTED } from './verify/harness';
@@ -35,7 +36,7 @@ import { descriptiveOnly, EMPTY_QUERY, markNotMeaningful, METRIC_BY_KEY, runQuer
 import { reviveRow, reviveSector } from '../src/lib/screenerData';
 import { reviveFetched } from '../src/lib/tickerFetch';
 
-const MIN_ASSERTIONS = 150;
+const MIN_ASSERTIONS = 208;
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
 const say = (name: string, ok: boolean) => console.log(`  ${h.check(name, ok)}  ${name}`);
@@ -366,6 +367,107 @@ console.log('P. peers and labels');
   say('no source text calls beta a market or S&P 500 measure', !/beta[^\n]*(vs|against) the (S&P|market)/i.test(src));
   const scr = readFileSync('src/modules/Screener.tsx', 'utf8');
   say('outdated guidance "Percentages are fractions here" removed', !/fractions here/.test(scr) && /15 means 15%/.test(scr));
+}
+
+// ---- W. what the words claim (Phase 6C.2A.2) ---------------------------------
+h.section('W. interpretation');
+console.log('W. interpretation (V-01, V-02, V-04, V-05, V-08)');
+{
+  // A committed company in billions, as the app shows it by default.
+  const filed = (t: string) => {
+    const c = JSON.parse(readFileSync(`public/data/companies/${t}.json`, 'utf8'));
+    return { input: Object.fromEntries(Object.entries(c.input as CompanyInput).map(([k, v]) => [k, v === null || k === 'sharePrice' ? v : v / 1e9])) as CompanyInput, asOf: c.meta.asOf as Record<string, string> };
+  };
+  const dates = (a: Record<string, string>) => ({ totalAssets: a.totalAssets, totalLiabilities: a.totalLiabilities, shareholdersEquity: a.shareholdersEquity });
+  const identity = (c: CompanyInput, d?: ReturnType<typeof dates>) => reconcile(c, d ? { balanceDates: d } : undefined).find((i) => i.id === 'identity');
+  const FAULT = /does not balance|cannot be right|must be wrong|is wrong|incorrect/i;
+
+  // V-01: the arithmetic is stated; no cause is asserted.
+  const kmi = filed('KMI');
+  const kg = identity(kmi.input)!;
+  say('KMI (equity $31.6B, $32.8B implied): the gap is stated and the check still withholds ratings', kg.severity === 'error' && /\$32\.8/.test(kg.message) && /\$31\.6/.test(kg.message) && unratableFields([kg]).has('shareholdersEquity'));
+  say('…it does not say the filing is wrong', !FAULT.test(kg.message));
+  say('…noncontrolling interests are a possibility Spire does not collect, never the finding', /could/.test(kg.message) && /noncontrolling interests/i.test(kg.message) && /not collect/.test(kg.message) && /cannot (show|tell)/.test(kg.message));
+  say('…parent equity is told apart from everything left after liabilities', /parent/.test(kg.message));
+  const over = identity({ ...SAMPLE_INPUT, shareholdersEquity: 80 })!;
+  say('equity above assets minus liabilities: a different message that asks for the entries to be checked', over.severity === 'error' && /more than/.test(over.message) && /check/i.test(over.message) && !FAULT.test(over.message));
+  say('…and does not offer noncontrolling interests as an explanation of that direction', /opposite direction/.test(over.message));
+  const so = filed('SO');
+  const sg = identity(so.input, dates(so.asOf))!;
+  say('SO: the different balance dates are named (equity 2025-12-31, the rest 2026-03-31)', /2025-12-31/.test(sg.message) && /2026-03-31/.test(sg.message) && !FAULT.test(sg.message));
+  say('KMI: one date for all three, so no date difference is reported', !/\d{4}-\d\d-\d\d/.test(identity(kmi.input, dates(kmi.asOf))!.message));
+  say('the tolerance is unchanged: 0.99% of assets passes, 1.01% does not', !identity({ ...SAMPLE_INPUT, shareholdersEquity: 57 + 3.65 * 0.99 }) && !!identity({ ...SAMPLE_INPUT, shareholdersEquity: 57 + 3.65 * 1.01 }));
+  say('a short form for the sidebar gives both figures', !!kg.short && /\$32\.8/.test(kg.short) && /\$31\.6/.test(kg.short) && kg.short.length < 130 && !FAULT.test(kg.short));
+  const prof = reviveProfile({ ticker: 'SO', sic: '4911', balanceDates: dates(so.asOf) });
+  say('the balance dates survive a saved profile; malformed ones are dropped, and older profiles still load', prof?.balanceDates?.shareholdersEquity === '2025-12-31'
+    && reviveProfile({ ticker: 'SO', sic: '4911', balanceDates: { totalAssets: 'soon', other: '2026-01-01' } })?.balanceDates === undefined
+    && reviveProfile({ ticker: 'SO', sic: '4911' })?.ticker === 'SO');
+
+  // V-05: operating income above gross profit.
+  const ba = filed('BA');
+  const og = reconcile(ba.input).find((i) => i.id === 'oi>gp')!;
+  say('BA (gross profit $8.94B, operating income $9.74B): a caution, not an impossibility', og.severity === 'caution' && !/cannot/.test(og.message));
+  say('…with a short form for the sidebar, where the note repeats under both fields', !!og.short && og.short.length < 130 && /unusual/i.test(og.short) && !/cannot/.test(og.short));
+  say('…reasons are possibilities (a gain below gross profit, an entry to check); none is asserted', /can |may |could /.test(og.message) && /gain/.test(og.message) && /check/.test(og.message));
+  say('…and the reported figures are used as they are', close(get(assessProfitability(ba.input), 'operatingMargin').value, ba.input.operatingIncome! / ba.input.revenue!));
+  say('operating income equal to gross profit is not flagged', !reconcile({ ...SAMPLE_INPUT, operatingIncome: SAMPLE_INPUT.grossProfit }).some((i) => i.id === 'oi>gp'));
+  say('gross profit above revenue is still an error', reconcile({ ...SAMPLE_INPUT, grossProfit: 400 }).some((i) => i.id === 'gp>rev' && i.severity === 'error'));
+
+  // V-02: DuPont.
+  const PRAISE = /impressive|high-quality|riskier|strong|fat |simply|powered|a lot of debt|borrowed money|heavily|driven/i;
+  for (const t of ['GILD', 'BAX', 'GPN', 'INTC', 'IVZ', 'XRAY']) {
+    const d = dupont(filed(t).input)!;
+    say(`${t}: a negative ROE (${(d.roe! * 100).toFixed(1)}%) is a loss, with no praise and no cause`, /net income is negative/i.test(d.driver) && !PRAISE.test(d.driver));
+  }
+  const cme = dupont(filed('CME').input)!;
+  say('CME: assets 7.2× equity with no debt is not called borrowing; its debt share is stated', !PRAISE.test(cme.driver) && /liabilities/.test(cme.driver) && /0\.0% of assets/.test(cme.driver) && /not only borrowing/.test(cme.driver));
+  for (const t of ['BEN', 'BLK', 'RJF', 'SCHW', 'SF', 'VIRT']) {
+    const f = filed(t).input, d = dupont(f)!, share = `${((f.totalDebt! / f.totalAssets!) * 100).toFixed(1)}% of assets`;
+    say(`${t}: interest-bearing debt is given as ${share}`, !PRAISE.test(d.driver) && d.driver.includes(share));
+  }
+  const noDebt = dupont({ ...filed('CME').input, totalDebt: null })!;
+  say('with no debt figure, the text says so instead of guessing', /no debt figure/.test(noDebt.driver) && !PRAISE.test(noDebt.driver));
+  const z = dupont({ ...SAMPLE_INPUT, netIncome: 0 })!;
+  say('zero net income: ROE is zero whatever the other two factors are', z.roe === 0 && /net income is zero/i.test(z.driver) && !PRAISE.test(z.driver));
+  const eq0 = dupont({ ...SAMPLE_INPUT, shareholdersEquity: 0 })!, eqN = dupont(MCD)!;
+  say('zero and negative equity: no ROE and no multiplier, each named for what it is', eq0.roe === null && /equity is zero/.test(eq0.driver) && eqN.roe === null && /equity is negative/.test(eqN.driver));
+  say('zero equity is not described as negative on the ratios either', ['roe', 'debtToEquity', 'pb'].every((k) => { const m = get(all({ ...SAMPLE_INPUT, shareholdersEquity: 0 }), k); return m.state === 'nm' && /is zero/.test(m.meaning) && !/is negative/.test(m.meaning); }));
+  const three = ([SAMPLE_INPUT, { ...SAMPLE_INPUT, shareholdersEquity: 250, totalLiabilities: 115 }, { ...SAMPLE_INPUT, revenue: 100, netIncome: 5, shareholdersEquity: 200 }] as CompanyInput[]).map((c) => ({ c, d: dupont(c)! }));
+  say('positive ROE: the return on assets and the multiplier are shown as arithmetic, whatever their size', three.every(({ c, d }) => !PRAISE.test(d.driver) && d.driver.includes(`${((c.netIncome! / c.totalAssets!) * 100).toFixed(1)}%`) && d.driver.includes(`${(c.totalAssets! / c.shareholdersEquity!).toFixed(2)}×`)));
+  say('the DuPont figures themselves are unchanged', three.every(({ c, d }) => close(d.roe, c.netIncome! / c.shareholdersEquity!, 1e-9)));
+
+  // V-04: ROIC and ROA.
+  const mean = (c: CompanyInput, k: string) => get(all(c), k).meaning;
+  for (const t of ['DUK', 'HON', 'UPS', 'VZ', 'LIN', 'SPGI']) {
+    const x = mean(filed(t).input, 'roic');
+    say(`${t}: the gap between ROE and ROIC is not put down to borrowing, skill or closeness`, !/borrowed|skill|earned rather than leveraged|flatter|the two are close/.test(x) && /different profit and capital/.test(x));
+  }
+  say('ROIC: whether value is created is left to a cost of capital Spire does not estimate', /cost of capital/.test(mean(SAMPLE_INPUT, 'roic')) && /does not estimate/.test(mean(SAMPLE_INPUT, 'roic')));
+  say('ROIC still discloses its approximate tax rate', /Tax rate approximated as/.test(mean(SAMPLE_INPUT, 'roic')));
+  // The audit's counterexample: 8% interest on 0, 300 and 600 of debt, everything else held fixed.
+  const roaAt = (debt: number) => get(all({ ...SAMPLE_INPUT, totalAssets: 1000, operatingIncome: 100, interestExpense: 0.08 * debt, netIncome: (100 - 0.08 * debt) * 0.75 }), 'roa');
+  say('borrowing does change ROA: 7.50% → 5.70% → 3.90% as debt goes 0 → 300 → 600 at 8%', close(roaAt(0).value, 0.075) && close(roaAt(300).value, 0.057) && close(roaAt(600).value, 0.039));
+  say('…and the ROA text says interest is deducted, naming what is held fixed', /interest/i.test(roaAt(300).meaning) && /same operating income and assets/.test(roaAt(300).meaning) && !/flatter|raw|efficiency/.test(roaAt(300).meaning));
+  say('Screener: the same corrections for ROA and ROE', /interest/i.test(METRIC_BY_KEY.roa.meaning) && !/flatter/.test(METRIC_BY_KEY.roa.meaning + METRIC_BY_KEY.roe.meaning));
+
+  // V-08: definitions.
+  const S = SAMPLE_INPUT;
+  say('gross margin “can reflect” pricing power, direct costs or mix; it does not mean one of them', /can reflect pricing power, low direct costs or product mix/.test(mean(S, 'grossMargin')) && !/means pricing power/.test(mean(S, 'grossMargin')));
+  say('EBITDA is operating income before depreciation and amortization, not cash (Vantage and Screener)',
+    [mean(S, 'evEbitda'), METRIC_BY_KEY.ev_ebitda.meaning].every((x) => /operating income before depreciation and amorti[sz]ation/.test(x) && !/cash operating profit|cash earnings/.test(x)));
+  say('quick ratio: says prepaid expenses are still counted, and does not say “truly liquid”', /prepaid expenses/.test(mean(S, 'quickRatio')) && !/truly/.test(mean(S, 'quickRatio')));
+  say('P/E: times one year’s earnings, not years to buy the company', /times one year/.test(mean(S, 'pe')) && !/years of current|outright/.test(mean(S, 'pe')));
+  say('debt ratios say what they measure, with no “safer” or “sturdier”', !/safer|sturd|risk/.test(mean(S, 'debtToEquity') + mean(S, 'debtToAssets')) && /interest-bearing debt/i.test(mean(S, 'debtToEquity')) && /other liabilities/i.test(mean(S, 'debtToAssets')));
+  say('coverage and liquidity ratios do not claim bills will or can be paid', !/comfortabl|dangerous|can cover them|could pay off/.test(mean(S, 'interestCoverage') + mean(S, 'currentRatio') + mean(S, 'cashRatio')));
+  say('cash conversion does not say earnings are “cash-backed” or raise a “red flag”', !/red flag|cash-backed/.test(mean(S, 'cashConversion')));
+  // Signs: each sentence reads correctly for a loss, a zero and a negative cash flow.
+  const L = { ...S, netIncome: -30, operatingIncome: -20, grossProfit: -5, operatingCashFlow: -8 } as CompanyInput;
+  say('losses are worded as losses: no “earned −30¢”', all(L).filter((x) => x.state === 'available').every((x) => !/[-−]\d+(\.\d+)?¢/.test(x.meaning)) && ['roe', 'roa', 'netMargin'].every((k) => /lost/.test(mean(L, k))));
+  const cc = mean({ ...S, operatingCashFlow: -8 }, 'cashConversion');
+  say('a profit with negative operating cash flow says operations used cash', /used/.test(cc) && !/produced/.test(cc));
+  const Z = { ...S, netIncome: 0, operatingIncome: 0, grossProfit: 0 } as CompanyInput;
+  say('zero profit is not described as a loss', !/lost/.test(mean(Z, 'roe') + mean(Z, 'roa') + mean(Z, 'netMargin')));
+  say('missing inputs still name the input instead of a reading', /^Needs /.test(mean({ ...S, totalAssets: null }, 'roa')) && dupont({ ...S, totalAssets: null }) === null);
 }
 
 const s = h.finish(MIN_ASSERTIONS);

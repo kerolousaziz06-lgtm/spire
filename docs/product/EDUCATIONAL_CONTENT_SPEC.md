@@ -265,6 +265,10 @@ Each module has a consistent "Assumptions" panel listing every assumption in for
 - No recommendations to buy, sell or hold any real security.
 - Numbers in explanations (e.g. "+20% then −20% leaves 0.96") must be arithmetic examples, not data claims. Data claims need a source.
 - Keep sentence-level consistency with labels (same term for the same thing everywhere: "discount rate (WACC)", not sometimes "required return").
+- Every interpretation keeps apart what the figures establish, what they may suggest, and what they cannot show (Phase 6C.2A.2). These need not be three paragraphs: one clause is often enough, and detail belongs behind a disclosure.
+- Arithmetic is not a cause. "ROE is A × B × C" is a fact; "ROE is driven by C" is a claim that needs evidence.
+- Do not praise or blame a figure. Do not call liabilities debt, EBITDA cash, or a failed check a wrong filing.
+- When a reason is named, the data must support it. Otherwise give it as one possibility, or say what is missing.
 
 ---
 
@@ -353,6 +357,20 @@ Rules specific to Vantage:
 - A difference between margins or between ROE and ROIC is arithmetic. It is never given as a cause.
 - WACC is described as the user's input. DCF and LBO results are model results on assumptions.
 
+Phase 6C.2A.2 applied the same rules to the text outside the panels: ratio sentences, the DuPont text, reconciliation notices and Screener definitions (CALCULATION_SPEC §3.2.1 and §3.2.2).
+
+Sources for those corrections, checked 2026-12-25:
+
+| Claim | Source | Read |
+|---|---|---|
+| Noncontrolling interests are part of equity, shown apart from the parent's equity; redeemable ones can sit outside permanent equity | Deloitte DART, Noncontrolling Interests roadmap, §8.2 (ASC 810-10-45-16, ASC 480-10-S99-3A): https://dart.deloitte.com/USDART/home/codification/broad-transactions/asc810-10/roadmap-noncontrolling-interests/chapter-8-presentation-disclosure/8-2-balance-sheet-presentation | Search extract |
+| EBITDA is an earnings measure; the SEC staff reconcile it to net income | SEC staff, Non-GAAP C&DI 103.01 and 103.02: https://www.sec.gov/rules-regulations/staff-guidance/corporation-finance-interpretations/non-gaap-financial-measures | Page |
+| ROA, ROE and the equity multiplier (assets ÷ equity) | OpenStax, *Principles of Finance* 2e, 6.6: https://openstax.org/books/principles-finance-2e/pages/6-6-profitability-ratios-and-the-dupont-method | Page |
+| A strict quick ratio leaves out inventory and prepaid expenses | OpenStax, *Principles of Finance* 2e, 6.3: https://openstax.org/books/principles-finance-2e/pages/6-3-liquidity-ratios | Page |
+| Value creation compares return on capital with the cost of capital | Damodaran, return measures paper: https://pages.stern.nyu.edu/~adamodar/pdfiles/papers/returnmeasures.pdf | Search extract |
+
+Limits: the Codification itself was not read, and no individual company filing was checked. Spire's EBITDA is operating income plus depreciation and amortization, which can differ from net income plus interest, tax, depreciation and amortization. The text states the formula Spire uses.
+
 Optional experiments use the existing sliders: WACC and growth, terminal growth, leverage and EBITDA growth, exit multiple.
 
 Pilot wording corrected in this phase: liabilities are no longer equated with borrowing, a loss is no longer described as costs exceeding revenue, and the ROE experiment says that net income is held fixed although real borrowing would add interest.
@@ -399,6 +417,7 @@ The analysis workspace (ACCOUNTING_LAB_SPEC §20) helps a student see what happe
 
 - Observations come first, at most three at a time, each split into what the figures show, the accounting relationship, a possible reading, and what the Lab cannot tell you. Figures and calculations sit behind disclosures.
 - Relationships are stated as accounting ("Receivables increased and absorbed operating cash"), never as claims about people ("customers are in financial difficulty"). A possible reading is hedged. A contribution is called an accounting effect, not a cause.
+- The gap between net income and operating cash flow is explained from the statement's own reconciling items (ACCOUNTING_LAB_SPEC §20.7). "Timing" is used only for working capital; a disposal gain is not a timing difference.
 - No metric is rated. Higher margins, lower debt and higher returns are not called desirable, no industry benchmark is invented for a fictional business, and there is no health score or recommendation. Each metric states its formula and basis (flow, balance at this point, or average).
 - Comparisons name their baseline and the kind of difference (activity, measurement, counterfactual, payment timing); comparison-only treatments are labelled as such.
 - The banned-word list of §11.7a is extended with distress, fail, danger and "red flag", and is asserted over every analysis text.
@@ -410,6 +429,7 @@ The Economics module (ECONOMICS_SPEC) teaches through curiosity, not curriculum:
 - **Model outputs, not predictions.** The header says the experiments are models with stated assumptions, not forecasts. Readings describe what the model implies ("adds $1.50 million a year to interest expense"), never what will happen. No live or current data is shown or fetched.
 - **Assumptions are named as assumptions.** Inflation is "an assumption you set, held constant every year. It is not measured inflation and not a forecast." Elasticity is "an assumption, not an estimate." The benchmark rate is "not a current market rate."
 - **Distinctions the screens keep apart:** the benchmark rate and the contractual borrowing rate (with explicit pass-through); fixed and floating exposure; nominal and real values (exact Fisher relation, and the 1% approximation shown not to hold); movement along a curve, a shift of a curve, and a change in equilibrium (drawn differently: the price guide, a dashed old curve with an arrow, two equilibrium points); revenue, contribution profit, operating profit (only when fixed costs are included) and net income (not modeled).
+- **Point elasticity and larger changes (Phase 6C.2A.2).** Elasticity is defined for a very small price change. For the change on screen, the reading gives the model's price, quantity and revenue multipliers. The midpoint measure is named only as a different measure that is not used.
 - **Honest unavailable states.** A market without a valid interior equilibrium says so and why, with no equilibrium drawn; an average borrowing cost with no debt is "not defined"; operating profit without fixed costs is "Not modeled".
 - **No unsupported causal claims or advice.** A reading may give the mechanism inside the model ("each coffee carries $3.20 over its variable cost instead of $2.80, and the number sold changes too"); it does not claim what a central bank, market or business will do, and never recommends a price, investment or policy. The banned list `ECON_BANNED` (good, bad, better, worse, best, worst, optimal, should, must buy, recommend, always, never, guarantee, will rise/fall/happen, safe, risky, healthy, strong, weak) is asserted over every reading, notice, help text, method line, assumption and definition across 200 seeded cases; "good" as the economist's noun ("the good's own price") is allowed.
 - **Notices, not warnings.** Unusual settings (deflation, a negative benchmark, a price below variable cost, a large price change for constant elasticity, zero pass-through) add a plain sentence explaining what the model does there.

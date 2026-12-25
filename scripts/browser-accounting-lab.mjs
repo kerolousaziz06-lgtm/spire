@@ -1095,6 +1095,25 @@ try {
   check('…and the frontier, the fan chart and the risk card do not resize either', mv1.frontier === mv0.frontier && mv1.fan === mv0.fan && mv1.risk === mv0.risk, `${JSON.stringify(mv0)} / ${JSON.stringify(mv1)}`);
   await shot('17-montevue-retirement-open');
 
+  // ---- Phase 6C.2A.2 (A-01): a disposal gain is not a timing difference (ACCOUNTING_LAB_SPEC §20).
+  log('Phase 6C.2A.2: why operating cash differs from net income');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload({ waitUntil: 'networkidle0' });
+  await openLab();
+  await tabTo('Opening position');
+  await clickButton('Lantern Books: a bookshop (retail)');
+  if (await page.$('.al-opening .al-exp-confirm')) await clickButton('Start from Lantern Books');
+  await page.waitForFunction(() => document.querySelector('.al-statusbar')?.textContent.includes('118,000.00'));
+  await step('sell the fittings at a gain', async () => { await kind('disposeAsset'); await record('Equipment', 'Shop fittings'); await type('Cash received for it', 40000); });
+  await step('pay costs', async () => { await kind('payOperatingExpense'); await type('Expense paid', 5000); });
+  await toTop();
+  await page.click('button[aria-controls="al-analysis"]');
+  await page.waitForSelector('#al-analysis .al-fa');
+  const gapText = await text('#al-fa-panel');
+  check('Lantern Books: net income 17,000 with 5,000 of operating cash used is put down to the 22,000 gain, whose cash is investing',
+    gapText.includes('Net income was $17,000.00 while operating activities used $5,000.00') && /gain of \$22,000\.00/.test(gapText) && gapText.includes('investing activities'), gapText.slice(0, 700));
+  check('…and it is not called timing', gapText.includes('not a timing difference') && !gapText.includes('the timing, not the profit'), gapText.slice(0, 700));
+
   log('Isolation and errors');
   check('nothing was requested from outside the server under test', external.length === 0, external.slice(0, 3).join(' '));
   check('no console errors during the whole session', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));

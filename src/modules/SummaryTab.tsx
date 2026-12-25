@@ -11,7 +11,7 @@ import { useMemo } from 'react';
 import type { CompanyInput, Metric, Health } from '../lib/analysis';
 import { MissingData } from '../components/MissingData';
 import { assessQuality, reconcile } from '../lib/analysis';
-import { rateable, groupLabel, type FinancialGroup } from '../lib/financialSector';
+import { rateable, groupLabel, type BalanceDates, type FinancialGroup } from '../lib/financialSector';
 import { ReconNotice } from '../components/ReconNotice';
 import { valueCompany, describeAssumptions, FAIR_BAND, type DcfAssumptions, type ValuationClass } from '../lib/dcf';
 import { fmtPerShare } from '../lib/format';
@@ -33,10 +33,10 @@ function overall(all: Metric[]): Health {
 // Valuation tab (CALCULATION_SPEC §4): there is no second set of hidden
 // defaults. When the DCF has no usable result, the Summary says
 // "valuation not available" instead of inventing a value verdict.
-type Props = { input: CompanyInput; group?: FinancialGroup | null; assumptions: DcfAssumptions };
+type Props = { input: CompanyInput; group?: FinancialGroup | null; assumptions: DcfAssumptions; balanceDates?: BalanceDates };
 
-export function SummaryTab({ input, group = null, assumptions }: Props) {
-  const issues = useMemo(() => reconcile(input), [input]);
+export function SummaryTab({ input, group = null, assumptions, balanceDates }: Props) {
+  const issues = useMemo(() => reconcile(input, { balanceDates }), [input, balanceDates]);
   // Every state; only rated, available metrics count towards quality.
   // Not available, not meaningful and not defined are never rated, so they
   // can neither help nor hurt the verdict.
@@ -86,14 +86,15 @@ export function SummaryTab({ input, group = null, assumptions }: Props) {
   }
 
   // Quality is half the verdict. If the ratios behind it rest on figures
-  // that contradict each other, there is no honest combined call to make.
+  // that fail a check, there is no honest combined call to make.
   if (hasError || rated.length < 4) {
     return (
       <div className="summary">
         <ReconNotice issues={issues} />
         <MissingData
           what="the combined verdict"
-          fields={issues.flatMap((i) => (i.severity === 'error' ? i.fields : []))}
+          fields={[...new Set(issues.flatMap((i) => (i.severity === 'error' ? i.fields : [])))]}
+          conflict={hasError}
         />
       </div>
     );

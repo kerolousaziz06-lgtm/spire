@@ -441,7 +441,13 @@ Limits set with them:
   - Previewing "units returned" overwrote a refund typed beside it.
   - Each keystroke in the Lab's tax rate was its own Undo step.
 - **Settings, asset return and volatility: corrected in the supplement (Option A, approved 2026-12-25).** These cells were browser number fields that stored every keystroke, moved to the nearest limit. With 8% saved, `1e9` stored 30% and `1e` removed the override, both without a message. A volatility typed as `0.1` was stored as 0.11%. They now use the shared control with the same ranges, units and defaults (CALCULATION_SPEC §8.1.1).
-- **Open, needs an owner decision: "Reset to defaults" (Settings, Data).** Its description lists only assumptions, but it also returns units, number format, currency symbol and reduced motion to their defaults. Recommended: reset only what the description lists. The alternative is to add the display settings to the description. Not changed.
+- **"Reset to defaults" (Settings, Data): decided and done in Phase 6C.2A.2.** Option A: it resets only the assumptions its description lists.
+
+**Phase 6C.2A.2 (financial and economic interpretation): implemented.** Audit findings V-01, V-02, V-04, V-05, V-08, E-01 and A-01, and the Settings reset. Specifications: CALCULATION_SPEC §3.2.1, §3.2.2 and §8.1.1; ECONOMICS_SPEC §4.4; ACCOUNTING_LAB_SPEC §20.7. Tests: TESTING_STRATEGY §4.19.
+- **No figure, formula, threshold, tolerance or dataset value changed.** Only wording, one severity and what Reset clears.
+- **Consequence to confirm:** operating income above gross profit is now a caution, and cautions do not withhold ratings. BA's margins and Health verdict are therefore shown again. No other committed company is affected.
+- **Not adopted:** the audit's proposal to keep the ratings when a gap could be noncontrolling interests. The 26 companies stay unrated.
+- **Limits:** the data does not record whether a filed equity figure is the parent's or the total, noncontrolling interests are not collected, and no individual filing was checked.
 
 ### Phase 7: Visual redesign
 
@@ -510,6 +516,12 @@ Issues found while doing a phase, outside that phase's scope. Each item names th
 
 **Required pre-release corrections.** Must be fixed before any public release, whatever phase is current:
 - **M&A acquisition premium with no valid target price** (found in Phase 4D, below): `runMna` returns a premium of 0 and the offer field reads "0.0% premium" when no premium can be measured. It must be a missing value ("Not available" with its reason, CALCULATION_SPEC §1.1), never 0. Recorded as required in Phase 5A; not fixed there (outside its scope).
+
+**Found in Phase 6C.2A.2 (interpretation wording), not fixed:**
+- **Derived total liabilities can hide noncontrolling interests (Data).** Where a filer gives no total, the pipeline uses assets − equity. The balance check then passes by construction, and noncontrolling interests are counted as liabilities.
+- **Which equity was filed (Data).** The resolver takes parent equity first and total equity second, but the company file does not say which. Record the tag, and collect noncontrolling and redeemable interests.
+- **A dated zero for debt (Data).** CME shows total debt of 0 as of 2025-12-31 beside interest expense of $174.4M. The text repeats the figure it is given. Check the debt mapping.
+- **Summary with too few ratings (V-03).** With fewer than four ratings and no failed check, Summary names no missing figure. Its verdict wording ("a healthy, well-run business") also belongs to V-03.
 
 **Found in Phase 3C (input parsing, units and dates):**
 - **Cross-format paste confirmation (§8.1):** needs approval. In `eu` mode, pasting a US-formatted "331,839" reads as 331.839, as that format defines.
@@ -581,7 +593,7 @@ Issues found while doing a phase, outside that phase's scope. Each item names th
   - The gate cannot see it, because each figure is consistent with its own tag. A fix changes the resolver's revenue method, so it needs per-filer evidence (which line is the income statement's top line) and fixtures.
   - **Interim, implemented (resolver rule 7):** where the same filing reports `Revenues` for the same period and it disagrees with the chosen tag by more than 0.5%, revenue is withheld as `unresolved` with both values and the accession. 64 candidate companies are affected, CHTR included. This removes the wrong figures; it does not restore revenue. Restoring it per filer is still C11.
   - **Noncritical:** rule 7 also withholds revenue where the difference is legitimate and small (utilities and energy companies whose `Revenues` adds non-contract revenue such as alternative-revenue programmes or derivatives, 0.6–5%). Each needs the per-filer mapping review to publish the right total.
-- **Vantage balance check and noncontrolling interests.** CLX: assets − liabilities = $0.121B against parent equity of −$0.039B, so Vantage says the balance sheet "cannot be right". The $0.16B gap is probably noncontrolling interest; the Phase 3D check should allow for it once NCI is collected.
+- **Vantage balance check and noncontrolling interests.** CLX: assets − liabilities = $0.121B against parent equity of −$0.039B, so the balance check fails. Since Phase 6C.2A.2 the message says what could account for it, without choosing. The cause is not confirmed; the check can allow for noncontrolling interests once they are collected.
 - **Successors and spin-offs (C8): implemented.** A shorter history is accepted only with a reviewed corporate event its own filings confirm (DATA_COVERAGE_SPEC §9.7); the global guard is unchanged and histories are never combined. Remaining, noncritical:
   - SN (20-F to 10-K) waits for C2;
   - each new event file row needs a reviewer, like the mapping registry (C7);

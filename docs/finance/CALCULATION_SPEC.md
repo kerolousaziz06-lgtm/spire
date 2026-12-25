@@ -296,10 +296,31 @@ Shares are the cover-page basic count. Diluted shares are not available in the d
 
 **Status: Implemented in Phase 3D** as specified below (`reconcile` severity `info`, id `negative-equity`). The figures are never adjusted; A = L + E within 1% stays an error.
 
-1. When shareholders' equity ≤ 0: ROE, debt-to-equity, the DuPont equity multiplier and P/B are **Not meaningful**, with the reason: "Shareholders' equity is negative (liabilities exceed assets), so ratios that divide by equity have no normal interpretation. This is common after large buybacks or accumulated losses."
+1. When shareholders' equity ≤ 0: ROE, debt-to-equity, the DuPont equity multiplier and P/B are **Not meaningful**, with a reason that says equity is negative, or zero. (Phase 6C.2A.2: the reason no longer says "liabilities exceed assets". With noncontrolling interests, parent equity can be negative while assets exceed liabilities, as at CLX.)
 2. ROA, debt-to-assets, margins and interest coverage remain meaningful and **rated** (they no longer depend on a flagged field).
 3. The reconciliation rule `tl>ta` (total liabilities > total assets) is **no longer an error**. It becomes a new **information** severity: "Negative equity". Information issues never withhold ratings or the Summary verdict. The balance-sheet identity check (`identity`, A = L + E within 1%) remains an error and still catches inconsistent entries, including a positive equity entered alongside TL > TA.
 4. Code implication: `ReconSeverity` gains a third value `'info'`; `unratableFields` continues to consider only `'error'`.
+
+### 3.2.1 What a failed check means (Phase 6C.2A.2, audit V-01 and V-05)
+
+**Status: implemented.** No formula, tolerance, threshold or rating changed. The digest in `verify:universe` section I proves that every ratio and DuPont figure of the 189 committed companies is the same as before.
+
+- **`identity`** stays an error with the 1% tolerance, and the ratings that use the three figures stay withheld. The message states both figures and the gap. It does not say that a filing is wrong.
+  - *Assets − liabilities above equity.* The equity field is normally the parent's shareholders' equity. What is left after liabilities belongs to all equity interests. Noncontrolling interests or redeemable equity could be the difference; so could a mistyped figure. Spire collects neither of the first two, so it says that it cannot tell which. It never fills the gap.
+  - *Equity above assets − liabilities.* Noncontrolling interests usually push the other way, so the message asks for the entries to be checked.
+  - *Different filed dates.* A filled company keeps the filed dates of the three figures in its profile (`CompanyProfile.balanceDates`). When they differ (SO), the message names them. An edit to any of the three drops the dates.
+- **`oi>gp`** is a caution, not an error. A gain or other operating income recorded below gross profit can lift operating income above it. Cautions never withhold ratings, so BA's margins and Health verdict are rated again. BA is the only committed company affected.
+- **`gp>rev`** is still an error.
+- **Summary** says the verdict is withheld. It no longer asks for figures that are already present.
+
+### 3.2.2 What the ratio sentences may claim (Phase 6C.2A.2, audit V-02, V-04, V-08)
+
+- **DuPont** text is arithmetic: net margin × asset turnover × equity multiplier. No factor is called the cause and none is praised. A loss is explained as a loss. The multiplier counts every claim ahead of parent equity, so from 3× the text also gives interest-bearing debt as a share of assets, or says that no debt figure is available.
+- **ROE and ROIC** use different profit and different capital. The gap can come from financing, cash, tax or one-off items. ROIC says nothing about value creation without a cost of capital, which Spire does not estimate.
+- **ROA** is after interest. With the same operating income and assets, more interest means a lower ROA.
+- **EBITDA** is operating income before depreciation and amortization, an earnings measure and not cash.
+- **Quick ratio** subtracts inventory only, so prepaid expenses and other current assets are still counted.
+- A negative value has its own sentence. None says "earned −30¢".
 
 ### 3.3 ROIC tax rate (V6)
 
@@ -783,6 +804,8 @@ It never holds anything else, at any keystroke. Nothing has to be put right on l
 - **Writes.** The model is written only when its value changes. A refused paste writes nothing. A refused entry whose first digits were valid writes twice: the preview and its undoing.
 - **State that follows a number.** Where one number changes others, the parent restores them all with the baseline (`onEditStart`): a refund typed beside the units returned, and the Lab's undo history for the tax rate. One edit of that rate is now one Undo step.
 - **Accessibility.** The message is announced (`role="alert"`), tied to the field (`aria-describedby`), and the field is marked `aria-invalid`.
+
+**Reset to defaults (Settings, Data; Phase 6C.2A.2, option A approved by the owner).** `resetAssumptions` returns only what the description lists: the risk-free rate, inflation, rebalancing, the default number of paths and every asset override. Units, number format, currency symbol, reduced motion and any other saved value stay as they are.
 
 **Settings, asset return and volatility** (since the Phase 6C.2A.1 supplement). These cells follow the same contract:
 - **Ranges, unchanged:** return −20% to 30%, volatility 0.1% to 100%. An entry outside them is refused with the range in the message. It is no longer moved to the nearest limit.

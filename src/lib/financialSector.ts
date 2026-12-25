@@ -17,6 +17,8 @@
 // ratio) are not computed: they need data the pipeline does not collect.
 // ============================================================
 
+import { parseIsoDate } from './dates';
+
 export type FinancialGroup = 'bank' | 'insurer' | 'broker';
 
 export function financialGroupOf(sic: string | number | null | undefined): FinancialGroup | null {
@@ -67,12 +69,26 @@ export function groupLabel(group: FinancialGroup): string {
 // reloading. Cleared when the figures stop describing that company: reset
 // to the sample, a saved company loaded, all data cleared. Editing a figure
 // keeps it -- it is still the same company.
-export type CompanyProfile = { ticker: string; sic: string | null };
+/** The date each side of the balance sheet was filed for, when the figures
+ *  came from a ticker and have not been edited since. */
+export type BalanceField = 'totalAssets' | 'totalLiabilities' | 'shareholdersEquity';
+export const BALANCE_FIELDS: readonly BalanceField[] = ['totalAssets', 'totalLiabilities', 'shareholdersEquity'];
+export type BalanceDates = Partial<Record<BalanceField, string>>;
+
+export type CompanyProfile = {
+  ticker: string; sic: string | null;
+  /** The filed dates behind the balance sheet check, kept only while those
+   *  three figures are the filed ones (Vantage drops them on an edit). */
+  balanceDates?: BalanceDates;
+};
 
 export function reviveProfile(raw: unknown): CompanyProfile | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
   if (typeof r.ticker !== 'string' || !r.ticker) return null;
   const sic = typeof r.sic === 'string' && /^\d{3,4}$/.test(r.sic) ? r.sic : null;
-  return { ticker: r.ticker, sic };
+  const raws = r.balanceDates && typeof r.balanceDates === 'object' ? r.balanceDates as Record<string, unknown> : {};
+  const dates: BalanceDates = {};
+  for (const f of BALANCE_FIELDS) if (parseIsoDate(raws[f])) dates[f] = raws[f] as string;
+  return { ticker: r.ticker, sic, ...(Object.keys(dates).length ? { balanceDates: dates } : {}) };
 }

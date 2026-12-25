@@ -123,6 +123,14 @@ export const DEFAULT_SETTINGS: Settings = {
   display: DEFAULT_DISPLAY,
 };
 
+/** "Reset to defaults" in Settings: exactly the assumptions its description
+ *  lists. Units, number format, currency symbol, reduced motion and the
+ *  retired tail severity are the user's own and stay (Phase 6C.2A.2). */
+export function resetAssumptions(s: Settings): Settings {
+  const { riskFreeRate, inflation, rebalancing, defaultNumPaths } = DEFAULT_ASSUMPTIONS;
+  return { ...s, assumptions: { ...s.assumptions, riskFreeRate, inflation, rebalancing, defaultNumPaths, assetOverrides: {} } };
+}
+
 // ---- Bounds ---------------------------------------------------------
 // Not decoration. A volatility of 0 divides by zero in the Sharpe ratio,
 // and a negative one is meaningless; both would produce a confidently

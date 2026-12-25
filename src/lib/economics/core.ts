@@ -18,7 +18,7 @@ export type Unit =
   | 'years'
   | 'quantity'         // units of a good
   | 'price'            // dollars per unit
-  | 'elasticity';      // a unit-free ratio of percentage changes
+  | 'elasticity';      // unit-free: percentage changes compared for a very small price change
 
 export type EconVariable = {
   key: string;

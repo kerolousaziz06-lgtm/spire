@@ -31,12 +31,12 @@ const financial = (group: FinancialGroup | null, what: string) =>
 
 export function explainStatements(c: CompanyInput, issues: ReconIssue[]): ContextualExplanation {
   if (issues.some((i) => i.id === 'identity')) {
-    return withheld('The balance sheet entered does not balance, so the statements cannot be tied together here. Check the figures flagged above.');
+    return withheld('Assets, liabilities and shareholders’ equity do not reconcile here, so the statements cannot be tied together. The notice above gives the gap and what could account for it.');
   }
   const parts: ExplanationPart[] = [];
   const { totalAssets: a, totalLiabilities: l, shareholdersEquity: e, netIncome: ni, operatingCashFlow: ocf, capex } = c;
   if (a !== null && l !== null && e !== null) {
-    parts.push(part('attribution', `Balance sheet: assets ${money(a)} = liabilities ${money(l)} + equity ${money(e)} (within rounding).`));
+    parts.push(part('attribution', `Balance sheet: assets ${money(a)} = liabilities ${money(l)} + equity ${money(e)}, to within the 1% of assets Spire allows.`));
   }
   if (ni !== null && ocf !== null) {
     parts.push(part('result', `Income statement to cash: net income ${money(ni)}, operating cash flow ${money(ocf)}.`));
@@ -147,7 +147,7 @@ export function explainCashQuality(ms: Metric[], c: CompanyInput, group: Financi
   if (conv !== null && c.operatingCashFlow !== null && c.netIncome !== null) {
     parts.push(part('attribution', `Operating cash flow ${money(c.operatingCashFlow)} against net income ${money(c.netIncome)}: a difference of ${money(c.operatingCashFlow - c.netIncome)}.`));
     parts.push(part('interpretation', conv < 1
-      ? 'Less cash than profit may reflect working capital building up or gains that brought no cash. One year is not a pattern.'
+      ? 'Less cash than profit may reflect working capital building up, or gains whose cash is counted under investing. One year is not a pattern.'
       : 'Cash at or above profit can reflect non-cash charges such as depreciation, or payment timing. One year is not a pattern.'));
   }
   return explained(...parts, ...gaps);

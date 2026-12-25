@@ -83,9 +83,20 @@ export function readPricing(r: PricingResult): Reading {
   const lines: string[] = [];
   const e = trimNumber(x.elasticity).replace('-', '−');
   if (x.priceChange !== 0) {
-    if (r.revenueRule === 'falls') lines.push(`At an assumed elasticity of ${e}, the percentage change in quantity is larger than the percentage change in price (demand is elastic), so revenue moves opposite to the price.`);
-    else if (r.revenueRule === 'rises') lines.push(`At an assumed elasticity of ${e}, the percentage change in quantity is smaller than the percentage change in price (demand is inelastic), so revenue moves with the price.`);
-    else lines.push('At an elasticity of exactly −1, revenue is the same at every price under this model.');
+    // Elasticity compares percentage changes only for a very small price
+    // change. Over a larger one (+50% at −1.2 sells 38.5% fewer) the two
+    // percentages can rank either way, so the direction of revenue is said
+    // from the model's own multipliers: (1 + Δ) × (1 + Δ)^E.
+    if (x.elasticity === 0) {
+      lines.push('At an assumed elasticity of 0, the number sold does not respond to the price, so revenue moves with the price, in the same proportion.');
+    } else {
+      const p = a.price / b.price, q = a.quantity / b.quantity;
+      lines.push(`An elasticity of ${e} describes a very small price change: a 1% rise sells about ${trimNumber(-x.elasticity)}% fewer. Over a larger change the percentages do not scale up the same way, so compare the multipliers.`);
+      lines.push(`Here price is multiplied by ${p.toFixed(3)} and quantity by ${q.toFixed(3)}, so revenue is multiplied by ${(p * q).toFixed(3)}. ${
+        r.revenueRule === 'falls' ? 'Demand is elastic (below −1): along this curve, revenue moves opposite to the price.'
+        : r.revenueRule === 'rises' ? 'Demand is inelastic (between −1 and 0): along this curve, revenue moves with the price.'
+        : 'At exactly −1 the two cancel out: revenue is the same at every price under this model.'}`);
+    }
     if (Math.sign(r.revenueChange) !== Math.sign(r.contributionChange) && r.contributionChange !== 0 && r.revenueChange !== 0) {
       lines.push(`Revenue and contribution profit move in opposite directions: each coffee carries ${fmtUsd(a.price - x.unitCost, 2)} over its variable cost instead of ${fmtUsd(b.price - x.unitCost, 2)}, and the number sold changes too.`);
     }

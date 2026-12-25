@@ -17,7 +17,7 @@ import { ValuationTab } from './ValuationTab';
 import { SummaryTab } from './SummaryTab';
 import { LboTab } from './LboTab';
 import { type CompanyInput } from '../lib/analysis';
-import { financialGroupOf, type CompanyProfile } from '../lib/financialSector';
+import { BALANCE_FIELDS, financialGroupOf, type CompanyProfile } from '../lib/financialSector';
 import { PresetBar } from '../components/PresetBar';
 import type { CompanyPreset } from '../lib/presets';
 import type { DcfAssumptions } from '../lib/dcf';
@@ -80,6 +80,16 @@ export function Vantage({
     if (rateAssumptions && onRateAssumptions && rateAssumptions.companyKey !== null) onRateAssumptions(DEFAULT_COMPANY_RATE_ASSUMPTIONS);
   };
 
+  // The filed dates describe the filed figures: an edit to any of the three
+  // drops them, so a gap the user typed is never put down to filing dates.
+  const edit = (next: CompanyInput) => {
+    if (profile?.balanceDates && BALANCE_FIELDS.some((f) => next[f] !== input[f])) {
+      const { balanceDates: _dropped, ...rest } = profile;
+      onProfile(rest);
+    }
+    onInput(next);
+  };
+
   const [tab, setTab] = useState<Tab>('health');
   const [collapsed, setCollapsed] = useState(false);
 
@@ -87,11 +97,11 @@ export function Vantage({
     <div className="vantage">
       <InputSidebar
         input={input}
-        onChange={onInput}
+        onChange={edit}
         autoFillTicker={autoFillTicker}
         onAutoFilled={onAutoFilled}
         onReset={() => { changeCompany(); onProfile(null); onResetInput(); }}
-        onTicker={(ticker, sic) => { changeCompany(); onProfile({ ticker, sic }); }}
+        onTicker={(ticker, sic, balanceDates) => { changeCompany(); onProfile({ ticker, sic, balanceDates }); }}
         collapsed={collapsed}
         onToggle={() => setCollapsed((c) => !c)}
       />
@@ -129,13 +139,13 @@ export function Vantage({
         </div>
 
         <div className="vantage-content">
-          {tab === 'health' && <HealthTab input={input} group={group} ticker={profile?.ticker ?? null}
+          {tab === 'health' && <HealthTab input={input} group={group} ticker={profile?.ticker ?? null} balanceDates={profile?.balanceDates}
             rateExperiment={rateAssumptions && onRateAssumptions
               ? <CompanyRateExperiment input={input} ticker={profile?.ticker ?? null} group={group} assumptions={rateAssumptions} onAssumptions={onRateAssumptions} />
               : null} />}
           {tab === 'valuation' && <ValuationTab input={input} ticker={profile?.ticker ?? null} group={group} assumptions={dcf} onAssumptions={onDcf} />}
           {tab === 'lbo' && <LboTab input={input} group={group} assumptions={lbo} onAssumptions={onLbo} />}
-          {tab === 'summary' && <SummaryTab input={input} group={group} assumptions={dcf} />}
+          {tab === 'summary' && <SummaryTab input={input} group={group} assumptions={dcf} balanceDates={profile?.balanceDates} />}
         </div>
       </div>
     </div>

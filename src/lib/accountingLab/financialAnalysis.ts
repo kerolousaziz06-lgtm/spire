@@ -546,6 +546,57 @@ const d = (x: FindingContext, read: (r: Report) => Cents) => read(x.b) - read(x.
 const NI = (r: Report) => r.incomeStatement.netIncome;
 const OCF = (r: Report) => r.cashFlow.operatingIndirect.total;
 
+// ---- why operating cash flow differs from net income (Phase 6C.2A.2, A-01) ----------------------
+
+export type GapKind = 'workingCapital' | 'depreciationAmortization' | 'disposal' | 'otherNoncash';
+export interface CashGap {
+  netIncome: Cents;
+  operatingCash: Cents;
+  /** Operating cash flow − net income: exactly the sum of the groups. */
+  gap: Cents;
+  /** The indirect method's own lines, by kind, largest first; kinds that net to zero are left out. */
+  groups: { kind: GapKind; amount: Cents }[];
+  /** Kinds that lowered, and kinds that raised, operating cash relative to net income (both positive). */
+  lowering: Cents;
+  raising: Cents;
+  /**
+   * The one kind that accounts for MORE THAN HALF of everything pushing in the direction of the gap; null when
+   * none does, or there is no gap. Kinds pushing the other way are offsets and are reported beside it.
+   */
+  main: GapKind | null;
+}
+
+/** Which kind each noncash line of the indirect method is. Every working capital line, credit losses included
+ *  (the engine nets the allowance into receivables), is working capital, as the statement presents it. */
+const gapKindOf = (key: AccountId): GapKind =>
+  key === 'accumulatedDepreciation' || key === 'accumulatedAmortization' ? 'depreciationAmortization'
+    : key === 'gainLossOnDisposal' ? 'disposal' : 'otherNoncash';
+
+/** Splits operating cash flow less net income by kind of reconciling item. Reads the engine's lines; computes no accounting. */
+export function cashGap(x: Pick<FindingContext, 'a' | 'b'>): CashGap {
+  const ia = x.a.cashFlow.operatingIndirect, ib = x.b.cashFlow.operatingIndirect;
+  const totals = new Map<GapKind, Cents>();
+  const put = (kind: GapKind, amount: Cents) => totals.set(kind, (totals.get(kind) ?? 0) + amount);
+  for (const [sign, side] of [[1, ib], [-1, ia]] as const) {
+    for (const l of side.workingCapital) put('workingCapital', sign * l.amount);
+    for (const l of side.noncashAdjustments) put(gapKindOf(l.key), sign * l.amount);
+  }
+  const groups = [...totals].map(([kind, amount]) => ({ kind, amount })).filter((g) => g.amount !== 0)
+    .sort((p, q) => Math.abs(q.amount) - Math.abs(p.amount));
+  const sumOf = (s: 1 | -1) => groups.filter((g) => Math.sign(g.amount) === s).reduce((t, g) => t + Math.abs(g.amount), 0);
+  const lowering = sumOf(-1), raising = sumOf(1);
+  const netIncome = NI(x.b) - NI(x.a), operatingCash = OCF(x.b) - OCF(x.a), gap = operatingCash - netIncome;
+  const top = groups.find((g) => gap !== 0 && Math.sign(g.amount) === Math.sign(gap));
+  return { netIncome, operatingCash, gap, groups, lowering, raising, main: top && Math.abs(top.amount) * 2 > (gap < 0 ? lowering : raising) ? top.kind : null };
+}
+
+const GAP_LABEL: Record<GapKind, string> = {
+  workingCapital: 'working capital changes', depreciationAmortization: 'depreciation and amortization',
+  disposal: 'gains and losses on disposals', otherNoncash: 'other noncash items',
+};
+const signed = (c: Cents) => `${c < 0 ? '−' : '+'}${$(c)}`;
+const gapList = (gs: readonly { kind: GapKind; amount: Cents }[]) => gs.map((g) => `${GAP_LABEL[g.kind]} ${signed(g.amount)}`).join('; ');
+
 export const RULES: readonly Rule[] = [
   {
     id: 'negativeCash', title: 'Cash is below zero', priority: 100,
@@ -583,15 +634,33 @@ export const RULES: readonly Rule[] = [
     run: (x) => {
       const ni = d(x, NI), ocf = d(x, OCF);
       if (!(ni > 0 && ocf < 0)) return null;
-      const lines = wcDiffs(x).filter((l) => l.amount < 0).sort((p, q) => p.amount - q.amount).slice(0, 2);
+      // Every reason comes from the statement's own reconciling items; the main one is named by cashGap's rule.
+      const g = cashGap(x);
+      const wc = g.groups.find((k) => k.kind === 'workingCapital')?.amount ?? 0;
+      const gain = g.groups.find((k) => k.kind === 'disposal')?.amount ?? 0;
+      const all = wcDiffs(x), lines = wc < 0 ? all.filter((l) => l.amount < 0).sort((p, q) => p.amount - q.amount).slice(0, 2) : [];
+      const offsets = g.groups.filter((k) => k.amount > 0);
+      const share = g.main === null ? '' : (() => {
+        const amount = Math.abs(g.groups.find((k) => k.kind === g.main)!.amount);
+        return amount === g.lowering ? `all of the ${$(g.lowering)}` : `${$(amount)} of the ${$(g.lowering)}`;
+      })();
       return {
         parts: [
           { kind: 'observation', text: `Net income was ${$(ni)} while operating activities used ${$(ocf)}.` },
           ...lines.map((l) => ({ kind: 'relationship' as const, text: workingCapitalPhrase(l.key, l.amount) })),
-          { kind: 'interpretation', text: 'Revenue or costs were recorded before the cash moved; the timing, not the profit, explains the gap.' },
-          { kind: 'needed', text: 'When the cash will arrive depends on customers and suppliers, which the Lab does not model.' },
+          ...(lines.length > 0 && all.length > lines.length ? [{ kind: 'relationship' as const, text: `Together, all working capital changes lowered operating cash by ${$(wc)}.` }] : []),
+          ...(gain < 0 ? [{ kind: 'relationship' as const, text: `A net gain of ${$(gain)} on disposals is part of net income, but any cash from the sale is counted under investing activities, so it is taken out of operating cash flow.` }] : []),
+          ...(offsets.length ? [{ kind: 'relationship' as const, text: `Working the other way: ${gapList(offsets)}.` }] : []),
+          { kind: 'interpretation', text:
+            g.main === 'workingCapital' ? `Working capital is ${share} that lowered operating cash below net income: revenue or costs were recorded in a different period from the cash.`
+            : g.main === 'disposal' ? `The disposal gain is ${share} that lowered operating cash below net income. That is not a timing difference: the sale is an investing activity.`
+            : `No single kind of item is more than half of the ${$(g.lowering)} that lowered operating cash below net income: ${gapList(g.groups.filter((k) => k.amount < 0))}.` },
+          { kind: 'needed', text: wc < 0
+            ? 'When cash tied up in working capital comes back depends on customers and suppliers, which the Lab does not model.'
+            : 'Whether other assets will be sold later is a decision these statements do not show.' },
         ],
-        cites: [{ label: 'Net income', value: ni }, { label: 'Operating cash flow', value: ocf }, ...lines.map((l) => ({ label: `Working capital line (${WC_NAME[l.key] ?? l.key})`, value: l.amount }))],
+        cites: [{ label: 'Net income', value: ni }, { label: 'Operating cash flow', value: ocf }, ...lines.map((l) => ({ label: `Working capital line (${WC_NAME[l.key] ?? l.key})`, value: l.amount })),
+          ...g.groups.map((k) => ({ label: `Reconciling items: ${GAP_LABEL[k.kind]}`, value: k.amount }))],
       };
     },
   },
@@ -734,13 +803,17 @@ export const RULES: readonly Rule[] = [
     id: 'noncashExpenses', title: 'Expenses that used no cash in the period', priority: 40,
     run: (x) => {
       const a = x.a.cashFlow.operatingIndirect.noncashAdjustments, b = x.b.cashFlow.operatingIndirect.noncashAdjustments;
-      const lines = b.map((l) => ({ label: l.label, amount: l.amount - lineOf(a, l.key) })).filter((l) => l.amount > 0);
+      const lines = b.map((l) => ({ kind: gapKindOf(l.key), label: l.label, amount: l.amount - lineOf(a, l.key) })).filter((l) => l.amount > 0);
       const total = lines.reduce((s, l) => s + l.amount, 0);
       if (total <= 0) return null;
+      const has = (k: GapKind) => lines.some((l) => l.kind === k);
+      const loss = lines.find((l) => l.kind === 'disposal');
       return {
         parts: [
-          { kind: 'observation', text: `${lines.map((l) => `${l.label} of ${$(l.amount)}`).join(' and ')} reduced net income without using cash in the period.` },
-          { kind: 'relationship', text: 'The cash for an asset is spent when it is bought (investing activities); depreciation and similar charges spread its cost over its use, so they are added back to reach operating cash flow.' },
+          { kind: 'observation', text: `${lines.map((l) => (l.kind === 'disposal' ? `a net loss of ${$(l.amount)} on disposals` : `${l.label} of ${$(l.amount)}`)).join(' and ').replace(/^a/, 'A')} reduced net income without using operating cash in the period.` },
+          ...(has('depreciationAmortization') ? [{ kind: 'relationship' as const, text: 'The cash for an asset is spent when it is bought (investing activities); depreciation and amortization spread its cost over its use, so they are added back to reach operating cash flow.' }] : []),
+          ...(has('otherNoncash') ? [{ kind: 'relationship' as const, text: 'An impairment writes an asset down to a lower value. No cash moves when it is recorded, so it is added back.' }] : []),
+          ...(loss ? [{ kind: 'relationship' as const, text: 'A disposal loss compares what the sale brought in with the asset’s carrying amount. Any cash from the sale is counted under investing activities, so the loss is added back.' }] : []),
         ],
         cites: lines.map((l) => ({ label: l.label, value: l.amount })),
       };
@@ -752,16 +825,15 @@ export const RULES: readonly Rule[] = [
       const ni = d(x, NI), ocf = d(x, OCF), inv = d(x, (r) => r.cashFlow.investing.total), fin = d(x, (r) => r.cashFlow.financing.total);
       const cash = d(x, (r) => r.cashFlow.closingCash);
       if (ni === 0 && cash === 0 && ocf === 0) return null;
-      const ia = x.a.cashFlow.operatingIndirect, ib = x.b.cashFlow.operatingIndirect;
-      const items = [...lineDiffs(ia.noncashAdjustments, ib.noncashAdjustments), ...lineDiffs(ia.workingCapital, ib.workingCapital)]
-        .sort((p, q) => Math.abs(q.amount) - Math.abs(p.amount)).slice(0, 2);
+      const g = cashGap(x);
       const sgn = (c: Cents) => `${c < 0 ? '−' : ''}${$(c)}`;
       return {
         parts: [
           { kind: 'observation', text: `Net income was ${sgn(ni)}. Cash changed by ${sgn(cash)}: operating ${sgn(ocf)}, investing ${sgn(inv)}, financing ${sgn(fin)}.` },
-          { kind: 'relationship', text: ni === ocf
-            ? 'Operating cash flow equals net income here: no noncash item or working capital change separates them.'
-            : `Operating cash flow differs from net income by ${sgn(ocf - ni)}. The largest items: ${items.map((i) => `${i.label} (${i.amount < 0 ? '−' : '+'}${$(i.amount)})`).join('; ')}.` },
+          { kind: 'relationship', text: ni !== ocf
+            ? `Operating cash flow differs from net income by ${sgn(ocf - ni)}: ${gapList(g.groups)}.`
+            : g.groups.length > 0 ? `Operating cash flow equals net income here because the items between them cancel out: ${gapList(g.groups)}.`
+            : 'Operating cash flow equals net income here: working capital changes net to zero and there is no noncash item or disposal gain between them.' },
         ],
         cites: [{ label: 'Net income', value: ni }, { label: 'Change in cash', value: cash }, { label: 'Operating cash flow', value: ocf }, { label: 'Investing cash flow', value: inv }, { label: 'Financing cash flow', value: fin }],
       };

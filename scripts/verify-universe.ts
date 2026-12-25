@@ -13,18 +13,26 @@
 //   M  mapCompany: multi-class price withheld, the filed effective tax rate
 //   A  search: share-class aliases resolve to the one company file
 //   P  peer statistics: eligible n, quartiles, small samples (peers.ts)
+//   I  what Vantage says about each of the committed companies (Phase 6C.2A.2)
 // ============================================================
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createHarness, EXIT_ABORTED, EXIT_PASS } from './verify/harness';
 import { expectedChecks, validate, type Dataset, type RegistryEntry } from './verify/data-checks';
 import { CASES, dataset, REF, registryOf, UNIVERSE } from './verify/fixture-dataset';
 import { mapCompany, effectiveTax, type FactRow } from '../api/_lib/mapCompany';
 import { fetchTicker, fetchLoadedTickers } from '../src/lib/tickerFetch';
 import { peerStats, percentileIn, MIN_PEERS, SMALL_SAMPLE_BELOW } from '../src/lib/peers';
-import { assessProfitability, assessMultiples, assessEfficiency, assessQuality, type CompanyInput } from '../src/lib/analysis';
+import { assessProfitability, assessLiquidity, assessLeverage, assessMultiples, assessEfficiency, assessQuality, dupont, reconcile, unratableFields, type CompanyInput } from '../src/lib/analysis';
+import { financialGroupOf } from '../src/lib/financialSector';
+import { explainRoe } from '../src/lib/learn/explain';
+import { explainCashQuality, explainMargins, explainStatements } from '../src/lib/learn/vantage';
 import { valueCompany, DEFAULT_DCF_ASSUMPTIONS } from '../src/lib/dcf';
 import { lboForCompany, DEFAULT_LBO_ASSUMPTIONS } from '../src/lib/lbo';
 
-const MIN_ASSERTIONS = 56;
+/** Every ratio, state, rating and DuPont figure of the 189 committed companies, computed at 04e2721 before the wording changed. */
+const FIGURES_DIGEST = '4f35965c1e5c0781';
+const MIN_ASSERTIONS = 74;
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 process.on('unhandledRejection', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
@@ -249,6 +257,69 @@ h.section('P  peers');
   say('percentile at the ends is 0 and 100', percentileIn(1, [1, 2, 3, 4]) === 0 && percentileIn(4, [1, 2, 3, 4]) === 100);
   say('no percentile below the minimum peer count', percentileIn(1, [1, 2]) === null);
   say('no percentile for a company without the value', percentileIn(null, [1, 2, 3]) === null);
+}
+
+// ------------------------------------------------------------------
+// I  every committed company through the interpretation text
+// ------------------------------------------------------------------
+console.log('I  interpretation, every committed company');
+h.section('I  interpretation');
+{
+  const DIR = 'public/data/companies';
+  const rows = readdirSync(DIR).filter((f) => f.endsWith('.json') && f !== 'index.json').sort().map((f) => {
+    const j = JSON.parse(readFileSync(`${DIR}/${f}`, 'utf8'));
+    // Billions, as the app shows them by default.
+    const input = Object.fromEntries(Object.entries(j.input).map(([k, v]) => [k, v === null || k === 'sharePrice' ? v : (v as number) / 1e9])) as CompanyInput;
+    const group = financialGroupOf(j.sic), a = j.meta.asOf;
+    const issues = reconcile(input, { balanceDates: { totalAssets: a.totalAssets, totalLiabilities: a.totalLiabilities, shareholdersEquity: a.shareholdersEquity } });
+    const ctx = { group };
+    const raw = [...assessProfitability(input, ctx), ...assessLiquidity(input, ctx), ...assessLeverage(input, ctx), ...assessEfficiency(input, ctx), ...assessMultiples(input, ctx)];
+    const metrics = [...assessQuality(input, ctx), ...assessMultiples(input, ctx)];
+    const by = (k: string) => metrics.find((m) => m.key === k)!;
+    const dp = dupont(input);
+    const learn = [explainStatements(input, issues), explainMargins(metrics, group), explainCashQuality(metrics, input, group), explainRoe(by('roe'), by('roa'), dp)].flatMap((e) => e.parts.map((p) => p.text));
+    const texts = [...issues.flatMap((i) => [i.message, i.short ?? '']), ...metrics.map((m) => m.meaning), dp?.driver ?? '', ...learn];
+    return { t: j.ticker as string, input, group, issues, raw, metrics, by, dp, texts };
+  });
+  say('all 189 committed companies are read', rows.length === 189, String(rows.length));
+
+  // The wording changed; the figures, states and guideline ratings under it did not.
+  const figures = rows.map((r) => `${r.t}|${r.raw.map((m) => `${m.key}:${m.state}:${m.value === null ? '' : m.value.toPrecision(12)}:${m.verdict}`).join(',')}|${r.dp ? [r.dp.netMargin, r.dp.assetTurnover, r.dp.equityMultiplier, r.dp.roe].map((x) => (x === null ? '' : x.toPrecision(12))).join(',') : ''}`);
+  const digest = createHash('sha256').update(figures.join('\n')).digest('hex').slice(0, 16);
+  say('every ratio, state, guideline rating and DuPont figure is the one from before the wording changed', digest === FIGURES_DIGEST, digest);
+
+  const none = (name: string, re: RegExp) => { const x = rows.filter((r) => r.texts.some((s) => re.test(s))).map((r) => r.t); say(name, x.length === 0, `${x.length}: ${x.slice(0, 6).join(' ')}`); };
+  none('no filing is called wrong, unbalanced or impossible', /does not balance|cannot be right|must be wrong|cannot be higher|impossib/i);
+  none('no praise or blame for a return', /impressive|high-quality|riskier than|borrowed money|operating skill|earned rather than leveraged|a lot of debt|fat margins|sweats|squeez/i);
+  none('no measure is said to be beyond debt’s influence', /cannot flatter|can['’]t flatter|flattered/i);
+  none('no earnings measure is called cash, and no ratio is called safe or dangerous', /cash operating profit|cash earnings|truly liquid|pure cash|spendable|safer|sturdier|dangerous|red flag|outright/i);
+  none('no value creation is claimed', /(creates|created|destroys|destroyed) value(?!.*cost of capital)/i);
+  none('no non-number reaches the text', /NaN|Infinity|undefined|null/);
+  none('no negative cents', /[-−]\d+(\.\d+)?¢/);
+
+  const IDENTITY = 'AEP APD BEN BLK CVX D EQT FANG FE GPN IVZ KMI LIN LNG MPC NEE PLD PM PSX SLB SO SPGI THC TROW TW VIRT'.split(' ');
+  const identity = (r: (typeof rows)[number]) => r.issues.find((i) => i.id === 'identity');
+  const gap = rows.filter(identity);
+  say('the same 26 companies fail the balance check, still as an error that withholds ratings', JSON.stringify(gap.map((r) => r.t)) === JSON.stringify(IDENTITY)
+    && gap.every((r) => identity(r)!.severity === 'error' && unratableFields(r.issues).has('shareholdersEquity') && r.by('roe').health === null && r.by('debtToAssets').health === null));
+  say('…each offers causes only as possibilities and says the figures cannot show which', gap.every((r) => /could/.test(identity(r)!.message) && /cannot (show|tell)/.test(identity(r)!.message)));
+  say('…and only SO, whose dates differ, is told that they do', JSON.stringify(gap.filter((r) => /\d{4}-\d\d-\d\d/.test(identity(r)!.message)).map((r) => r.t)) === '["SO"]');
+  say('BA is the only company with operating income above gross profit, as a caution', JSON.stringify(rows.filter((r) => r.issues.some((i) => i.id === 'oi>gp' && i.severity === 'caution')).map((r) => r.t)) === '["BA"]');
+
+  const neg = rows.filter((r) => r.dp !== null && r.dp.roe !== null && r.dp.roe < 0);
+  say('the six negative returns on equity are read as losses', JSON.stringify(neg.map((r) => r.t)) === JSON.stringify(['BAX', 'GILD', 'GPN', 'INTC', 'IVZ', 'XRAY'])
+    && neg.every((r) => /net income is negative/i.test(r.dp!.driver) && /lost/.test(r.by('roe').meaning)));
+  const levered = rows.filter((r) => r.dp?.roe != null && r.dp.roe > 0 && r.dp.equityMultiplier! >= 3);
+  say(`at 3× equity or more (${levered.length} companies), liabilities are not called borrowing, and the debt share or its absence is given`, levered.length > 20 && levered
+    .every((r) => /not only borrowing/.test(r.dp!.driver) && (r.input.totalDebt === null ? /no debt figure/.test(r.dp!.driver) : r.dp!.driver.includes(`${((r.input.totalDebt / r.input.totalAssets!) * 100).toFixed(1)}% of assets`))));
+  say('the DuPont text and the ROE row agree: neither gives a ROE without the other, and both show the same figure', rows.every((r) => {
+    const roe = r.by('roe');
+    if (!r.dp) return true;
+    if (roe.state !== 'available') return r.dp.roe === null;
+    return Math.abs(r.dp.roe! - roe.value!) < 1e-9 && r.dp.driver.includes(roe.display);
+  }));
+  const long = rows.flatMap((r) => r.metrics.filter((m) => m.state === 'available' && m.key !== 'roic' && m.meaning.split(/\s+/).length > 45).map((m) => `${r.t} ${m.key}`));
+  say('every live meaning (ROIC, with its disclosures, aside) stays within 45 words', long.length === 0, long.slice(0, 5).join(', '));
 }
 
 const out = h.finish(MIN_ASSERTIONS);

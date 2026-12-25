@@ -118,6 +118,13 @@ A fictional coffee shop. Constant-elasticity demand Q = Q0 × (P ÷ P0)^E with E
 - Operating profit = contribution − fixed costs, **shown only when fixed costs are included**; otherwise "Not modeled". Operating profit is not net income (no interest or tax).
 - Revenue rule under constant elasticity: a price rise raises revenue when −1 < E ≤ 0, leaves it unchanged at E = −1, and lowers it when E < −1. Profit depends on the variable cost as well.
 
+**Large price changes (Phase 6C.2A.2, audit E-01).** The reading used to say that the percentage change in quantity was larger than the percentage change in price. That holds for a very small change only: at −1.2, +50% sells 38.5% fewer. The reading now gives the multipliers of the model itself:
+
+- Price × (1 + Δ); quantity × (1 + Δ)^E; revenue × (1 + Δ)^(1 + E).
+- At −1.2 and +50%: 1.500 × 0.615 = 0.922, so revenue falls. At −0.5 and −20%: 0.800 × 1.118 = 0.894. At −1 the two cancel.
+- The direction of revenue depends only on whether E is below, at or above −1, for any size of change.
+- The midpoint (arc) formula is not used: over a large change it does not equal the constant E of this model.
+
 **Defaults, by hand** (P0 = $4.00, Q0 = 1,000 a week, +10%, E = −1.2, variable cost $1.20, fixed $1,500): 1.1^−1.2 = 0.891926, so Q1 = 891.93; revenue $4,000.00 → $3,924.47 (−$75.53); contribution 2.80 × 1,000 = $2,800.00 → 3.20 × 891.93 = $2,854.16 (+$54.16); operating profit, when included, $1,300.00 → $1,354.16. A higher price lowered revenue and raised contribution profit. At E = −3 the same rise lowers contribution profit too ($2,800 → $2,404).
 
 **Bounds.** Price change −50% to +100% (a price of zero or below cannot be entered); E from −5 to 0. Notices: a price below the variable cost; a change of 30% or more (constant elasticity is less reliable far from the starting price); E = 0.
@@ -145,6 +152,7 @@ Phase 6A cited these from knowledge. **Phase 6B checked them online (2026-12-17)
 | Exact real-return relation (1 + i) = (1 + r)(1 + π); r ≈ i − π is an approximation that worsens as inflation rises | Standard algebra, as set out in Wikipedia "Fisher equation" and Saylor *Macroeconomics: Theory through Applications* 16.14 | Supported |
 | Attribution to Irving Fisher | Fisher, *The Theory of Interest* (1930), econlib.org: real rate = money rate less the rate of change of the price level, "one point … for every one per cent" | **Corrected.** The 1930 book states the subtractive rule of thumb, not the exact multiplicative form; Spire now attributes the nominal/real distinction to Fisher and the exact form to the standard algebra. Laidler ("The Fisher Relation", UWO) notes the distinction itself goes back to Marshall (1887) |
 | Constant-elasticity demand Q = kP^E has the same point elasticity E everywhere, and is the only form that does | CORE Econ, *The Economy*, Leibniz 7.8.1; Wikipedia "Isoelastic function" | Supported. **Pindyck and Rubinfeld removed as a citation**: the passage was not found |
+| Arc (midpoint) elasticity is a separate measure from the point elasticity of a constant-elasticity curve | Saylor, *Principles of Economics* 5.1, saylordotorg.github.io/text_principles-of-economics-v2.0/s08-01-the-price-elasticity-of-demand.html (read 2026-12-25) | Supported. The multipliers above are derived from the model, not quoted |
 | Mankiw, *Principles of Economics* | — | **Removed**: not checked against a copy; the claims it was cited for are covered above |
 | A basis point is one hundredth of a percentage point (0.0001); 100 bp = 1 percentage point | Cornell LII Wex "basis point"; Wikipedia "Basis point" | Supported |
 | Floating-rate loans reset on set dates (commonly quarterly or semi-annually) to a benchmark such as SOFR plus a fixed spread | Wikipedia "Floating interest rate"; Corporate Finance Institute "Floating interest rate"; AFP "SOFR loans are here" | Supported. Spire never names a live benchmark value |

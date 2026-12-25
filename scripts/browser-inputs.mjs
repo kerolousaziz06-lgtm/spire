@@ -24,7 +24,7 @@ import { join } from 'node:path';
 const ARTIFACTS = process.env.ARTIFACT_DIR ?? 'browser-artifacts';
 const DIST = process.env.DIST ?? 'dist';
 /** A run with fewer checks than this did not cover the contract. */
-const MIN_CHECKS = 203;
+const MIN_CHECKS = 216;
 let server = null;
 let BASE = process.argv[2];
 if (!BASE) {
@@ -750,6 +750,50 @@ try {
     const v = await put(VOL, '0,05');
     check('…and a range written the same way', (await message(v)).includes('Must be between 0,1% and 100%.'), await message(v));
     await clickButton('Data', '.set-rail'); await clickButton('Reset to defaults');
+  });
+
+  await group('Settings: Reset to defaults keeps the display preferences (Phase 6C.2A.2)', async () => {
+    await openAssets(); await put(RET, '8');
+    await clickButton('Display', '.set-rail');
+    /** Press one choice of a Display group by its label. */
+    const pick = async (re) => { await page.evaluate((r) => [...document.querySelectorAll('.set-choice')].find((b) => new RegExp(r).test(b.textContent.trim())).click(), re); await settle(); };
+    for (const re of ['^Millions', '^European', '^€$', '^On$']) await pick(re);
+    const before = (await store('spire:settings')).display;
+    check('(preferences differ from the defaults: millions, European format, €, reduced motion)', before.units === 'millions' && before.numberFormat === 'eu' && before.currencySymbol === '€' && before.reduceMotion === true, JSON.stringify(before));
+    await clickButton('Data', '.set-rail'); await clickButton('Reset to defaults');
+    const after = await store('spire:settings');
+    same('Reset to defaults returns the assumptions', ordered(after.assumptions.assetOverrides), {});
+    same('…and leaves units, number format, currency symbol and reduced motion as they were', after.display, before);
+    await reload('Settings');
+    same('…after a reload too', (await store('spire:settings')).display, before);
+    await clickButton('Display', '.set-rail');
+    for (const re of ['^Billions', '^US', '^\\$$', '^Follow']) await pick(re); // back through the page, so saved figures convert with it
+  });
+
+  await group('Vantage: what the figures can and cannot show (Phase 6C.2A.2)', async () => {
+    const FAULT = /cannot be right|contradict|does not balance|is wrong/i, PRAISE = /impressive|high-quality|fat margins|a lot of debt/i;
+    const tab = async (n) => { await page.evaluate((x) => [...document.querySelectorAll('.vantage-tab')].find((b) => b.querySelector('.vantage-tab-label').textContent === x).click(), n); await settle(); };
+    const main = () => page.$eval('#root', (e) => e.textContent.replace(/\s+/g, ' '));
+    await open('Vantage');
+    await fill('KMI', 'Kinder'); await tab('Health');
+    let t = await main();
+    check('KMI Health: the gap is stated, with noncontrolling interests as a possibility, and the filing is not called wrong', t.includes('$32.8B') && t.includes('$31.6B') && /could account for/.test(t) && !FAULT.test(t), t.slice(0, 600));
+    check('…and the verdict is still withheld', t.includes('Verdict withheld'));
+    await tab('Summary'); t = await main();
+    check('KMI Summary: the same notice; the figures are not reported as missing', t.includes('$32.8B') && /withheld/.test(t) && !/Not enough data for a combined/i.test(t) && !FAULT.test(t), t.slice(0, 600));
+    await fill('SO', 'Southern'); await tab('Health'); t = await main();
+    check('SO: the filed dates differ and both are named', t.includes('2025-12-31') && t.includes('2026-03-31') && /filed dates also differ/.test(t), t.slice(0, 600));
+    await reload('Vantage'); await tab('Health');
+    check('…after a reload too', /filed dates also differ/.test(await main()));
+    await sideGroup('Balance');
+    await enter(await side('totalAssets'), '500'); t = await main();
+    check('…an edited balance sheet figure drops the filed dates', !/filed dates also differ/.test(t) && !(await store('spire:vantage.profile'))?.balanceDates, JSON.stringify(await store('spire:vantage.profile')));
+    await fill('BA', 'Boeing'); await tab('Health'); t = await main();
+    check('BA: operating income above gross profit is worth checking, not impossible', /worth checking/.test(t) && /A gain or other operating income/.test(t) && !FAULT.test(t), t.slice(0, 600));
+    await fill('GILD', 'Gilead'); await tab('Health'); t = await main();
+    check('GILD: a loss is explained as a loss, without praise or good-news colour', /Net income is negative/.test(t) && !PRAISE.test(t) && !(await page.$('.dupont-driver--good')), t.slice(-900));
+    await fill('CME', 'CME'); await tab('Health'); t = await main();
+    check('CME: 7.2× assets to equity is all liabilities, not called borrowing', /counts all liabilities, not only borrowing/.test(t) && !PRAISE.test(t));
   });
 
   await group('European number format', async () => {

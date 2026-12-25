@@ -53,7 +53,7 @@ import { Mna, DEFAULT_MNA } from '../src/modules/Mna';
 import { Ledger } from '../src/modules/Ledger';
 import { modelFor } from '../src/lib/montecarlo';
 
-const MIN_ASSERTIONS = 464;
+const MIN_ASSERTIONS = 511;
 const DEFAULT_HOLDINGS_FOR_TEST: Holding[] = [{ assetId: 'us_stocks', dollars: 60000 }, { assetId: 'bonds', dollars: 40000 }];
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
@@ -386,6 +386,16 @@ h.section('V  Vantage');
     && text(st).includes(vfmt.money(365)) && text(st).includes(vfmt.money(308)) && text(st).includes(vfmt.money(118 - 10)));
   const bad = { ...s, shareholdersEquity: 200 };
   say('statements: an unbalanced sheet is withheld, not explained', V.explainStatements(bad, reconcile(bad)).status === 'withheld');
+  say('statements: a gap is described as a gap, not as a wrong figure (V-01)', !/does not balance|wrong/.test(text(V.explainStatements(bad, reconcile(bad))) + CONCEPTS.statements.notNormalWhen) && /reconcile|match/.test(text(V.explainStatements(bad, reconcile(bad)))));
+  say('concepts: EBITDA is not called cash, and a gap in the balance sheet has more than one possible reason (V-01, V-08)', !/cash profit/.test(JSON.stringify(CONCEPTS.multiples)) && /EBITDA/.test(CONCEPTS.multiples.summary) && /noncontrolling/i.test(CONCEPTS.statements.notNormalWhen));
+  say('ROE explanation: what is not parent equity includes noncontrolling interests, not only liabilities', /noncontrolling/.test(text(explainRoe(prof(s).roe, prof(s).roa, dupont(s)))));
+  say('cash quality: a gain’s cash is in investing, not missing (A-01)', (() => { const c = { ...s, operatingCashFlow: 50 }; const x = text(V.explainCashQuality(all(c), c, null)); return /investing/.test(x) && !/gains that brought no cash/.test(x); })());
+  const page = (c: CompanyInput, tab: 'health' | 'summary') => renderToStaticMarkup(tab === 'health' ? createElement(HealthTab, { input: c }) : createElement(SummaryTab, { input: c, assumptions: DEFAULT_DCF_ASSUMPTIONS })).replace(/&#x27;/g, '’');
+  const hb = page(bad, 'health'), sb = page(bad, 'summary');
+  say('Health and Summary: a gap in the balance sheet is a failed check with ratings withheld, never “cannot be right” or “contradict”', [hb, sb].every((x) => /does not reconcile/.test(x) && !/cannot be right|contradict/.test(x)) && /Verdict withheld/.test(hb));
+  say('Summary: figures that are present are not reported as missing', !/Not enough data/.test(sb) && /withheld/i.test(sb));
+  const lossPage = page({ ...s, netIncome: -10 }, 'health');
+  say('Health: the DuPont text of a loss is not coloured as good news, and the same text appears once', !/dupont-driver--(good|warn)/.test(lossPage) && /Net income is negative/i.test(lossPage));
   const blank = Object.fromEntries(Object.keys(s).map((k) => [k, null])) as CompanyInput;
   say('statements: blanks give no figures and no zeros', V.explainStatements(blank, []).status === 'withheld');
 
