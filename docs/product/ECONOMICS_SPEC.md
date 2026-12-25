@@ -160,7 +160,7 @@ Phase 6A cited these from knowledge. **Phase 6B checked them online (2026-12-17)
 - Pricing: constant elasticity is a convenience, less plausible for large changes; no competitors' reactions, capacity limits or demand shifts.
 - The playground is independent of the Settings inflation. Phase 6B links only its rate engine, and only to Vantage and M&A, through each module's own optional experiment (§8).
 - Integrations: one year, no reset dates or part-year effects, no hedging, spreads held, principal constant; floating share and pass-through are the student's assumptions, never data.
-- Interface: the shared `NumericInput` commits each valid keystroke, so while typing "250" into a field bounded at 100 the value passes through 2 and 25 before 250 is refused; 25 stays in use and the message says so.
+- Interface: the shared `NumericInput` previews each valid keystroke, so while typing "250" into a field bounded at 100 the value passes through 2 and 25; 250 is refused and the value from before the edit returns, as the message says (CALCULATION_SPEC §8.1.1; before Phase 6C.2A.1, 25 stayed).
 
 ## 8. Integrations (Phase 6B)
 

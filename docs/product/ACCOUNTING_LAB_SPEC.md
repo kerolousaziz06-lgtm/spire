@@ -1254,7 +1254,7 @@ Alternative settings asserted include: inventory at −20% (1,400 / 1,350 / 1,30
 
 ### 19.7 Limitations
 
-- Typing in a number field commits each keystroke that is a valid value, so typing 99 previews 9 on the way; the last valid preview is labelled with the values it is for.
+- Typing in a number field previews each keystroke that is a valid value, so typing 99 previews 9 on the way; when 99 is refused the value from before the edit returns (CALCULATION_SPEC §8.1.1). The preview is labelled with the values it is for.
 - Cancel closes the workspace without recording anything; it does not restore the slider values (Reset does).
 - Experiments are single period. Multi-year depreciation, tax depreciation and deferred tax wait for 5E.5 and later.
 - Periodic inventory variants are not shown.

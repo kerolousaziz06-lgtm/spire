@@ -734,8 +734,7 @@ Files: `src/components/InputSidebar.tsx`, `src/lib/format.ts`, `src/lib/tickerFe
   - **Empty:** either "no value" (Vantage, Ledger and Screener limits) or "keep the last value" (M&A, Portfolio, retirement).
   - **Rule:** may it be negative or zero? Sign rules are separate from parsing. Vantage keeps every sign and lets `reconcile()` flag it.
   - **Percentage:** whether it is typed as a percentage and stored as a decimal.
-- **While typing:** a partial entry keeps the stored value and shows nothing. An invalid entry, or one that breaks the field's rule, keeps the stored value and shows the message at once.
-- **On leaving the field:** a partial or rejected entry reverts to the stored value, and the message names it ("Couldn't read this number. Use 1,234.5 format. Still using 1,250.").
+- **While typing and on leaving:** the editing contract, §8.1.1.
 - **Focused field:** shows the stored value at full precision, ungrouped, in the active format, so it reads back unchanged.
 
 | Input | `us` result | `eu` result |
@@ -750,6 +749,42 @@ Files: `src/components/InputSidebar.tsx`, `src/lib/format.ts`, `src/lib/tickerFe
 **Decided:** in `eu` mode "331,839" is the decimal 331.839, as that format defines. **Still needs approval:** the cross-format paste confirmation ("Did you mean 331,839?"). It is not implemented.
 
 **Screener limits (found in Phase 3C).** A percentage metric was compared in decimal form against the typed number, so a "15" net-margin floor (meaning 15%) excluded every company. Limits on percentage metrics are now typed as percentages and stored as decimals. Against the committed data, a 15% floor matches 93 of 189 companies, as a direct count does.
+
+#### 8.1.1 The editing contract (X-01)
+
+**Status: implemented in Phase 6C.2A.1** (`resolveEdit` in `src/lib/numberInput.ts`; `src/components/NumericInput.tsx`). Tests: `verify:inputs` section X, `browser:inputs`.
+
+**Before:** every valid keystroke was stored and nothing remembered the value from before the edit. "Keep the stored value" therefore kept the last valid keystroke: 1e9 typed over 40 left 1.
+
+**The rule.** Focus records the *baseline*: the value the field holds. While the field is edited, the model holds:
+- the number on screen, when the text is a valid value for the field;
+- otherwise the baseline.
+
+It never holds anything else, at any keystroke. Nothing has to be put right on leaving, when a module closes or after a reload.
+
+| State | Model holds | Message |
+|---|---|---|
+| Valid text | That number, as a live preview | None |
+| Empty, optional field | No value | None |
+| Empty, required field | Baseline | On leaving: "A value is required. Still using 40." |
+| Partial ("1,2", "-", ".", "(4,200") | Baseline | On leaving |
+| Invalid, or against the field's rule | Baseline | At once; on leaving it also names the value in use |
+
+| Action | Effect |
+|---|---|
+| Leave the field (Tab, click elsewhere) or Enter | A valid edit stands. Anything else is refused with its reason, and the baseline is shown. Enter on a refused entry does not submit a form. |
+| Escape, text changed | Back to the baseline, exactly. Focus stays in the field, and the panel or window around it stays open. |
+| Escape, text not changed | Leaves the field, as before. |
+| Another company or a reset replaces the value during an edit | The draft and its message are dropped. The new value becomes the baseline. |
+
+- **Zero, empty and the baseline.** An entered 0 is a value. Clearing an optional field is a valid edit once finished. Clearing it and then leaving "-" is an unfinished edit, so the baseline returns.
+- **Unchanged text** returns the stored value itself, not a re-reading of the 15 digits shown.
+- **Example:** 1,250 typed over 40 previews 1, then 40 while the group is unfinished, then 1,250.
+- **Writes.** The model is written only when its value changes. A refused paste writes nothing. A refused entry whose first digits were valid writes twice: the preview and its undoing.
+- **State that follows a number.** Where one number changes others, the parent restores them all with the baseline (`onEditStart`): a refund typed beside the units returned, and the Lab's undo history for the tax rate. One edit of that rate is now one Undo step.
+- **Accessibility.** The message is announced (`role="alert"`), tied to the field (`aria-describedby`), and the field is marked `aria-invalid`.
+
+**Not covered: Settings, asset return and volatility.** These are separate `type="number"` cells that clamp as they are typed. See REMEDIATION_PLAN, Phase 6C.2A.1.
 
 ### 8.2 Display units (V16, A1)
 

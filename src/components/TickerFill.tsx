@@ -15,6 +15,7 @@ import { FIELD_LABELS, type CompanyInput } from '../lib/analysis';
 import { fetchTicker, fetchLoadedTickers, scaleToDisplayUnits, type FetchedCompany, type LoadedTicker } from '../lib/tickerFetch';
 import { ageOf, describeAge, localToday } from '../lib/dates';
 import { fmtPerShare } from '../lib/format';
+import { useLatest } from '../lib/hooks';
 import './TickerFill.css';
 
 type Props = {
@@ -28,6 +29,8 @@ type Props = {
 
 export function TickerFill({ onFill, autoFill, onAutoFilled, onTicker }: Props) {
   const [ticker, setTicker] = useState('');
+  // As they are when the file has arrived, not when it was asked for.
+  const latest = useLatest({ onFill, onTicker });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [got, setGot] = useState<FetchedCompany | null>(null);
@@ -59,8 +62,8 @@ export function TickerFill({ onFill, autoFill, onAutoFilled, onTicker }: Props) 
     if (!res.ok) { setError(res.error); return; }
     const scaled = scaleToDisplayUnits(res.company.input);
     setGot({ ...res.company, input: scaled });
-    onFill(scaled);
-    onTicker?.(res.company.ticker, res.company.sic);
+    latest.current.onFill(scaled);
+    latest.current.onTicker?.(res.company.ticker, res.company.sic);
   }
 
   // A ticker handed over from the Screener fills once on arrival.

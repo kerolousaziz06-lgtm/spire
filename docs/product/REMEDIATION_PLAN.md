@@ -415,7 +415,32 @@ Accounting Lab 5E.5 and 5E.6 (multi-period accounting, bonds, leases, deferred t
 ### Phase 6C: Remaining financial functionality and correctness review
 
 - **Implements:** the remaining financial functionality and a correctness review across modules, before the redesign.
-- **Phase 6C.1 (audit): done, for owner review.** Findings, grades, the classification of every item in §G and a proposed Phase 6C.2 plan: [PRE_REDESIGN_AUDIT.md](../finance/PRE_REDESIGN_AUDIT.md). Documentation only; no finding is corrected yet.
+- **Phase 6C.1 (audit): done, for owner review.** Findings, grades, the classification of every item in §G and a proposed Phase 6C.2 plan: [PRE_REDESIGN_AUDIT.md](../finance/PRE_REDESIGN_AUDIT.md). Documentation only. Corrections are recorded below and beside each finding.
+
+**Owner decisions for the Phase 6C.2 roadmap (approved 2026-12-25).** Recorded here; each is implemented only in the phase that covers it.
+
+| | Decision | Audit findings |
+|---|---|---|
+| D1 | Vantage interpretation is neutral and evidence-based, with sector context. Universal health verdicts are removed. | V-03 |
+| D2 | MonteVue assumptions use a documented historical calibration over a common 20-year period where available, with transparent illustrative fallbacks. **Still needs separate owner approval:** the sources, period, methodology and numerical defaults. | MV-01 |
+| D3 | Conflicting financial figures are withheld with an accessible reason, and left out of the filters and calculations they affect. | D-01, D-02 |
+| D4 | An evaluated company is left out of its own peer group, everywhere. | V-10 |
+| D5 | Sources are checked independently during development. A qualified external finance and accounting review happens before release, and student usability testing after the redesign. | — |
+
+Limits set with them:
+- Retirement sample assumptions are not changed merely to give more encouraging outcomes.
+- An unexplained balance sheet discrepancy is not assumed to be noncontrolling interests (V-01).
+- No preferred ordering of investment returns and risks is engineered (MV-01).
+
+**Phase 6C.2A.1 (shared numeric input reliability): implemented.** Audit finding X-01 only. The contract is CALCULATION_SPEC §8.1.1; tests are in TESTING_STRATEGY §4.18.
+- **Root cause:** each valid keystroke was stored, and nothing kept the value from before the edit, so a refusal kept the last valid keystroke.
+- **Affected:** every shared numeric field, in all seven modules (the list is in TESTING_STRATEGY §4.18). Vantage's sidebar had its own copy of the logic with the same fault and now uses the shared control.
+- **Found and corrected with it:**
+  - Escape kept the live preview instead of restoring the earlier value.
+  - A company arriving in M&A undid edits made to the deal while it loaded, because the load put back the state from when it began. Vantage's DCF assumptions had the same path.
+  - Previewing "units returned" overwrote a refund typed beside it.
+  - Each keystroke in the Lab's tax rate was its own Undo step.
+- **Open, needs an owner decision: Settings, asset return and volatility.** These cells do not use the shared control. With 8% stored, typing `1e9` stores 30% (the maximum) and typing `1e` removes the override, both without a message. The recommended correction is to move them to the shared control with the same ranges. Out-of-range entries would then be refused with a message; today they are silently changed to the nearest limit. Phase 3C had assigned this to the asset-assumption work (§G).
 
 ### Phase 7: Visual redesign
 

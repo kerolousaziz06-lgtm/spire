@@ -11,6 +11,7 @@
 // Sections:
 //   P  number parsing (CALCULATION_SPEC §8.1, T-V1), both number formats
 //   E  empty versus zero, partial entries, field rules, percentages
+//   X  the editing contract, keystroke by keystroke (X-01, §8.1.1)
 //   F  formatters and unit labels (T-A1, T-V16)
 //   U  unit conversion and economic value (§8.2)
 //   M  M&A monetary scale
@@ -18,7 +19,7 @@
 // ============================================================
 import { readFileSync } from 'node:fs';
 import { createHarness, EXIT_ABORTED } from './verify/harness';
-import { decide, editString, fractionBetween, nonNegative, parseFinal, parseNumber, positive, anySign } from '../src/lib/numberInput';
+import { decide, editString, resolveEdit, type EditBaseline, fractionBetween, nonNegative, parseFinal, parseNumber, positive, anySign } from '../src/lib/numberInput';
 import { fieldUnitLabel, fmtPerShare, fmtStatement, moneyUnitLabel, setDisplaySettings, editValue } from '../src/lib/format';
 import { DEFAULT_DISPLAY, type DisplaySettings, type Units } from '../src/lib/settings';
 import { convertCompanyInput, convertMnaState, convertUnits } from '../src/lib/units';
@@ -29,7 +30,7 @@ import { ageOf, daysBetween, describeAge, isoOf, localToday, parseIsoDate, PRICE
 import { reviveFetched, scaleToDisplayUnits } from '../src/lib/tickerFetch';
 import { latestPriceDate } from '../src/lib/screenerData';
 
-const MIN_ASSERTIONS = 176;
+const MIN_ASSERTIONS = 200;
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
 const say = (name: string, ok: boolean) => console.log(`  ${h.check(name, ok)}  ${name}`);
@@ -103,6 +104,63 @@ say('edit text never uses an exponent', !/e/i.test(editString(1e-7)) && !/e/i.te
 display({ numberFormat: 'eu' });
 say('focused-field text follows the number format (eu: "391,035")', editValue(391.035) === '391,035');
 display({});
+
+// ---- X. the editing contract -------------------------------------------
+h.section('X. the editing contract (audit X-01, CALCULATION_SPEC §8.1.1)');
+console.log('X. the editing contract');
+{
+  type Opts = Parameters<typeof resolveEdit>[2];
+  const at = (value: number | null, o: Opts = {}): EditBaseline => ({ value, text: value === null ? '' : editString(o.percent ? value * 100 : value, o.format) });
+  /** What the model holds after each keystroke, then after leaving the field. */
+  const type = (from: number | null, text: string, o: Opts = {}) => {
+    const b = at(from, o), out: (number | null)[] = [];
+    for (let i = 1; i <= text.length; i++) out.push(resolveEdit(text.slice(0, i), b, o).value);
+    out.push(resolveEdit(text, b, { ...o, final: true }).value);
+    return out;
+  };
+  const eq = (name: string, got: unknown, want: unknown) => say(`${name} (${JSON.stringify(got)})`, JSON.stringify(got) === JSON.stringify(want));
+  eq('X-01: 1e9 over 40 previews 1, then holds 40 and ends at 40', type(40, '1e9'), [1, 40, 40, 40]);
+  eq('12x over 40 ends at 40, not 12', type(40, '12x'), [1, 12, 40, 40]);
+  eq('1.2.3 over 40 ends at 40, not 1.2', type(40, '1.2.3'), [1, 1, 1.2, 40, 40, 40]);
+  eq('45.5 previews every valid step and commits', type(40, '45.5'), [4, 45, 45, 45.5, 45.5]);
+  eq('.5 over 40: the point alone is not a value', type(40, '.5'), [40, 0.5, 0.5]);
+  eq('-12 where negatives are allowed', type(40, '-12', { validate: anySign }), [40, -1, -12, -12]);
+  eq('-5 where they are not', type(40, '-5', { validate: nonNegative }), [40, 40, 40]);
+  eq('1,250: an unfinished group is never read as 1, 12 or 125', type(40, '1,250'), [1, 40, 40, 40, 1250, 1250]);
+  eq('(4,200) counts only once closed', type(40, '(4,200)'), [40, 40, 40, 40, 40, 40, -4200, -4200]);
+  eq('$1,500', type(40, '$1,500'), [40, 1, 40, 40, 40, 1500, 1500]);
+  eq('eu: 1.234,5', type(40, '1.234,5', { format: 'eu' }), [1, 40, 40, 40, 1234, 1234, 1234.5, 1234.5]);
+  eq('eu: 1,234.5 is refused and 40 stays', type(40, '1,234.5', { format: 'eu' }).slice(-1), [40]);
+  eq('percent: 150 over 7.5% in a 0–100% field ends at 7.5%, not 15%', type(0.075, '150', { percent: true, validate: fractionBetween(0, 1) }), [0.01, 0.15, 0.075, 0.075]);
+  eq('percent: 6.5% is stored as 0.065', type(0.075, '6.5%', { percent: true }).slice(-1), [0.065]);
+  eq('an optional empty field returns to empty', type(null, '1e9', { allowEmpty: true }), [1, null, null, null]);
+  eq('an explicit 0 baseline is kept as 0', type(0, '1e9'), [1, 0, 0, 0]);
+  const opt = { allowEmpty: true };
+  eq('clearing an optional field commits “no value”', [resolveEdit('', at(40), opt).value, resolveEdit('', at(40), { ...opt, final: true }).message], [null, null]);
+  eq('clearing a required field keeps 40 while typing, silently', [resolveEdit('', at(40), {}).value, resolveEdit('', at(40), {}).message], [40, null]);
+  eq('…and is refused with a reason when finished', [resolveEdit('', at(40), { final: true }).value, resolveEdit('', at(40), { final: true }).message], [40, 'A value is required.']);
+  eq('0 and empty stay different in an optional field', [resolveEdit('0', at(40), opt).value, resolveEdit('', at(40), opt).value], [0, null]);
+  eq('states: valid, incomplete, invalid', ['12', '1,2', '1e9'].map((t) => resolveEdit(t, at(40), {}).state), ['valid', 'incomplete', 'invalid']);
+  eq('an incomplete entry says nothing until it is finished', [resolveEdit('1,2', at(40), {}).message, resolveEdit('1,2', at(40), { final: true }).message?.includes("Couldn't read")], [null, true]);
+  const third = 1 / 3, pct = 0.1 + 0.2;
+  say('text that was not changed returns the stored value exactly, not a re-read of the 15 digits shown',
+    resolveEdit(at(third).text, at(third), {}).value === third && Number(at(third).text) !== third
+    && resolveEdit(at(pct, { percent: true }).text, at(pct, { percent: true }), { percent: true, final: true }).value === pct);
+  // Whatever is typed, the model holds the number on screen or the baseline: every string of up to 4 of these characters.
+  let bad = 0, tried = 0;
+  const chars = [...'105.,-(e%$'];
+  const go = (t: string) => {
+    if (t) for (const o of [{}, { allowEmpty: true, validate: nonNegative }, { percent: true, validate: fractionBetween(0, 1) }, { format: 'eu' as const }] as Opts[]) {
+      tried++;
+      const r = resolveEdit(t, at(0.25, o), o), f = resolveEdit(t, at(0.25, o), { ...o, final: true });
+      const d = decide(t, { ...o, final: true });
+      if (r.value !== (d.action === 'commit' ? d.value : 0.25) || f.value !== r.value || (f.state !== 'valid') !== (f.message !== null)) bad++;
+    }
+    if (t.length < 4) for (const c of chars) go(t + c);
+  };
+  go('');
+  say(`${tried.toLocaleString('en-US')} short entries: the model never holds anything but the finished value or the baseline, and every refusal has a reason`, bad === 0 && tried === 44440);
+}
 
 // ---- F. formatters ----------------------------------------------------
 h.section('F. formatters and unit labels (T-A1, T-V16)');

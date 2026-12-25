@@ -168,8 +168,8 @@ try {
   await typeValue('price', 250);
   const msg = await page.$eval('.ec-control[data-variable="price"] .num-input-msg', (e) => e.textContent).catch(() => '');
   check('an entry outside the bounds (250) is refused, naming the bounds and the value still used', /between \$0 and \$100/.test(msg) && msg.includes('Still using'), msg);
-  // The suite's NumericInput commits each valid keystroke as it is typed: “2”, then “25”; “250” is refused, so 25 stays in use.
-  check('…the value in use is the last valid one typed (25), never the refused 250', (await sliderValue('ec-market-price')) === 25 && msg.includes('Still using 25'), msg);
+  // Phase 6C.2A.1 (audit X-01): was 25, the valid keystrokes on the way to 250. A refused entry now returns to the value before the edit (45, typed above).
+  check('…the value in use is the one from before the edit (45), never the refused 250 or its first digits', (await sliderValue('ec-market-price')) === 45 && msg.includes('Still using 45'), msg);
   await typeValue('demandShift', -100);
   await typeValue('supplyShift', 100);
   check('demand −100 and supply +100: “No valid equilibrium”, with the reason, and no equilibrium point drawn',
@@ -297,6 +297,7 @@ try {
   // An open experiment reads the company's filing before it shows anything about it: wait for that state, not for time.
   const filingRead = () => page.waitForFunction(() => !document.querySelector('.rx[aria-busy="true"]'), { timeout: 10000 });
   async function fillTicker(t, name) {
+    await page.waitForSelector('.tf-input'); // shown once the list of companies has loaded
     await page.click('.tf-input', { clickCount: 3 });
     await page.keyboard.type(t);
     await page.keyboard.press('Enter');
@@ -447,6 +448,7 @@ try {
   check('an explicit 0 is a value, not empty: stays “0”, stores 0 and calculates a zero change with its reason',
     (await shownIn(share)) === '0' && (await vantageStore()).floatingShare === 0 && (await bigText()) === '$0.0B a year' && (await text('[data-experiment="vantage-rates"]')).includes('With no floating-rate debt'), `${await shownIn(share)} / ${await bigText()}`);
   await clearAndType(share, '');
+  await tab(); // Phase 6C.2A.1: leaving finishes the clearing. Without it the unfinished “.” returns to the 0 from before the edit.
   await share.focus();
   await page.keyboard.type('.');
   await tab();
@@ -456,7 +458,12 @@ try {
   await tab();
   await clearAndType(share, '-');
   await tab();
-  // Clearing on the way to the incomplete entry is itself a committed “empty”.
+  // Phase 6C.2A.1 (audit X-01): this left the field empty, the state passed through on the way to “-”. The unfinished edit now returns to the committed 30%.
+  check('clearing then leaving “-” keeps the 30% from before the edit, not empty and not 0', (await vantageStore()).floatingShare === 0.3 && (await bigText()) === expectedAapl, `${(await vantageStore()).floatingShare}`);
+  await clearAndType(share, '');
+  await tab();
+  await clearAndType(share, '-');
+  await tab();
   check('clearing then leaving “-” keeps the field empty, not 0', (await vantageStore()).floatingShare === null && (await bigText()) === 'Not calculated yet', `${(await vantageStore()).floatingShare}`);
   await share.focus();
   await page.keyboard.type('30');

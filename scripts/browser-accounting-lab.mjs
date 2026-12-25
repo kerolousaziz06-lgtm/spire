@@ -911,10 +911,10 @@ try {
   await typeInto(await numField('Change in purchase price'), 99);
   await new Promise((r) => setTimeout(r, 250));
   t = await xwTable();
-  // Typing commits each keystroke that is a valid value, so the last valid preview is the one for "9" (typed on the way to 99):
-  // FIFO at +9% is 1,000 + 50 × 10.90 = 1,545. The label names those values, so what is on screen is never mistaken for 99%.
+  // Phase 6C.2A.1 (audit X-01): was +9% and 1,545, the first digit of 99. The refused entry now returns to the 0% typed above, where
+  // FIFO is 1,500. The label names those values, so what is on screen is never mistaken for 99%.
   check('typing 99% is refused with the bounds in words; the last valid preview stays on screen, labelled with the values it is for',
-    (await text('.al-xw-var[data-variable="priceChange"] .al-xw-varerror')).includes('between') && (await text('.al-xw-status')).startsWith('Last valid preview (for change in purchase price 9%') && t.rows.cogs.fifo === '$1,545.00', `${await text('.al-xw-status')} ${t.rows.cogs.fifo}`);
+    (await text('.al-xw-var[data-variable="priceChange"] .al-xw-varerror')).includes('between') && (await text('.al-xw-status')).startsWith('Last valid preview (for change in purchase price 0%') && t.rows.cogs.fifo === '$1,500.00', `${await text('.al-xw-status')} ${t.rows.cogs.fifo}`);
   check('…and Apply is disabled while the assumptions are invalid', await page.$eval('.al-xw-apply .al-btn--primary', (e) => e.disabled));
   await clickButton('Reset assumptions');
   await xwSettle();

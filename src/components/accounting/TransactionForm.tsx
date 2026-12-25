@@ -6,7 +6,7 @@
 // posts it through the engine; a refusal comes back as messages and is
 // shown here, and the accepted business state is untouched.
 // ============================================================
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { NumericInput } from '../NumericInput';
 import { fractionBetween, nonNegative, type Validator } from '../../lib/numberInput';
 import { cashFlowLine, MAX_UNITS, type Report, type Transaction, type TransactionKind } from '../../lib/accounting';
@@ -96,6 +96,15 @@ export function TransactionForm({ doc, report, editing, nextId, onSubmit, onCanc
     setValues(resuggest ? { ...next, ...suggestionsFor(kind, next, report) } : next);
   }
 
+  // Units returned and the portion repaid suggest other figures as they change. When a number goes back to what it was
+  // when its edit began (refused, or Escape), the whole form does, so a figure typed beside it is not lost to a preview.
+  const editStart = useRef<FormValues | null>(null);
+  function setNumber(key: string, value: FormValues[string], resuggest: boolean) {
+    const start = editStart.current;
+    if (resuggest && start && (start[key] ?? null) === value) setValues(start);
+    else set(key, value, resuggest);
+  }
+
   const recordField = spec.fields.find((f) => f.kind === 'record');
   const choices = useMemo(() => (recordField ? recordChoices(recordField.record as RecordType, report, doc) : []), [recordField, report, doc]);
   const missingRecord = !!recordField && choices.length === 0;
@@ -170,7 +179,8 @@ export function TransactionForm({ doc, report, editing, nextId, onSubmit, onCanc
       {kind === 'journal'
         ? <ManualEntry memo={memo} onMemo={setMemo} lines={lines} onLines={setLines} totals={totals!} />
         : spec.fields.filter((f) => isShown(f, values, ctx) && (f.onlyWith !== 'allowance' || report.balances.allowanceForCreditLosses > 0 || values[f.key] != null)).map((f) => (
-          <Field key={f.key} f={f} uid={uid} value={values[f.key]} onChange={(v) => set(f.key, v, f.kind === 'record' || (kind === 'repayDebt' && f.key === 'portion') || (kind === 'returnSale' && f.key === 'units'))}
+          <Field key={f.key} f={f} uid={uid} value={values[f.key]} onEditStart={() => { editStart.current = values; }} onNumber={(v) => setNumber(f.key, v, kind === 'returnSale' && f.key === 'units')}
+            onChange={(v) => set(f.key, v, f.kind === 'record' || (kind === 'repayDebt' && f.key === 'portion'))}
             choices={f.kind === 'record' ? choices : []} />
         ))}
 
@@ -194,8 +204,8 @@ export function TransactionForm({ doc, report, editing, nextId, onSubmit, onCanc
   );
 }
 
-function Field({ f, uid, value, onChange, choices }: {
-  f: FieldSpec; uid: string; value: FormValues[string]; onChange: (v: FormValues[string]) => void; choices: { id: string; label: string; detail: string }[];
+function Field({ f, uid, value, onChange, onNumber, onEditStart, choices }: {
+  f: FieldSpec; uid: string; value: FormValues[string]; onChange: (v: FormValues[string]) => void; onNumber: (v: number | null) => void; onEditStart: () => void; choices: { id: string; label: string; detail: string }[];
 }) {
   const helpId = f.help ? `${uid}-${f.key}-help` : undefined;
   const help = f.help ? <span id={helpId} className="al-help">{f.help}</span> : null;
@@ -234,7 +244,8 @@ function Field({ f, uid, value, onChange, choices }: {
       <NumericInput
         className="al-input tabular"
         value={typeof value === 'number' ? value : null}
-        onCommit={(v) => onChange(v)}
+        onCommit={onNumber}
+        onEditStart={onEditStart}
         allowEmpty
         percent={f.kind === 'rate'}
         validate={f.kind === 'money' ? nonNegative : f.kind === 'rate' ? fractionBetween(0, 1) : wholeBetween(f.min ?? 0, f.max ?? (f.kind === 'units' ? MAX_UNITS : 12))}

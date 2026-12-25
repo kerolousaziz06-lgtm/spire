@@ -9,8 +9,8 @@
 import { useState } from 'react';
 import { FIELD_HINTS, FIELD_LABELS, OPTIONAL_FIELDS, reconcile, type CompanyInput, type CompanyField } from '../lib/analysis';
 import { TickerFill } from './TickerFill';
-import { useSelectOnFocus } from './selectOnFocus';
-import { decideInput, editValue, fmtFieldValue, fieldUnitLabel } from '../lib/format';
+import { NumericInput } from './NumericInput';
+import { fieldUnitLabel } from '../lib/format';
 import './InputSidebar.css';
 
 type Props = {
@@ -56,26 +56,19 @@ const GROUPS: { title: string; fields: CompanyField[] }[] = [
 export function InputSidebar({ input, onChange, onReset, collapsed, onToggle, autoFillTicker, onAutoFilled, onTicker }: Props) {
   const [group, setGroup] = useState(0); // which statement group is open
 
-  // The field being edited, holding the LITERAL keystrokes.
-  //
-  // Controlling the input with the parsed number instead looks simpler and
-  // cannot work: "0." parses to 0, so the decimal point is discarded on the
-  // next render and typing 0.045 yields 45. Intermediate states have to
-  // survive, so the draft string is what the input shows while focused and
-  // the parsed number is what flows to state alongside it.
-  //
-  // Formatting is display only and is never written back.
-  const [editing, setEditing] = useState<{ key: CompanyField; draft: string } | null>(null);
-  // An entry that could not be read, per field, shown in place of the
-  // field's hint until it is corrected. The stored value is left alone.
+  // Editing is NumericInput's (CALCULATION_SPEC §8.1.1). An entry that was
+  // refused, per field, is shown in place of the field's hint until it is
+  // corrected or the figures are replaced. The stored value is left alone.
   const [unread, setUnread] = useState<Partial<Record<CompanyField, string>>>({});
-  const focus = useSelectOnFocus();
   const setUnreadFor = (key: CompanyField, message: string | null) =>
     setUnread((u) => {
       const next = { ...u };
       if (message) next[key] = message; else delete next[key];
       return next;
     });
+  // Counts the companies filled in (and resets): each one ends any edit still open.
+  const [filled, setFilled] = useState(0);
+  const fill = (next: CompanyInput) => { setFilled((n) => n + 1); setUnread({}); onChange(next); };
 
   // Which fields take part in a failed check, and the first message for
   // each. Shown inline so the user is sent to the number to fix rather
@@ -91,32 +84,6 @@ export function InputSidebar({ input, onChange, onReset, collapsed, onToggle, au
         flagged.set(f, { severity: issue.severity, message: issue.message });
       }
     }
-  }
-
-  // A cleared field becomes null, NOT 0. Coercing to 0 used to make
-  // "I haven't found this yet" indistinguishable from "this is genuinely
-  // zero", and every metric downstream was computed from the 0.
-  //
-  // Parsing follows the Number format setting (numberInput.ts). The old
-  // code guessed the decimal mark from the LAST separator, so a pasted
-  // "331,839" was stored as 331.839 and "(4,200)" as +4.2. A half-typed
-  // number keeps the previous value; an unreadable one keeps it and says so.
-  // Whether a negative makes sense for a field is reconcile()'s job, which
-  // flags it beside the field, so every sign is accepted here.
-  function setField(key: CompanyField, raw: string) {
-    const d = decideInput(raw, { allowEmpty: true });
-    if (d.action === 'commit') { setUnreadFor(key, null); onChange({ ...input, [key]: d.value }); }
-    else if (d.action === 'reject') setUnreadFor(key, d.message);
-    else setUnreadFor(key, null);
-  }
-
-  function finishField(key: CompanyField, raw: string) {
-    const d = decideInput(raw, { allowEmpty: true, final: true });
-    if (d.action === 'reject') {
-      const v = input[key];
-      setUnreadFor(key, `${d.message} Still using ${v === null ? 'no value' : fmtFieldValue(v)}.`);
-    }
-    setEditing(null);
   }
 
   if (collapsed) {
@@ -144,7 +111,7 @@ export function InputSidebar({ input, onChange, onReset, collapsed, onToggle, au
           below it -- a control that overwrites should be seen before the
           thing it overwrites, not discovered after. Every field stays
           editable, so this is a starting point, not a lock. */}
-      <TickerFill onFill={onChange} autoFill={autoFillTicker} onAutoFilled={onAutoFilled} onTicker={onTicker} />
+      <TickerFill onFill={fill} autoFill={autoFillTicker} onAutoFilled={onAutoFilled} onTicker={onTicker} />
 
       {/* group tabs */}
       <div className="isb-groups">
@@ -152,7 +119,7 @@ export function InputSidebar({ input, onChange, onReset, collapsed, onToggle, au
           <button
             key={g.title}
             className={`isb-group-tab ${group === i ? 'is-active' : ''}`}
-            onClick={() => setGroup(i)}
+            onClick={() => { setGroup(i); setUnread({}); }}
           >
             {g.title.split(' ')[0]}
           </button>
@@ -173,32 +140,20 @@ export function InputSidebar({ input, onChange, onReset, collapsed, onToggle, au
                 {FIELD_LABELS[key]}
                 {optional && <span className="isb-optional">optional</span>}
               </span>
-              {/* type="text", not "number": a number input rejects the
-                  separators outright, so grouping is impossible in one.
-                  inputMode keeps the numeric keypad on touch. */}
-              <input
+              {/* A cleared field becomes null, NOT 0: "I haven't found this
+                  yet" is not "this is genuinely zero", and every metric
+                  downstream was once computed from the 0. Every sign is
+                  accepted: whether a negative makes sense is reconcile()'s
+                  job, which flags it beside the field. */}
+              <NumericInput
                 className={`isb-input tabular ${blank && !optional ? 'is-blank' : ''} ${flag ? 'is-' + flag.severity : ''}`}
-                type="text"
-                inputMode="decimal"
-                value={
-                  editing?.key === key
-                    ? editing.draft
-                    : (input[key] === null ? '' : fmtFieldValue(input[key] as number))
-                }
-                {...focus.pointer}
-                onFocus={(e) => {
-                  // Click-and-type replaces the value (selectOnFocus.ts).
-                  const text = input[key] === null ? '' : editValue(input[key] as number);
-                  focus.selectAll(e.currentTarget, text);
-                  setEditing({ key, draft: text });
-                }}
-                onBlur={(e) => finishField(key, e.currentTarget.value)}
-                onChange={(e) => {
-                  setEditing({ key, draft: e.target.value });
-                  setField(key, e.target.value);
-                }}
+                value={input[key]}
+                onCommit={(v) => onChange({ ...input, [key]: v })}
+                allowEmpty
+                onMessage={(m) => setUnreadFor(key, m)}
+                recordId={filled}
                 placeholder={optional ? '\u2014' : 'required'}
-                aria-describedby={`hint-${key}`}
+                ariaDescribedBy={`hint-${key}`}
               />
               {/* The unit these figures are in. Without it a bare 331,839
                   is ambiguous. Money reads "$B", a share count "B sh",
@@ -208,7 +163,7 @@ export function InputSidebar({ input, onChange, onReset, collapsed, onToggle, au
               {/* Where to find it on a filing. Several of these are not
                   single line items, which was the slowest part of entry. */}
               {flag
-                ? <span className={`isb-flag isb-flag--${flag.severity}`} role="alert">{flag.message}</span>
+                ? <span className={`isb-flag isb-flag--${flag.severity}`} id={`hint-${key}`} role="alert">{flag.message}</span>
                 : <span className="isb-hint" id={`hint-${key}`}>{FIELD_HINTS[key]}</span>}
             </label>
           );
@@ -218,7 +173,7 @@ export function InputSidebar({ input, onChange, onReset, collapsed, onToggle, au
       <div className="isb-foot">
         <button
           className="isb-reset"
-          onClick={onReset}
+          onClick={() => { setFilled((n) => n + 1); setUnread({}); onReset(); }}
           title="Discard your figures and restore the sample company"
         >
           Reset to sample

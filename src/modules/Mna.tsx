@@ -16,6 +16,7 @@ import { FIELD_LABELS, type CompanyInput, type CompanyField } from '../lib/analy
 import type { CompanyPreset } from '../lib/presets';
 import { fetchTicker, fetchLoadedTickers, scaleToDisplayUnits, type LoadedTicker } from '../lib/tickerFetch';
 import { fmtPct, fmtPctSigned, fmtPerShare, fmtStatement, moneyUnitLabel, unitSuffix, currencySymbol } from '../lib/format';
+import { useLatest } from '../lib/hooks';
 import { NumericInput } from '../components/NumericInput';
 import { anySign, fractionBetween, nonNegative, positive } from '../lib/numberInput';
 import { Explain } from '../components/learn/Explain';
@@ -75,6 +76,9 @@ type Props = {
 
 export function Mna({ state, onState, onReset, presets, currentCompany, rateAssumptions, onRateAssumptions }: Props) {
   const { acquirer, target, deal } = state;
+  // Counts the companies loaded into each side: a new one ends any edit still open on the last one's figures.
+  const [loads, setLoads] = useState({ acquirer: 0, target: 0 });
+  const loaded = (which: 'acquirer' | 'target') => setLoads((l) => ({ ...l, [which]: l[which] + 1 }));
   const r = useMemo(() => runMna(acquirer.company, target.company, deal), [acquirer, target, deal]);
 
   const setSide = (which: 'acquirer' | 'target', next: MnaSide) =>
@@ -118,18 +122,20 @@ export function Mna({ state, onState, onReset, presets, currentCompany, rateAssu
             Does buying this company raise or lower the acquirer's earnings per share?
           </p>
         </div>
-        <button className="topbar-reset" onClick={onReset}>Reset deal</button>
+        <button className="topbar-reset" onClick={() => { loaded('acquirer'); loaded('target'); onReset(); }}>Reset deal</button>
       </header>
 
       <div className="mna-grid">
         <SidePanel
           role="Acquirer" side={acquirer} presets={presets} currentCompany={currentCompany}
           onChange={(next) => setSide('acquirer', next)}
+          loads={loads.acquirer} onLoad={() => loaded('acquirer')}
           eps={r.acquirerEps} pe={r.acquirerPe}
         />
         <SidePanel
           role="Target" side={target} presets={presets} currentCompany={currentCompany}
           onChange={(next) => setSide('target', next)}
+          loads={loads.target} onLoad={() => loaded('target')}
           // Filling the target from a ticker leaves the offer at whatever
           // it was -- against a real share price that is usually an absurd
           // take-under, and the deal opens flagged. Anchor it to the
@@ -155,7 +161,7 @@ export function Mna({ state, onState, onReset, presets, currentCompany, rateAssu
           <h2 className="section-title">Deal structure</h2>
 
           <Field label="Offer per share" note={`${fmtPct(r.premium)} premium to the market price`}>
-            <NumericInput className="mna-num tabular" value={deal.offerPricePerShare}
+            <NumericInput className="mna-num tabular" value={deal.offerPricePerShare} recordId={loads.target}
               validate={nonNegative} ariaLabel={`Offer per share, ${currencySymbol()} per share`}
               onCommit={(v) => v !== null && setDeal({ offerPricePerShare: v })} />
           </Field>
@@ -274,7 +280,7 @@ export function Mna({ state, onState, onReset, presets, currentCompany, rateAssu
 
 // ---- one company ----------------------------------------------------
 
-function SidePanel({ role, side, presets, currentCompany, onChange, onFilled, eps, pe, peLabel = 'P/E' }: {
+function SidePanel({ role, side, presets, currentCompany, onChange, onFilled, loads, onLoad, eps, pe, peLabel = 'P/E' }: {
   role: string; side: MnaSide; presets: CompanyPreset[]; currentCompany: CompanyInput;
   onChange: (next: MnaSide) => void;
   /**
@@ -283,6 +289,8 @@ function SidePanel({ role, side, presets, currentCompany, onChange, onFilled, ep
    * one captured state overwrite each other.
    */
   onFilled?: (label: string, company: MnaCompany) => void;
+  /** How many companies have been loaded into this side, and the report of another. */
+  loads: number; onLoad: () => void;
   eps: number; pe: number | null; peLabel?: string;
 }) {
   const [sourceOpen, setSourceOpen] = useState(false);
@@ -298,11 +306,15 @@ function SidePanel({ role, side, presets, currentCompany, onChange, onFilled, ep
   const [tickerError, setTickerError] = useState<string | null>(null);
   useEffect(() => { fetchLoadedTickers().then(setTickers); }, []);
 
+  // As they are when a file has arrived: the deal may have been edited while it loaded.
+  const latest = useLatest({ onChange, onFilled });
+
   const set = (patch: Partial<MnaCompany>) =>
     onChange({ ...side, company: { ...side.company, ...patch } });
 
   const useSource = (label: string, c: MnaCompany) => {
-    onChange({ label, company: c });
+    onLoad();
+    latest.current.onChange({ label, company: c });
     setSourceOpen(false);
   };
 
@@ -321,7 +333,7 @@ function SidePanel({ role, side, presets, currentCompany, onChange, onFilled, ep
       setTickerError(`${res.company.ticker} is missing net income, shares or price.`);
       return;
     }
-    if (onFilled) { onFilled(res.company.name, c); setSourceOpen(false); }
+    if (latest.current.onFilled) { onLoad(); latest.current.onFilled(res.company.name, c); setSourceOpen(false); }
     else useSource(res.company.name, c);
     setTicker('');
   }
@@ -396,17 +408,17 @@ function SidePanel({ role, side, presets, currentCompany, onChange, onFilled, ep
             unit (shares scaled with it, so EPS and market cap come out
             right), the price is per share. */}
         <Field label={`${FIELD_LABELS.netIncome} (${moneyUnitLabel()})`} note="">
-          <NumericInput className="mna-num tabular" value={side.company.netIncome} validate={anySign}
+          <NumericInput className="mna-num tabular" value={side.company.netIncome} recordId={loads} validate={anySign}
             ariaLabel={`${role} net income, ${moneyUnitLabel()}`}
             onCommit={(v) => v !== null && set({ netIncome: v })} />
         </Field>
         <Field label={`${FIELD_LABELS.sharesOutstanding} (${unitSuffix()})`} note="">
-          <NumericInput className="mna-num tabular" value={side.company.sharesOutstanding} validate={positive}
+          <NumericInput className="mna-num tabular" value={side.company.sharesOutstanding} recordId={loads} validate={positive}
             ariaLabel={`${role} shares outstanding, ${unitSuffix()}`}
             onCommit={(v) => v !== null && set({ sharesOutstanding: v })} />
         </Field>
         <Field label={`${FIELD_LABELS.sharePrice} (${currencySymbol()}/share)`} note="">
-          <NumericInput className="mna-num tabular" value={side.company.sharePrice} validate={nonNegative}
+          <NumericInput className="mna-num tabular" value={side.company.sharePrice} recordId={loads} validate={nonNegative}
             ariaLabel={`${role} share price, ${currencySymbol()} per share`}
             onCommit={(v) => v !== null && set({ sharePrice: v })} />
         </Field>

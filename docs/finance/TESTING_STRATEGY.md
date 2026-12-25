@@ -73,6 +73,8 @@ npm run verify:learn     # the educational framework
 npm run verify:accounting   # the Accounting Lab engine (Phases 5A and 5B)
 npm run verify:accounting-lab   # the Accounting Lab interface (Phase 5C) and its storage (Phase 5E.2)
 npm run browser:accounting-lab  # drives the Lab in Chrome against dist/ (run the build first), or pass a dev server URL
+npm run browser:economics  # drives the Economics Playground and the rate experiments the same way
+npm run browser:inputs  # the numeric editing contract in every module, the same way
 npm run fixture:dataset -- /tmp/x --fault market-outage   # a broken dataset to try the gate on
 npm run build
 
@@ -92,6 +94,7 @@ Check the result with `echo $?` after `npm run verify:math`: it should print 0. 
 - Since Phase 5A, `verify.yml` also runs `npm run verify:accounting` (the Accounting Lab engine) after `verify:learn` and before the build, in the same job.
 - Since Phase 5C, `verify.yml` also runs `npm run verify:accounting-lab` (the Accounting Lab interface) after `verify:accounting`.
 - Since Phase 5D, a separate `browser` job (Node 22, which `puppeteer-core` requires) installs the headless Chrome that `puppeteer-core` pins (cached), builds, and runs `browser:accounting-lab` against the served build. Requests outside the local server are blocked and fail the run; screenshots, HTML and console output are uploaded on failure. The other jobs are unchanged.
+- Since Phase 6C.2A.1, the `browser` job also runs `browser:inputs`, after `browser:economics`.
 - Since Phase 3B finalisation, the price and market fetch steps in `refresh-data.yml` no longer use `continue-on-error`; no workflow step does. A failed fetch, or market coverage below 95%, stops the run before export.
 - Since the lifecycle safeguard, `refresh-data.yml` ingests from `ingest/universe.csv` (by CIK) and fetches market data only for the companies ingested. A company-level identity or retrieval failure quarantines that company within the 2% ceiling. A systemic failure (no ticker map, a broadly failing map, a malformed registry, a database error, the ceiling exceeded) still exits non-zero before export. The export receives the previous dataset (`PREVIOUS_DATA`) to archive an inactive company's last file.
 - Since Phase 3B, `refresh-data.yml` copies the published data to `$RUNNER_TEMP` before export, runs `ingest/validate_pipeline.py` after the analytical views are built, and runs `npm run validate:data` against the copy after the export and the company-count guard. Either failing stops the job before build and commit.
@@ -181,7 +184,7 @@ Table-driven tests of the number parser (CALCULATION_SPEC §8.1) in both formats
 | LBO methodology (140 assertions, Phase 3F) | `npm run verify:lbo` | Reference deals: leveraged, debt-free, 3/5/7-year holds (A), entry EBITDA from OI + D&A, missing D&A, typed EBITDA (B), sources and uses, fees (C), annual debt and cash reconciliation over a 288-deal grid, no over-repayment, excess cash (D), shortfalls: revolver, unfunded, infeasible (E), exit bridge and complete loss (F), MOIC and annualised return, invalid equity and holding periods (G), attribution reconciles (H), millions vs billions (I), financial sector (J), saved assumptions (K), interface source checks (L). Reference values from an independent Python model | Verify workflow, every push |
 | DCF methodology (120 assertions, Phase 3E) | `npm run verify:dcf` | Reference valuations (A), FCFF, interest and tax (B), bridge and missing debt, cash, shares (C), negative and normalised cash flows (D), terminal value and spread (E), negative equity value (F), classification band (G), market price (H), Valuation/Summary source of truth (I), millions vs billions (J), financial sector (K). Reference values computed independently in Python | Verify workflow, every push |
 | Financial ratio correctness (150 assertions, Phase 3D) | `npm run verify:ratios` | Value states (S), negative equity (Q), reconciliation (R), cash conversion (C), interest coverage (I), ROIC (O), multiples and legitimate zeros (V), financial-sector applicability by SIC (F), Screener filters (X), peer samples and risk labels (P). Fixtures plus the committed public/data files | Verify workflow, every push |
-| Input parsing, units and dates (176 assertions, Phase 3C) | `npm run verify:inputs` | Number parsing in both formats (P), empty against zero and field rules (E), formatters and unit labels (F), unit conversion keeping economic value (U), M&A monetary scale (M), dates and runtime price age (D). Fixed "today", time zones set explicitly | Verify workflow, every push |
+| Input parsing, units and dates (176 assertions, Phase 3C; 200 since Phase 6C.2A.1) | `npm run verify:inputs` | Number parsing in both formats (P), empty against zero and field rules (E), formatters and unit labels (F), unit conversion keeping economic value (U), M&A monetary scale (M), dates and runtime price age (D). Fixed "today", time zones set explicitly | Verify workflow, every push |
 | Publication gate (CI) | `publish-gate` job | Writes a valid and a broken synthetic dataset (`npm run fixture:dataset`) to the runner's temp directory; runs the refresh workflow's `validate:data` command on both: the broken one must exit exactly 1, the valid one must pass before a dry-run publish step | Verify workflow, every push; read-only, no secrets, no database |
 
 Export rules (`scripts/verify/data-checks.ts`, one assertion per rule over the whole dataset; offenders are listed):
@@ -430,6 +433,48 @@ Phases 5E.2 and 5E.3 are implemented (§4.11, §4.12), and the D14 hierarchy pas
 - Synergies silently changed in the scenario.
 - Undefined accretion treated as zero.
 - The reviver clamping instead of dropping.
+
+### 4.18 Shared numeric input reliability (Phase 6C.2A.1, audit X-01)
+
+**Status: implemented.** The contract is CALCULATION_SPEC §8.1.1.
+
+| Suite | Before | Now | New |
+|---|---|---|---|
+| `verify:inputs` | 176 | 200 (minimum 200) | Section X: the contract keystroke by keystroke |
+| `browser:inputs` | — | 135 (minimum 135) | The contract in every module, in Chrome, in CI |
+| `browser:economics` | 102 | 103 | See "Existing checks" |
+| `browser:accounting-lab` | 234 | 234 | See "Existing checks" |
+
+**Consumers of the shared control.** All had the defect.
+
+| Module | Fields | Exercised in `browser:inputs` |
+|---|---|---|
+| M&A | Offer, three rates, synergies, both companies' figures; two pass-through fields and the shock in the rate experiment | Offer (in depth), rate on debt, synergies, target shares |
+| Vantage | The sidebar's 18 company figures; two DCF overrides; LBO entry EBITDA; five rate experiment fields | Revenue, interest expense, both DCF overrides, entry EBITDA, floating share, shock |
+| MonteVue | Holding amounts; the retirement plan's six fields | A holding, spending, years to retire |
+| Ledger | Every income and spending line, cash on hand, the plan's amounts | An income line, cash on hand |
+| Screener | Minimum and maximum of every limit | A margin floor |
+| Accounting Lab | Transaction amounts, manual entry lines, opening balances and records, tax rate, experiment assumptions | An amount, units returned, a balance, the tax rate, an assumption |
+| Economics | Every assumption | Price |
+| Settings | None: its asset cells are a separate control, not corrected here (REMEDIATION_PLAN, Phase 6C.2A.1) | — |
+
+**What `browser:inputs` covers**
+- The audit's example, with the deal result and a reload compared before and after.
+- The stored value after each keystroke: invalid characters after a valid prefix, partial decimals, groups and negatives, correcting in place.
+- Pasting, replacing a selection, rapid typing, repeated replacement, and the number of storage writes.
+- Enter, Escape and leaving; required and optional empty fields; an explicit zero; parentheses, currency and percentages; the European format.
+- A module that closes or a page that reloads with a draft open.
+- A company that arrives during an edit, with the file request held open so the order is exact. This includes a draft equal to the arriving value.
+- No timing delays: every wait is for a state.
+
+**The tests detect the defect.** Run against the build of `ff244c9`, `browser:inputs` fails in every module that uses the control (82 of 129 checks when it had 134; some groups stop early there). Three faults injected into copies of `resolveEdit` each made `verify:inputs` exit 1: keeping the last valid prefix, re-reading unchanged text, and treating a partial entry as empty. One generated check compares 44,440 short entries with the rule.
+
+**Existing checks.** Three encoded X-01 itself and could not hold with the correction. They now state the corrected value just as exactly:
+- `browser:economics`: 250 typed over 45 left 25; now 45.
+- `browser:accounting-lab`: 99% typed over 0% previewed 9% and $1,545.00; now 0% and $1,500.00.
+- `browser:economics`: clearing 30% and leaving "-" left the field empty; now 30%. The original assertion is kept as a second check, with the clearing finished first.
+
+One more (an incomplete "." after clearing) keeps its assertion and now finishes the clearing first. `fillTicker` in `browser:economics` now waits for the ticker field, which appears once the company list has loaded; without that, the suite stopped when three browsers ran at once.
 
 ## 5. Test catalogue for confirmed findings
 

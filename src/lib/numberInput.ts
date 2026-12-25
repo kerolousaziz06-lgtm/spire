@@ -174,3 +174,36 @@ export function decide(
     }
   }
 }
+
+// ---- Editing --------------------------------------------------------
+/** The value a field held when the edit began, and the text it was shown as. */
+export type EditBaseline = { value: number | null; text: string };
+
+export type EditOutcome = {
+  state: 'valid' | 'incomplete' | 'invalid';
+  /** What the model should hold now. */
+  value: number | null;
+  /** Why the text is refused, or null. */
+  message: string | null;
+};
+
+/**
+ * The editing contract (CALCULATION_SPEC §8.1.1): while a field is edited
+ * the model holds the number on screen when that is a valid value for the
+ * field, and otherwise the value from before the edit. Never anything else.
+ *
+ * Every valid keystroke is previewed live, so "1e9" typed over 40 passes
+ * through 1. Keeping "the last valid value" instead of the baseline is what
+ * left that 1 in the model (audit X-01).
+ */
+export function resolveEdit(text: string, baseline: EditBaseline, opts: Parameters<typeof decide>[1]): EditOutcome {
+  // Unchanged text is the stored value itself: the text shows 15 digits and
+  // reading it back could alter the last bit.
+  if (text === baseline.text) return { state: 'valid', value: baseline.value, message: null };
+  const d = decide(text, opts);
+  switch (d.action) {
+    case 'commit': return { state: 'valid', value: d.value, message: null };
+    case 'wait': return { state: 'incomplete', value: baseline.value, message: null };
+    case 'reject': return { state: 'invalid', value: baseline.value, message: d.message };
+  }
+}

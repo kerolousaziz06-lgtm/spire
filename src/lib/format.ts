@@ -10,7 +10,7 @@
 // assumptions get threaded as arguments precisely because they CAN.
 // ============================================================
 import { DEFAULT_DISPLAY, UNIT_DIVISOR, UNIT_LOCALE, UNIT_SUFFIX, type DisplaySettings, type NumberFormat } from './settings';
-import { decide, editString, type Decision, type Validator } from './numberInput';
+import { editString, resolveEdit, type EditBaseline, type EditOutcome, type Validator } from './numberInput';
 
 let display: DisplaySettings = DEFAULT_DISPLAY;
 
@@ -133,9 +133,10 @@ export function editValue(n: number, percent = false): string {
 
 // Read what was typed into a numeric field, under the active number format
 // and currency symbol. See numberInput.ts for the rules.
-export function decideInput(
-  raw: string,
+export function resolveInput(
+  text: string,
+  baseline: EditBaseline,
   opts: { percent?: boolean; allowEmpty?: boolean; validate?: Validator; final?: boolean } = {},
-): Decision {
-  return decide(raw, { ...opts, format: display.numberFormat, currency: display.currencySymbol });
+): EditOutcome {
+  return resolveEdit(text, baseline, { ...opts, format: display.numberFormat, currency: display.currencySymbol });
 }

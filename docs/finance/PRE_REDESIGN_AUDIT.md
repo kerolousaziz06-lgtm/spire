@@ -264,6 +264,7 @@ Corrupted saved data did not break any module. A valid M&A offer survived a relo
 - **Actual:** each valid keystroke is saved, so the "1" is kept when the rest is refused.
 - **Consequence:** a typing error silently changes the model.
 - **Correction:** remember the value from when editing began and restore it if the final entry is refused.
+- **Remediation status (added later; the evidence above is unchanged):** corrected in Phase 6C.2A.1 for every field that uses the shared control, in all seven modules. The Settings asset cells are a separate control and remain open (REMEDIATION_PLAN, Phase 6C.2A.1).
 
 ### 4.8 Data and the Screener
 

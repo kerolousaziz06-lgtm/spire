@@ -124,6 +124,7 @@ function ExperimentRunner({ def, ctx, prefs, onPrefs, doc, onApply, onSaveBranch
   const [draft, setDraft] = useState<Values>(initial);
   const [settled, setSettled] = useState<Values>(initial);
   const [inputErrors, setInputErrors] = useState<Record<string, string | null>>({});
+  const [resets, setResets] = useState(0);
   const [showAll, setShowAll] = useState(false);
   const storedBaseline = prefs.baselines[def.id];
   const baseline = storedBaseline && variants.some((v) => v.id === storedBaseline) ? storedBaseline : def.defaultBaseline(ctx);
@@ -163,7 +164,7 @@ function ExperimentRunner({ def, ctx, prefs, onPrefs, doc, onApply, onSaveBranch
   const setBaseline = (b: string) => onPrefs({ ...prefs, baselines: { ...prefs.baselines, [def.id]: b } });
   const reset = () => {
     const d = valuesFor(def, ctx, undefined);
-    setDraft(d); setSettled(d); setInputErrors({}); setConfirming(false); setApplyNote(null);
+    setDraft(d); setSettled(d); setInputErrors({}); setResets((n) => n + 1); setConfirming(false); setApplyNote(null);
     const { [def.id]: _gone, ...baselines } = prefs.baselines;
     onPrefs({ ...prefs, baselines, values: { ...prefs.values, [def.id]: d } });
   };
@@ -198,11 +199,11 @@ function ExperimentRunner({ def, ctx, prefs, onPrefs, doc, onApply, onSaveBranch
         <div className="al-xw-grid">
           <div className="al-xw-controls">
             {vars.length > 0 && <h4 className="al-xw-sub">Change an assumption</h4>}
-            {primaryVars.map((v) => <VariableControl key={v.key} v={v} value={draft[v.key]} onChange={setValue} onError={(k, m) => setInputErrors((e) => ({ ...e, [k]: m }))} error={inputErrors[v.key] ?? null} />)}
+            {primaryVars.map((v) => <VariableControl key={v.key} v={v} value={draft[v.key]} resets={resets} onChange={setValue} onError={(k, m) => setInputErrors((e) => ({ ...e, [k]: m }))} error={inputErrors[v.key] ?? null} />)}
             {moreVars.length > 0 && (
               <details className="al-xw-more">
                 <summary>More assumptions ({moreVars.length})</summary>
-                {moreVars.map((v) => <VariableControl key={v.key} v={v} value={draft[v.key]} onChange={setValue} onError={(k, m) => setInputErrors((e) => ({ ...e, [k]: m }))} error={inputErrors[v.key] ?? null} />)}
+                {moreVars.map((v) => <VariableControl key={v.key} v={v} value={draft[v.key]} resets={resets} onChange={setValue} onError={(k, m) => setInputErrors((e) => ({ ...e, [k]: m }))} error={inputErrors[v.key] ?? null} />)}
               </details>
             )}
             {def.id === 'compareScenario' && (
@@ -389,7 +390,7 @@ function Cell({ c, o, isBase }: { c: Column; o: OutputSpec; isBase: boolean }) {
   );
 }
 
-function VariableControl({ v, value, onChange, onError, error }: { v: VariableSpec; value: number; onChange: (k: string, x: number) => void; onError: (k: string, m: string | null) => void; error: string | null }) {
+function VariableControl({ v, value, resets, onChange, onError, error }: { v: VariableSpec; value: number; resets: number; onChange: (k: string, x: number) => void; onError: (k: string, m: string | null) => void; error: string | null }) {
   const id = `al-xw-var-${v.key}`;
   const unit = v.unit === 'percent' ? '%' : v.unit === 'money' ? '$' : v.unit === 'step' ? '#' : v.unit;
   return (
@@ -405,7 +406,7 @@ function VariableControl({ v, value, onChange, onError, error }: { v: VariableSp
           onChange={(e) => { onError(v.key, null); onChange(v.key, Number(e.target.value)); }} />
         <span className="al-xw-numwrap">
           {v.unit === 'money' && <span className="al-xw-unit" aria-hidden="true">$</span>}
-          <NumericInput className="al-input al-xw-num tabular" value={value} inputMode={v.unit === 'money' ? 'decimal' : 'numeric'}
+          <NumericInput className="al-input al-xw-num tabular" value={value} recordId={resets} inputMode={v.unit === 'money' ? 'decimal' : 'numeric'}
             ariaLabel={`${v.label}, exact value${v.unit === 'percent' ? ' in percent' : v.unit === 'money' ? ' in dollars' : v.unit === 'step' ? ' (transaction number)' : ` in ${v.unit}`}`}
             ariaDescribedBy={`${id}-help`}
             validate={(x) => validateValues([v], { [v.key]: x })[0] ?? null}

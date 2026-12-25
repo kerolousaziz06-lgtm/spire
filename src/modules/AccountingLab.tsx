@@ -18,7 +18,7 @@
 // The document and saved scenarios live in App state (persisted); undo
 // and redo history lives there too, in memory.
 // ============================================================
-import { useMemo, useState, type KeyboardEvent } from 'react';
+import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { stateAt, type CostFlow, type OpeningPosition, type Transaction, type TransactionKind } from '../lib/accounting';
 import {
   addTransaction, changeOpening, changeSettings, changes, commit, fmtCents, loadScenario, moveTransaction,
@@ -147,7 +147,18 @@ export function AccountingLab({ session, onSession, scenarios, onScenarios, drop
 
   function setTax(enabled: boolean, rate: number) {
     // 5E.3: the other settings (the cost flow) are kept; was changeSettings(doc, { incomeTax: { enabled, rate } }).
-    act(changeSettings(doc, { ...doc.settings, incomeTax: { enabled, rate } }), null, enabled === tax.enabled ? 'The tax rate cannot change' : `Income tax cannot be turned ${enabled ? 'on' : 'off'}`);
+    act(changeSettings(doc, { ...doc.settings, incomeTax: { enabled, rate } }), null, `Income tax cannot be turned ${enabled ? 'on' : 'off'}`);
+  }
+
+  // One edit of the rate is one step of history, however many keystrokes it took: every preview is applied to the
+  // session as it was when the edit began, and going back to that rate brings that session back, undo and redo included.
+  const rateEdit = useRef<LabSession | null>(null);
+  function setTaxRate(rate: number) {
+    const start = rateEdit.current ?? session;
+    const settings = start.doc.settings;
+    const res = rate === settings.incomeTax.rate ? null : changeSettings(start.doc, { ...settings, incomeTax: { ...settings.incomeTax, rate } });
+    onSession(res?.ok ? commit(start, res.doc) : start);
+    setBanner(res && !res.ok ? { kind: 'error', title: 'The tax rate cannot change', messages: [...refusalMessages(res, null), 'Nothing has changed.'] } : null);
   }
 
   /** Phase 5E.3: the inventory cost flow, a policy of the whole document. */
@@ -304,7 +315,8 @@ export function AccountingLab({ session, onSession, scenarios, onScenarios, drop
           {tax.enabled && (
             <label className="al-tax-rate">
               <span className="al-sr">Income tax rate (%)</span>
-              <NumericInput className="al-input al-input--rate tabular" value={tax.rate} percent validate={fractionBetween(0, 1)} onCommit={(r) => { if (r !== null && r !== tax.rate) setTax(true, r); }} />
+              <NumericInput className="al-input al-input--rate tabular" value={tax.rate} percent validate={fractionBetween(0, 1)}
+                onEditStart={() => { rateEdit.current = session; }} onCommit={(r) => { if (r !== null) setTaxRate(r); }} />
               <span aria-hidden="true">%</span>
             </label>
           )}

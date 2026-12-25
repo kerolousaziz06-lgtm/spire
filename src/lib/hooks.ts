@@ -3,6 +3,7 @@
 //   useCountUp        — animates a number from 0 to target when triggered
 //   useReveal         — adds 'is-visible' when an element scrolls into view
 //   useElementSize    — reports an element's live pixel size
+//   useLatest         — the current value, for code that resumes after a wait
 //   usePersistedState — useState that survives reloads, via persist.ts
 // ============================================================
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -74,6 +75,15 @@ export function useElementSize<T extends HTMLElement = HTMLDivElement>() {
     return () => obs.disconnect();
   }, []);
   return { ref, ...size };
+}
+
+// The current value of a prop or state, for code that resumes after an
+// await. The render that started a load is out of date by the time the load
+// finishes; what the user changed meanwhile must not be put back.
+export function useLatest<T>(value: T) {
+  const ref = useRef(value);
+  ref.current = value;
+  return ref;
 }
 
 // useState that survives a reload.
