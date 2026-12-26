@@ -23,7 +23,7 @@
 //   R  seeds, invalid inputs, saved plans, finiteness, performance
 //   U  interface source checks
 // ============================================================
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createHarness, EXIT_ABORTED } from './verify/harness';
 import { CRASH_EVENTS, replayCrash, assetDecline, assetMultiple } from '../src/lib/crashes';
 import {
@@ -35,7 +35,7 @@ import { ASSETS, ASSET_BY_ID, type Holding } from '../src/lib/assets';
 import { DEFAULT_ASSUMPTIONS, DEFAULT_SETTINGS, reviveSettings, type Assumptions } from '../src/lib/settings';
 import { SAMPLE_BUDGET, rateCategory, rateSavings, computeMonth, SAMPLE_MONTH } from '../src/lib/budget';
 
-const MIN_ASSERTIONS = 89;
+const MIN_ASSERTIONS = 92;
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
 const say = (name: string, ok: boolean) => console.log(`  ${h.check(name, ok)}  ${name}`);
@@ -315,6 +315,12 @@ console.log('U. interface source checks');
     !/0\.06|0\.12/.test(card) && !/On track|Borderline|At risk/.test(card) && /Not guaranteed/.test(card) && /10th percentile/.test(card));
   say('Ledger: no "run through MonteVue", not-modelled list, not a guarantee, emergency fund kept apart',
     !/run through MonteVue/.test(ledger) && /Not modelled/.test(ledger) && /not a guarantee/.test(ledger) && /not used in the projection/.test(ledger));
+  // Phase 6C.2A.3 (audit L-03): 84% was green in the Ledger and amber in MonteVue. Neither rule had a source.
+  const shared = existsSync('src/components/FundedShare.tsx') ? readFileSync('src/components/FundedShare.tsx', 'utf8') : '';
+  say('the funded share has one presentation, used by both modules', /<FundedShare\b/.test(card) && /<FundedShare\b/.test(ledger));
+  say('…which grades nothing: no threshold on the share and no gain, warn or loss colour', shared !== '' && [card, ledger, shared].every((x) => !/(successRate|rate)\s*(>|<)=?\s*0?\.\d/.test(x))
+    && !/is-(good|ok|bad)|--(gain|warn|loss)/.test(shared) && !/ret-rate--/.test(card + readFileSync('src/components/RetirementCard.css', 'utf8')) && !/ledger-big\.is-/.test(readFileSync('src/modules/Ledger.css', 'utf8')));
+  say('…and both say the share depends on the assumptions', /[Dd]epends on the assumptions/.test(card) && /depends on the assumptions/.test(ledger));
   const month = computeMonth(SAMPLE_MONTH);
   const verdicts = month.categories.flatMap((cat) => [0.01, 0.2, 0.9].map((inc) => rateCategory({ ...cat, total: inc * 10000 }, 10000)!));
   say('category guides are neutral positions (never good or bad) and labelled illustrative',

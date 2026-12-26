@@ -212,7 +212,9 @@ export type MonthTotals = {
   month: MonthKey;
   sources: { id: IncomeSourceId; name: string; color: string; amount: number }[];
   totalIncome: number;
-  categories: CategoryTotal[];     // only those with a nonzero total, largest first
+  // Largest first, and only those with a nonzero total. A what-if keeps the
+  // saved month's order and a category it brings to zero (computeWhatIf).
+  categories: CategoryTotal[];
   totalExpenses: number;
   // DERIVED. Negative when the month spent more than it earned.
   savings: number;
@@ -373,17 +375,20 @@ export function buildFlow(t: MonthTotals): FlowGraph {
   }
 
   for (const c of t.categories) {
+    // A what-if can bring a category or a line to zero: no ribbon to draw.
+    if (c.total <= 0) continue;
+    const lines = c.children.filter((s) => s.amount > 0);
     push({ id: `cat:${c.id}`, label: c.name, value: c.total, depth: 2, color: c.color, kind: 'category', share: share(c.total) });
     links.push({ id: `l:cat:${c.id}`, source: 'trunk', target: `cat:${c.id}`, value: c.total });
 
     // depth 3 — children, in their parent's order. A category with one
     // child gets no depth-3 node: the ribbon would restate the parent.
-    if (c.children.length < 2) continue;
+    if (lines.length < 2) continue;
 
-    const big = c.children.filter((s) => share(s.amount) >= MIN_CHILD_SHARE);
-    const small = c.children.filter((s) => share(s.amount) < MIN_CHILD_SHARE);
+    const big = lines.filter((s) => share(s.amount) >= MIN_CHILD_SHARE);
+    const small = lines.filter((s) => share(s.amount) < MIN_CHILD_SHARE);
     const fold = small.length >= MIN_FOLD_COUNT;
-    const shown = fold ? big : c.children;
+    const shown = fold ? big : lines;
 
     for (const s of shown) {
       push({ id: `sub:${s.id}`, label: s.name, value: s.amount, depth: 3, color: c.color, kind: 'sub', share: share(s.amount) });
@@ -598,6 +603,43 @@ export function applyWhatIf(entry: MonthEntry, what: WhatIf): MonthEntry {
 
 export function isWhatIfActive(what: WhatIf): boolean {
   return Object.values(what).some((v) => typeof v === 'number' && Math.abs(v - 1) > 1e-9);
+}
+
+/**
+ * The month's totals under a what-if, laid out like the SAVED month: the
+ * same categories and lines in the same order, a line at zero included. So
+ * nothing moves or disappears under a slider while it is being dragged
+ * (audit L-01). The amounts come from computeMonth, as they do for real data.
+ */
+export function computeWhatIf(entry: MonthEntry, what: WhatIf): MonthTotals {
+  const saved = computeMonth(entry);
+  const now = computeMonth(applyWhatIf(entry, what));
+  const categories = saved.categories.map((c): CategoryTotal => {
+    const n = now.categories.find((x) => x.id === c.id);
+    const children = c.children.map((s) => n?.children.find((x) => x.id === s.id) ?? { ...s, amount: 0 });
+    return n ? { ...n, children } : { ...c, total: 0, fixedTotal: 0, variableTotal: 0, children };
+  });
+  return { ...now, categories };
+}
+
+/** One slider: the saved amount, the share of it, and the product. */
+export type WhatIfLine = { id: SubcategoryId; name: string; saved: number; mult: number; amount: number };
+
+// Sliders on all twenty-eight lines would be a control panel, not a lever.
+const WHAT_IF_LINES = 6;
+
+/**
+ * The lines that get a slider: the largest variable ones of the SAVED month,
+ * and any other line already adjusted, so no adjustment is ever out of sight
+ * (a saved figure can be edited while a what-if is on).
+ */
+export function whatIfLines(entry: MonthEntry, what: WhatIf): WhatIfLine[] {
+  const shown = applyWhatIf(entry, what).spend;
+  return computeMonth(entry).categories
+    .flatMap((c) => c.children.filter((s) => !s.fixed))
+    .sort((a, b) => b.amount - a.amount)
+    .map((s) => ({ id: s.id, name: s.name, saved: s.amount, mult: what[s.id] ?? 1, amount: shown[s.id] ?? 0 }))
+    .filter((l, i) => i < WHAT_IF_LINES || l.mult !== 1);
 }
 
 // ---- Persistence reviver -------------------------------------

@@ -9,12 +9,14 @@
 import { useState } from 'react';
 import { FIELD_HINTS, FIELD_LABELS, OPTIONAL_FIELDS, reconcile, type CompanyInput, type CompanyField } from '../lib/analysis';
 import type { BalanceDates } from '../lib/financialSector';
-import { TickerFill } from './TickerFill';
+import { TickerFill, type CompanyChoice } from './TickerFill';
 import { NumericInput } from './NumericInput';
 import { fieldUnitLabel } from '../lib/format';
 import './InputSidebar.css';
 
 type Props = {
+  /** The newest company chosen, so a slower lookup cannot replace it. */
+  choice: CompanyChoice;
   input: CompanyInput;
   onChange: (next: CompanyInput) => void;
   // Clears the saved figures and restores the sample company. Once the
@@ -54,7 +56,7 @@ const GROUPS: { title: string; fields: CompanyField[] }[] = [
   },
 ];
 
-export function InputSidebar({ input, onChange, onReset, collapsed, onToggle, autoFillTicker, onAutoFilled, onTicker }: Props) {
+export function InputSidebar({ choice, input, onChange, onReset, collapsed, onToggle, autoFillTicker, onAutoFilled, onTicker }: Props) {
   const [group, setGroup] = useState(0); // which statement group is open
 
   // Editing is NumericInput's (CALCULATION_SPEC §8.1.1). An entry that was
@@ -112,7 +114,7 @@ export function InputSidebar({ input, onChange, onReset, collapsed, onToggle, au
           below it -- a control that overwrites should be seen before the
           thing it overwrites, not discovered after. Every field stays
           editable, so this is a starting point, not a lock. */}
-      <TickerFill onFill={fill} autoFill={autoFillTicker} onAutoFilled={onAutoFilled} onTicker={onTicker} />
+      <TickerFill choice={choice} onFill={fill} autoFill={autoFillTicker} onAutoFilled={onAutoFilled} onTicker={onTicker} />
 
       {/* group tabs */}
       <div className="isb-groups">

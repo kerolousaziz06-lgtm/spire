@@ -83,7 +83,7 @@ Corrupted saved data did not break any module. A valid M&A offer survived a relo
 - **Actual:** the text looks only at the multiplier.
 - **Consequence:** teaches that a high multiplier means borrowing, and that a loss can be impressive.
 - **Correction:** add a loss branch; say "liabilities" rather than "debt"; mention debt only when total debt supports it; drop "Impressive" and "riskier than it looks".
-- **Remediation status (added later; the evidence above is unchanged):** corrected in Phase 6C.2A.2.
+- **Remediation status (added later; the evidence above is unchanged):** corrected in Phase 6C.2A.2. Phase 6C.2A.3 confirmed that the debt share uses the debt figure, and added a note where that figure is 0 beside interest expense.
 
 #### V-03. One set of thresholds rates every industry
 - **Severity:** High. **Complexity:** M, and the method needs approval. **Phase:** 6C.2.
@@ -122,6 +122,7 @@ Corrupted saved data did not break any module. A valid M&A offer survived a relo
 - **Actual:** the text is selected only when the field gains focus. After Enter it never loses focus.
 - **Consequence:** comparing two companies looks broken. Meanwhile the first company's figures stay on screen with its name removed.
 - **Correction:** select the text after a successful fill, and test two fills in a row.
+- **Remediation status (added later; the evidence above is unchanged):** corrected in Phase 6C.2A.3. The text is selected when it is sent, not when the company arrives. An older request can no longer replace a newer choice (CALCULATION_SPEC §8.1.2).
 
 #### V-07. Losing equity removes evidence against a company
 - **Severity:** Medium. **Complexity:** M. **Phase:** 6C.2.
@@ -198,6 +199,7 @@ Corrupted saved data did not break any module. A valid M&A offer survived a relo
 - **Actual:** the label multiplies an amount that is already scaled. The list is built from the scaled totals, where a zero line is dropped.
 - **Consequence:** the student sees two different answers to one question. Only Clear undoes a zero.
 - **Correction:** build the list and labels from the saved month, not the what-if.
+- **Remediation status (added later; the evidence above is unchanged):** corrected in Phase 6C.2A.3 (CALCULATION_SPEC §6.4).
 
 #### L-02. A what-if follows the student to another month
 - **Severity:** Medium. **Complexity:** S. **Phase:** 6C.2.
@@ -206,6 +208,7 @@ Corrupted saved data did not break any module. A valid M&A offer survived a relo
 - **Actual:** it is stored by category only.
 - **Consequence:** another month shows altered figures with no visible control to explain them.
 - **Correction:** clear the what-if when the month changes.
+- **Remediation status (added later; the evidence above is unchanged):** corrected in Phase 6C.2A.3, for Reset to sample too.
 
 #### L-03. The same retirement plan changes colour between modules
 - **Severity:** Medium. **Complexity:** S. **Phase:** 6C.2.
@@ -213,6 +216,7 @@ Corrupted saved data did not break any module. A valid M&A offer survived a relo
 - **Expected:** one shared rule. **Actual:** two.
 - **Consequence:** the student cannot tell which judgement to trust.
 - **Correction:** share one function and label the bands as illustrative.
+- **Remediation status (added later; the evidence above is unchanged):** corrected in Phase 6C.2A.3. The owner chose a neutral presentation with no bands, instead of the shared bands proposed here.
 
 ### 4.4 MonteVue
 

@@ -97,7 +97,7 @@ export function explainCashFlow(t: MonthTotals, whatIf: boolean): ContextualExpl
 }
 
 export function explainFixedVariable(t: MonthTotals): ContextualExplanation {
-  if (!(t.totalExpenses > 0)) return withheld('No spending is entered for this month.');
+  if (!(t.totalExpenses > 0)) return withheld(t.categories.length ? 'Spending is zero under this what-if, so there is nothing to split.' : 'No spending is entered for this month.');
   return explained(
     part('result', `Fixed ${fmtMoney(t.fixedTotal)} (${fmtPct(t.fixedTotal / t.totalExpenses, 0)}), variable ${fmtMoney(t.variableTotal)} (${fmtPct(t.variableTotal / t.totalExpenses, 0)}).`),
     part('attribution', 'With income unchanged, a cut to a variable line raises savings by the same amount.'),

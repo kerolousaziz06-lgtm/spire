@@ -12,25 +12,43 @@
 // leaves the field (and its selection) alone. A click that gives focus also
 // ends with a mouse-up that would collapse the selection to a caret; that
 // one default action is cancelled.
+//
+// A field whose entry is used while it keeps focus (a ticker, sent with
+// Enter) gets no new focus event before the next entry. `used` selects the
+// text at that moment, and the next click selects again, as if the field had
+// just been entered. Any key or edit in between means the user is correcting
+// the text, so the click then places the caret as usual.
 // ============================================================
 import { useRef, type MouseEvent } from 'react';
 
 export function useSelectOnFocus() {
   const focusingByPointer = useRef(false);
+  const wasUsed = useRef(false);
   return {
     /** Call from onFocus with the text the field should now hold. */
     selectAll(el: HTMLInputElement, text: string) {
       el.value = text;
       el.select();
+      wasUsed.current = false;
     },
+    /** Call when the entry has been used and the field may still have focus. */
+    used(el: HTMLInputElement) {
+      if (document.activeElement !== el) return;
+      el.select();
+      wasUsed.current = true;
+    },
+    /** Call from onKeyDown and onChange: the text is being worked on. */
+    editing() { wasUsed.current = false; },
     pointer: {
       onMouseDown(e: MouseEvent<HTMLInputElement>) {
         // Only the click that moves focus here; later clicks place the caret.
         focusingByPointer.current = document.activeElement !== e.currentTarget;
       },
       onMouseUp(e: MouseEvent<HTMLInputElement>) {
-        if (focusingByPointer.current) e.preventDefault();
+        if (focusingByPointer.current || wasUsed.current) e.preventDefault();
+        if (wasUsed.current) e.currentTarget.select();
         focusingByPointer.current = false;
+        wasUsed.current = false;
       },
     },
   };

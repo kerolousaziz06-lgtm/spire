@@ -10,7 +10,7 @@
 // navigation. Entering a company takes about five minutes; losing it by
 // clicking another module was not acceptable.
 // ============================================================
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { InputSidebar } from '../components/InputSidebar';
 import { HealthTab } from './HealthTab';
 import { ValuationTab } from './ValuationTab';
@@ -80,6 +80,14 @@ export function Vantage({
     if (rateAssumptions && onRateAssumptions && rateAssumptions.companyKey !== null) onRateAssumptions(DEFAULT_COMPANY_RATE_ASSUMPTIONS);
   };
 
+  // The last company chosen wins, however long an earlier lookup takes. Held
+  // here and not in the ticker field, which goes away when the panel is folded.
+  const newest = useRef(0);
+  const [replaced, setReplaced] = useState(0);
+  const replaceCompany = () => { newest.current++; setReplaced((n) => n + 1); changeCompany(); onProfile(null); };
+  // Leaving drops a lookup still running: it must not land on whatever is chosen next.
+  useEffect(() => () => { newest.current++; }, []);
+
   // The filed dates describe the filed figures: an edit to any of the three
   // drops them, so a gap the user typed is never put down to filing dates.
   const edit = (next: CompanyInput) => {
@@ -96,11 +104,12 @@ export function Vantage({
   return (
     <div className="vantage">
       <InputSidebar
+        choice={{ newest, replaced }}
         input={input}
         onChange={edit}
         autoFillTicker={autoFillTicker}
         onAutoFilled={onAutoFilled}
-        onReset={() => { changeCompany(); onProfile(null); onResetInput(); }}
+        onReset={() => { replaceCompany(); onResetInput(); }}
         onTicker={(ticker, sic, balanceDates) => { changeCompany(); onProfile({ ticker, sic, balanceDates }); }}
         collapsed={collapsed}
         onToggle={() => setCollapsed((c) => !c)}
@@ -115,7 +124,7 @@ export function Vantage({
           <PresetBar
             presets={presets}
             input={input}
-            onLoad={(p) => { changeCompany(); onProfile(null); onInput(p.input); }}
+            onLoad={(p) => { replaceCompany(); onInput(p.input); }}
             onSave={onSavePreset}
             onDelete={onDeletePreset}
             onRename={onRenamePreset}

@@ -15,6 +15,7 @@ import type { Holding } from '../lib/assets';
 import { BASIS_LABEL, type Assumptions, type ValueBasis } from '../lib/settings';
 import { Card } from './Card';
 import { fmtMoneyShort, fmtPct } from '../lib/format';
+import { FundedShare } from './FundedShare';
 import { NumericInput } from './NumericInput';
 import { nonNegative } from '../lib/numberInput';
 import { Explain } from './learn/Explain';
@@ -37,7 +38,6 @@ export function RetirementCard({ holdings, assumptions, plan, onPlan, links, sam
     [holdings, assumptions, plan, links, sample.seed, sample.numPaths]); // eslint-disable-line react-hooks/exhaustive-deps
   const inp = resolvePlan(plan, links, assumptions.inflation ?? 0);
   const ok = res.state === 'available';
-  const tone = res.successRate >= 0.85 ? 'good' : res.successRate >= 0.6 ? 'ok' : 'bad';
 
   const spark = useMemo(() => sparkFor(res, plan.basis), [res, plan.basis]);
   const set = (patch: Partial<RetirementPlan>) => onPlan({ ...plan, ...patch });
@@ -57,10 +57,10 @@ export function RetirementCard({ holdings, assumptions, plan, onPlan, links, sam
       ) : (
         <>
           <div className="ret-hero">
-            <div className={`ret-rate ret-rate--${tone}`}>{(res.successRate * 100).toFixed(0)}%</div>
+            <FundedShare rate={res.successRate} className="ret-rate" />
             <div className="ret-hero-side">
               <div className="ret-hero-note">
-                of paths fund {fmtMoneyShort(Math.max(inp.annualSpending - inp.otherIncome, 0))}/yr (today's $) for {inp.yearsInRetirement} years. Not guaranteed.
+                of paths fund {fmtMoneyShort(Math.max(inp.annualSpending - inp.otherIncome, 0))}/yr (today's $) for {inp.yearsInRetirement} years. Depends on the assumptions chosen. Not guaranteed.
               </div>
             </div>
           </div>

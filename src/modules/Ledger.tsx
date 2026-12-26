@@ -26,10 +26,9 @@ import { CashFlowChart } from '../components/CashFlowChart';
 import { CategoryDonut } from '../components/CategoryDonut';
 import { SankeyFlow, minHeightFor } from '../components/SankeyFlow';
 import {
-  annualSavings, applyWhatIf, buildFlow, computeMonth, computeSeries,
-  emptyMonth, isWhatIfActive, monthKey, monthLabel, rateCategory, rateSavings, runway,
-  SUBCATEGORY_BY_ID,
-  type BudgetData, type MonthEntry, type SubcategoryId, type WhatIf,
+  annualSavings, buildFlow, computeMonth, computeSeries, computeWhatIf,
+  emptyMonth, isWhatIfActive, monthKey, monthLabel, rateCategory, rateSavings, runway, whatIfLines,
+  type BudgetData, type MonthEntry, type WhatIf,
 } from '../lib/budget';
 import { computeRiskProfile } from '../lib/risk';
 import {
@@ -41,6 +40,7 @@ import { BASIS_LABEL, REBALANCING_LABEL, type Assumptions, type ValueBasis } fro
 import { fmtMoney, fmtPct } from '../lib/format';
 import { NumericInput } from '../components/NumericInput';
 import { nonNegative } from '../lib/numberInput';
+import { FundedShare } from '../components/FundedShare';
 import { Explain } from '../components/learn/Explain';
 import { CONCEPTS } from '../lib/learn/concepts';
 import { explainCashFlow, explainCompounding, explainFixedVariable, explainPlan, explainRunway } from '../lib/learn/decisions';
@@ -71,6 +71,8 @@ type Props = {
 export function Ledger({ data, onChange, onReset, holdings, assumptions, plan, onPlan, planLinks, sample }: Props) {
   const [tab, setTab] = useState<Tab>('flow');
   const [collapsed, setCollapsed] = useState(false);
+  // Shares of the SAVED figures, for the month on screen only. Never saved,
+  // and never passed on: Goals and the retirement plan read data.months.
   const [whatIf, setWhatIf] = useState<WhatIf>({});
   const [hoverCat, setHoverCat] = useState<string | null>(null);
 
@@ -85,14 +87,15 @@ export function Ledger({ data, onChange, onReset, holdings, assumptions, plan, o
 
   // What-if runs the SAME path as real data: adjust the entry, then
   // recompute. Two code paths for "the numbers" is how a displayed figure
-  // drifts from the one actually used.
-  const shown = useMemo(() => applyWhatIf(entry, whatIf), [entry, whatIf]);
-  const totals = useMemo(() => computeMonth(shown), [shown]);
+  // drifts from the one actually used. The slider amounts did that once:
+  // they scaled a line that was already scaled (audit L-01).
+  const totals = useMemo(() => computeWhatIf(entry, whatIf), [entry, whatIf]);
+  const lines = useMemo(() => whatIfLines(entry, whatIf), [entry, whatIf]);
   const baseTotals = useMemo(() => computeMonth(entry), [entry]);
   const graph = useMemo(() => buildFlow(totals), [totals]);
   const series = useMemo(() => computeSeries(data.months), [data.months]);
   const verdict = rateSavings(totals.savingsRate);
-  const active_ = isWhatIfActive(whatIf);
+  const active_ = lines.some((l) => isWhatIfActive({ [l.id]: l.mult }));
 
   function updateEntry(next: MonthEntry) {
     const months = data.months.some((m) => m.month === next.month)
@@ -105,6 +108,8 @@ export function Ledger({ data, onChange, onReset, holdings, assumptions, plan, o
     const [y, m] = active.split('-').map(Number);
     const d = new Date(y, m - 1 + delta, 1);
     setActive(monthKey(d));
+    // A what-if is about the month it was made in (audit L-02).
+    setWhatIf({});
   }
 
   return (
@@ -112,7 +117,7 @@ export function Ledger({ data, onChange, onReset, holdings, assumptions, plan, o
       <BudgetEntry
         entry={entry}
         onChange={updateEntry}
-        onReset={onReset}
+        onReset={() => { setWhatIf({}); onReset(); }}
         collapsed={collapsed}
         onToggle={() => setCollapsed((c) => !c)}
       />
@@ -147,7 +152,8 @@ export function Ledger({ data, onChange, onReset, holdings, assumptions, plan, o
             <span>
               Showing a what-if, not what happened. Saved{' '}
               <strong className="tabular">{fmtMoney(baseTotals.savings)}</strong> → {' '}
-              <strong className="tabular">{fmtMoney(totals.savings)}</strong>.
+              <strong className="tabular">{fmtMoney(totals.savings)}</strong>.{' '}
+              The month-by-month chart and Goals use saved figures.
             </span>
             <button onClick={() => setWhatIf({})}>Clear</button>
           </div>
@@ -271,14 +277,14 @@ export function Ledger({ data, onChange, onReset, holdings, assumptions, plan, o
                 otherwise is worth nothing.
               </p>
               <div className="ledger-sliders">
-                {topVariable(totals).map((s) => {
-                  const mult = whatIf[s.id] ?? 1;
+                {lines.map((s) => {
+                  const { mult } = s;
                   return (
                     <div className="ledger-slider" key={s.id}>
                       <div className="ledger-slider-top">
-                        <span>{SUBCATEGORY_BY_ID[s.id]?.name ?? s.id}</span>
+                        <span>{s.name}</span>
                         <span className="tabular">
-                          {fmtMoney(s.amount * mult)}
+                          {fmtMoney(s.amount)}
                           {Math.abs(mult - 1) > 1e-9 && (
                             <em className="ledger-slider-delta">
                               {mult < 1 ? '−' : '+'}{fmtPct(Math.abs(1 - mult), 0)}
@@ -288,13 +294,14 @@ export function Ledger({ data, onChange, onReset, holdings, assumptions, plan, o
                       </div>
                       <input
                         type="range" min={0} max={1.5} step={0.05} value={mult}
-                        onChange={(e) => setWhatIf({ ...whatIf, [s.id]: Number(e.target.value) })}
-                        aria-label={`Adjust ${SUBCATEGORY_BY_ID[s.id]?.name ?? s.id}`}
+                        onChange={(e) => { const next = Number(e.target.value); setWhatIf((w) => ({ ...w, [s.id]: next })); }}
+                        aria-label={`Adjust ${s.name}`}
+                        aria-valuetext={`${fmtMoney(s.amount)}, ${fmtPct(mult, 0)} of the saved ${fmtMoney(s.saved)}`}
                       />
                     </div>
                   );
                 })}
-                {topVariable(totals).length === 0 && (
+                {lines.length === 0 && (
                   <p className="ledger-empty">No variable spending entered for this month.</p>
                 )}
               </div>
@@ -310,15 +317,6 @@ export function Ledger({ data, onChange, onReset, holdings, assumptions, plan, o
       </div>
     </div>
   );
-}
-
-// The six largest variable lines. Sliders on all twenty-six would be a
-// control panel, not a lever.
-function topVariable(totals: ReturnType<typeof computeMonth>) {
-  return totals.categories
-    .flatMap((c) => c.children.filter((s) => !s.fixed))
-    .sort((a, b) => b.amount - a.amount)
-    .slice(0, 6) as { id: SubcategoryId; amount: number }[];
 }
 
 // ---- Goals ----------------------------------------------------
@@ -443,13 +441,11 @@ function GoalsTab({ data, onChange, series, holdings, assumptions, plan, onPlan,
           <p className="ledger-note">{res.reason ?? 'Needs a portfolio to invest in.'}</p>
         ) : (
           <>
-            <div className={`ledger-big tabular ${res.successRate >= 0.8 ? 'is-good' : res.successRate >= 0.5 ? 'is-ok' : 'is-bad'}`}>
-              {fmtPct(res.successRate, 0)}
-            </div>
+            <FundedShare rate={res.successRate} className="ledger-big" />
             <p className="ledger-note">
               of {res.numPaths.toLocaleString()} simulated paths pay {fmtMoney(need)} a year in today's dollars
               {inp.otherIncome > 0 ? ` (${fmtMoney(inp.annualSpending)} spending less ${fmtMoney(inp.otherIncome)} other income)` : ''}
-              {' '}for all {inp.yearsInRetirement} years of retirement. A modelled probability under these assumptions, not a guarantee.
+              {' '}for all {inp.yearsInRetirement} years of retirement. A modelled probability that depends on the assumptions chosen here, not a guarantee.
               {res.successRate < 1 && res.medianFirstShortfallYear !== null &&
                 ` On the paths that run short, money first runs out in retirement year ${Math.round(res.medianFirstShortfallYear)} (median), leaving ${fmtPct(res.unfundedShare, 0)} of all planned spending unpaid across paths.`}
             </p>

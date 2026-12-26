@@ -31,7 +31,7 @@ import { runDcf } from '../src/lib/dcf';
 import { runLbo, SAMPLE_LBO } from '../src/lib/lbo';
 import { runMna, type MnaCompany, type MnaDeal } from '../src/lib/mna';
 import { runQuery, coverage as scrCoverage, EMPTY_QUERY, type ScreenerRow } from '../src/lib/screener';
-import { SAMPLE_MONTH as SAMPLE_MONTH_K, computeMonth, buildFlow, flowImbalance, emptyMonth, computeSeries, annualSavings, applyWhatIf, rateSavings, rateCategory, runway, reviveBudget, SAMPLE_BUDGET, type MonthEntry } from '../src/lib/budget';
+import { SAMPLE_MONTH as SAMPLE_MONTH_K, computeMonth, buildFlow, flowImbalance, emptyMonth, computeSeries, annualSavings, applyWhatIf, computeWhatIf, whatIfLines, rateSavings, rateCategory, runway, reviveBudget, SAMPLE_BUDGET, type MonthEntry } from '../src/lib/budget';
 
 function mulberry32(a: number) {
   return function () {
@@ -49,7 +49,7 @@ const seed = (s: number) => { (Math as any).random = mulberry32(s); };
 // harness existed: 120 PASS/FAIL checks (A 5, E 1, F 12, G 26, H 8, I 6,
 // J 29, K 25, L 8). Section D's three post-repair counts were printed but
 // not asserted; they are now asserted, giving 123.
-const MIN_ASSERTIONS = 125;
+const MIN_ASSERTIONS = 141;
 const harness = createHarness();
 const check = harness.check;
 
@@ -744,6 +744,42 @@ console.log(`  a fixed line refuses to move          ${okc('what-if: fixed line 
 // path as real data, so the chart cannot disagree with the stat row.
 const cutFlow = buildFlow(kCut);
 console.log(`  adjusted graph still balances        ${okc('what-if: adjusted graph balances', flowImbalance(cutFlow), 0, 1e-6)}`);
+
+// Phase 6C.2A.3 (audit L-01). Every expected amount below is worked by hand
+// from the sample month, never read back from the engine.
+{
+  const say = (name: string, ok: boolean) => console.log(`  ${check(name, ok)}  ${name}`);
+  const line = (w: Record<string, number>, id: string) => whatIfLines(SAMPLE_MONTH_K, w).find((l) => l.id === id);
+  const cats = (w: Record<string, number>) => computeWhatIf(SAMPLE_MONTH_K, w).categories;
+  const cat = (w: Record<string, number>, id: string) => cats(w).find((c) => c.id === id)?.total;
+  const ORDER = 'housing,food,travel,shopping,transport,bills,health,other';
+  const LINES = 'vacation,groceries,home_upkeep,restaurants,general_shop,clothing';
+  const before = JSON.stringify(SAMPLE_MONTH_K);
+  console.log('\nwhat-if (L-01): the saved month is the baseline of every amount');
+  // Travel & vacation 900; the category adds 200 of entertainment; the month is 8,300 of 10,334.
+  for (const [m, amt, category, spent, kept] of [[1, 900, 1100, 8300, 2034], [0.75, 675, 875, 8075, 2259], [0.5, 450, 650, 7850, 2484], [0.25, 225, 425, 7625, 2709], [0, 0, 200, 7400, 2934]]) {
+    const t = computeWhatIf(SAMPLE_MONTH_K, { vacation: m }), l = line({ vacation: m }, 'vacation');
+    say(`travel 900 at ${m * 100}% is ${amt}; category ${category}, spent ${spent}, saved ${kept}`,
+      !!l && Math.abs(l.amount - amt) < 1e-9 && l.saved === 900 && l.mult === m && Math.abs(cat({ vacation: m }, 'travel')! - category) < 1e-9 && Math.abs(t.totalExpenses - spent) < 1e-9 && Math.abs(t.savings - kept) < 1e-9);
+  }
+  const many = { vacation: 0.5, groceries: 0.25, restaurants: 0 };
+  const t = computeWhatIf(SAMPLE_MONTH_K, many);
+  say('three lines at once: food 200 + 0 + 200 = 400, travel 650, spent 6,750, saved 3,584', cat(many, 'food') === 400 && cat(many, 'travel') === 650 && t.totalExpenses === 6750 && t.savings === 3584);
+  say('the lines sum to their categories and the categories to the total, zeros included', t.categories.every((c) => Math.abs(c.children.reduce((n, s) => n + s.amount, 0) - c.total) < 1e-9)
+    && Math.abs(t.categories.reduce((n, c) => n + c.total, 0) - t.totalExpenses) < 1e-9 && Math.abs(t.fixedTotal + t.variableTotal - t.totalExpenses) < 1e-9);
+  say('categories and lines keep the saved order whatever is adjusted', [{}, many, { vacation: 1.5, clothing: 1.5 }, { general_shop: 0, clothing: 0 }].every((w) => cats(w as Record<string, number>).map((c) => c.id).join() === ORDER && whatIfLines(SAMPLE_MONTH_K, w as Record<string, number>).map((l) => l.id).join() === LINES));
+  say('…and the lines inside each category', JSON.stringify(cats(many).map((c) => c.children.map((s) => s.id))) === JSON.stringify(kBase.categories.map((c) => c.children.map((s) => s.id))));
+  say('a category at zero stays, at zero: shopping is 400 + 300', cat({ general_shop: 0, clothing: 0 }, 'shopping') === 0);
+  say('no adjustment, or every slider at 100%, is exactly the saved month', JSON.stringify(computeWhatIf(SAMPLE_MONTH_K, {})) === JSON.stringify(kBase) && JSON.stringify(computeWhatIf(SAMPLE_MONTH_K, { vacation: 1, groceries: 1 })) === JSON.stringify(kBase));
+  say('a fixed line has no slider and does not move: rent stays 2,800', !line({ rent_mortgage: 0.5 }, 'rent_mortgage') && computeWhatIf(SAMPLE_MONTH_K, { rent_mortgage: 0.5 }).totalExpenses === 8300);
+  // Pets, 80, is not among the six largest.
+  say('an adjusted line outside the six largest keeps a slider, so nothing is adjusted out of sight', !line({}, 'pets') && line({ pets: 0.5 }, 'pets')?.amount === 40 && whatIfLines(SAMPLE_MONTH_K, { pets: 0.5 }).length === 7);
+  const zg = buildFlow(computeWhatIf(SAMPLE_MONTH_K, { ...many, general_shop: 0, clothing: 0 }));
+  say('the flow diagram draws nothing for a zero line or category, and balances', zg.nodes.every((n) => n.value > 0) && !zg.nodes.some((n) => n.id === 'cat:shopping' || n.id === 'sub:restaurants') && zg.nodes.find((n) => n.id === 'cat:food')?.value === 400 && flowImbalance(zg) < 1e-6);
+  const only: MonthEntry = { month: '2026-05', income: { paycheck: 1000 }, spend: { groceries: 300, coffee: null, gas: 0 } };
+  say('a month of one line at 0%: 1,000 saved, and blank or zero entries offer no slider', computeWhatIf(only, { groceries: 0 }).savings === 1000 && whatIfLines(only, { groceries: 0, coffee: 0.5, gas: 0.5 }).map((l) => l.id).join() === 'groceries' && whatIfLines(emptyMonth('2026-06'), { vacation: 0.5 }).length === 0);
+  say('the saved month is never changed', JSON.stringify(SAMPLE_MONTH_K) === before);
+}
 
 // ---- verdict bands ----
 console.log('');

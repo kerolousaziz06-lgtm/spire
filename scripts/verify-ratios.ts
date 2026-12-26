@@ -36,7 +36,7 @@ import { descriptiveOnly, EMPTY_QUERY, markNotMeaningful, METRIC_BY_KEY, runQuer
 import { reviveRow, reviveSector } from '../src/lib/screenerData';
 import { reviveFetched } from '../src/lib/tickerFetch';
 
-const MIN_ASSERTIONS = 208;
+const MIN_ASSERTIONS = 214;
 process.on('uncaughtException', (e) => { console.error(e); process.exit(EXIT_ABORTED); });
 const h = createHarness();
 const say = (name: string, ok: boolean) => console.log(`  ${h.check(name, ok)}  ${name}`);
@@ -424,6 +424,19 @@ console.log('W. interpretation (V-01, V-02, V-04, V-05, V-08)');
   for (const t of ['BEN', 'BLK', 'RJF', 'SCHW', 'SF', 'VIRT']) {
     const f = filed(t).input, d = dupont(f)!, share = `${((f.totalDebt! / f.totalAssets!) * 100).toFixed(1)}% of assets`;
     say(`${t}: interest-bearing debt is given as ${share}`, !PRAISE.test(d.driver) && d.driver.includes(share));
+  }
+  // Phase 6C.2A.3: where the share comes from. The debt figure and total assets, and nothing else.
+  {
+    // By hand: assets 1,000, equity 200 (5×); debt 250 is 25.0%, 600 is 60.0%.
+    const five: CompanyInput = { ...SAMPLE_INPUT, revenue: 500, netIncome: 20, totalAssets: 1000, totalLiabilities: 800, shareholdersEquity: 200, interestExpense: 10 };
+    const say5 = (debt: number | null, o: Partial<CompanyInput> = {}) => dupont({ ...five, totalDebt: debt, ...o })!.driver;
+    const shareIn = (t: string) => t.match(/interest-bearing debt is ([\d.]+)% of assets/)?.[1] ?? null;
+    say('debt share: the same 5× multiplier gives 25.0% for debt of 250 and 60.0% for 600', shareIn(say5(250)) === '25.0' && shareIn(say5(600)) === '60.0');
+    say('debt share: the same debt of 250 gives 25.0% at 5× and at 10×', shareIn(say5(250, { shareholdersEquity: 100, totalLiabilities: 900 })) === '25.0');
+    say('debt share: a missing, negative or unreadable debt figure gives no share', [null, -5, NaN].every((x) => shareIn(say5(x)) === null && /no debt figure/.test(say5(x))));
+    say('a debt figure of 0 beside interest expense is not left to read as “no borrowing”', /interest expense/i.test(say5(0)) && /may not cover all borrowing/.test(say5(0)) && /interest expense/i.test(cme.driver) && /may not cover all borrowing/.test(cme.driver));
+    say('…a debt figure of 0 without interest expense is only stated', shareIn(say5(0, { interestExpense: null })) === '0.0' && !/may not cover/.test(say5(0, { interestExpense: null })) && !/may not cover/.test(say5(0, { interestExpense: 0 })));
+    say('…and a debt figure above 0 carries no such note', !/may not cover/.test(say5(250)));
   }
   const noDebt = dupont({ ...filed('CME').input, totalDebt: null })!;
   say('with no debt figure, the text says so instead of guessing', /no debt figure/.test(noDebt.driver) && !PRAISE.test(noDebt.driver));

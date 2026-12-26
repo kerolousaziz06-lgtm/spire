@@ -316,6 +316,10 @@ Shares are the cover-page basic count. Diluted shares are not available in the d
 ### 3.2.2 What the ratio sentences may claim (Phase 6C.2A.2, audit V-02, V-04, V-08)
 
 - **DuPont** text is arithmetic: net margin × asset turnover × equity multiplier. No factor is called the cause and none is praised. A loss is explained as a loss. The multiplier counts every claim ahead of parent equity, so from 3× the text also gives interest-bearing debt as a share of assets, or says that no debt figure is available.
+  - **The share is total debt ÷ total assets** (`c.totalDebt / ta` in `dupont`). Total debt is the figure in Vantage: filed, or typed by the user. The multiplier only decides whether the sentence appears; it never supplies the share (confirmed in Phase 6C.2A.3).
+  - A missing or negative debt figure gives no share.
+  - A debt figure of 0 beside interest expense above 0 adds that the figure may not cover all borrowing (Phase 6C.2A.3). CME is the only committed company this reaches.
+  - The debt and asset figures can have different filed dates. This is so for 20 of the 63 committed companies whose text gives a share.
 - **ROE and ROIC** use different profit and different capital. The gap can come from financing, cash, tax or one-off items. ROIC says nothing about value creation without a cost of capital, which Spire does not estimate.
 - **ROA** is after interest. With the same operating income and assets, more interest means a lower ROA.
 - **EBITDA** is operating income before depreciation and amortization, an earnings measure and not cash.
@@ -681,6 +685,21 @@ Recommendation: compute in real terms, display "in today's dollars" as the prima
 
 ---
 
+### 6.4 What-if sliders and the funded share (Phase 6C.2A.3, audit L-01 to L-03)
+
+**Status: implemented** (`computeWhatIf`, `whatIfLines` in `src/lib/budget.ts`; `src/components/FundedShare.tsx`). Tests: `verify:math` K, `verify:scenarios` U, `browser:controls`.
+
+**The baseline is the saved month.** Every what-if amount is saved amount × slider share. With $900 saved, 50% is $450 and 0% is $0, however many moves came before. 100% is the saved amount exactly.
+
+- The range (0% to 150%), the 5-point step and the rounding for display are unchanged. Fixed lines still have no slider.
+- Slider amount, category, donut, flow diagram, totals and savings all come from one calculation.
+- Categories, lines and sliders keep the saved month's order. A line or category at 0% stays in the lists at $0. The flow diagram draws nothing for it.
+- Sliders cover the six largest variable lines of the saved month, and any other line already adjusted.
+- A what-if is never stored. It ends when the month changes, on Clear, on Reset to sample, on leaving the module and on reload.
+- The month-by-month chart, Goals and the retirement plan use saved months only. The banner says so.
+
+**The funded share is neutral.** The share of simulated paths that pay every withdrawal has no good or bad colour, in the Ledger or in MonteVue. Both use one component. The earlier cut-offs (80% and 50%; 85% and 60%) had no source, and no others replace them. The text says that the share depends on the assumptions and is not a guarantee, and the shortfall details stay. The engine, sample and inputs are unchanged.
+
 ## 7. M&A
 
 Files: `src/lib/mna.ts`, `src/modules/Mna.tsx`.
@@ -813,6 +832,17 @@ It never holds anything else, at any keystroke. Nothing has to be put right on l
 - **Zero** is a valid return. It is below the lowest volatility allowed, so it is refused there. Cash's built-in volatility is 0%; clear the cell to return to it.
 - **Reset** on a row restores that asset's two built-in values and ends any edit open on the row.
 - Stored overrides are still limited to the ranges when settings load (`reviveSettings`, unchanged). No entry can now store a value outside them.
+
+#### 8.1.2 The ticker field in Vantage (Phase 6C.2A.3, audit V-06)
+
+**Status: implemented** (`src/components/TickerFill.tsx`, `selectOnFocus.ts`). Test: `browser:controls`.
+
+- Sending a ticker (Enter or Fill) selects it at once, inside the same event, so typing or pasting replaces it. The next click selects it again; a second click places the caret.
+- Any key or edit in between means the ticker is being corrected. A click then places the caret.
+- Letters are upper-cased in place, so the caret stays where it was.
+- **The newest choice wins.** A second ticker does not wait for the first. An answer that arrives after a newer ticker, preset, reset or a visit to another module is dropped, failures included. Folding the panel away is not a new choice.
+- A preset or reset also clears the ticker, name and price note of the company it replaced.
+- What carries over from one company to the next (V-09) is unchanged.
 
 ### 8.2 Display units (V16, A1)
 

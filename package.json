@@ -25,6 +25,7 @@
     "browser:accounting-lab": "node scripts/browser-accounting-lab.mjs",
     "browser:economics": "node scripts/browser-economics.mjs",
     "browser:inputs": "node scripts/browser-inputs.mjs",
+    "browser:controls": "node scripts/browser-controls.mjs",
     "validate:data": "esbuild scripts/validate-data.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/validate-data.mjs --log-level=error && node node_modules/.cache/validate-data.mjs",
     "fixture:dataset": "esbuild scripts/write-fixture-dataset.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/write-fixture-dataset.mjs --log-level=error && node node_modules/.cache/write-fixture-dataset.mjs",
     "dev:api": "node ingest/devapi.mjs",

@@ -118,6 +118,9 @@ jobs:
       - name: Numeric input checks in every module (Phase 6C.2A.1)
         run: npm run browser:inputs
 
+      - name: Ledger and Vantage controls (Phase 6C.2A.3)
+        run: npm run browser:controls
+
       - name: Upload failure diagnostics
         if: failure()
         uses: actions/upload-artifact@v4

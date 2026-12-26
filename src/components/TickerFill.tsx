@@ -10,16 +10,26 @@
 // stopped tagging, or one no filing contains), and saying so is what
 // stops a user reading a blank as "the tool is broken".
 // ============================================================
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { FIELD_LABELS, type CompanyInput } from '../lib/analysis';
 import type { BalanceDates } from '../lib/financialSector';
 import { fetchTicker, fetchLoadedTickers, scaleToDisplayUnits, type FetchedCompany, type LoadedTicker } from '../lib/tickerFetch';
 import { ageOf, describeAge, localToday } from '../lib/dates';
 import { fmtPerShare } from '../lib/format';
 import { useLatest } from '../lib/hooks';
+import { useSelectOnFocus } from './selectOnFocus';
 import './TickerFill.css';
 
+/** Which company was chosen last, by ticker, preset or reset. */
+export type CompanyChoice = {
+  /** Counts the choices. A lookup that is no longer the newest is dropped. */
+  newest: MutableRefObject<number>;
+  /** Changes when the figures were replaced by something other than a lookup. */
+  replaced: number;
+};
+
 type Props = {
+  choice: CompanyChoice;
   onFill: (input: CompanyInput) => void;
   /** Handed over from the Screener. Filled once on arrival. */
   autoFill?: string | null;
@@ -28,7 +38,7 @@ type Props = {
   onTicker?: (ticker: string, sic: string | null, balanceDates: BalanceDates) => void;
 };
 
-export function TickerFill({ onFill, autoFill, onAutoFilled, onTicker }: Props) {
+export function TickerFill({ choice, onFill, autoFill, onAutoFilled, onTicker }: Props) {
   const [ticker, setTicker] = useState('');
   // As they are when the file has arrived, not when it was asked for.
   const latest = useLatest({ onFill, onTicker });
@@ -55,10 +65,15 @@ export function TickerFill({ onFill, autoFill, onAutoFilled, onTicker }: Props) 
   // copies would be two places to forget the unit scaling, and a company
   // arriving in raw dollars next to a sidebar working in billions is the
   // bug that made every filled figure unreadable the first time.
+  //
+  // The newest choice wins: a second ticker does not wait for the first, and
+  // an answer that arrives after a newer choice is dropped, failures included.
   async function fill(raw: string) {
-    if (!raw.trim() || busy) return;
+    if (!raw.trim()) return;
+    const mine = ++choice.newest.current;
     setBusy(true); setError(null); setGot(null); setShowDetail(false);
     const res = await fetchTicker(raw);
+    if (mine !== choice.newest.current) return;
     setBusy(false);
     if (!res.ok) { setError(res.error); return; }
     const scaled = scaleToDisplayUnits(res.company.input);
@@ -70,18 +85,31 @@ export function TickerFill({ onFill, autoFill, onAutoFilled, onTicker }: Props) 
 
   // A ticker handed over from the Screener fills once on arrival.
   //
-  // onAutoFilled fires whatever the outcome, including a failure: it
-  // clears the instruction in App, and leaving it set would re-run the
-  // same failing lookup on every later render of this module.
+  // onAutoFilled clears the instruction in App as soon as it is taken up,
+  // whatever comes of it: left set, a failing lookup would run again on every
+  // later visit, and cleared late it could clear the Screener's next one.
   //
   // Declared BEFORE the early return below, because a hook after a
   // conditional return is a hook that sometimes does not run.
   useEffect(() => {
     if (available !== true || !autoFill) return;
     setTicker(autoFill);
-    void fill(autoFill).finally(() => onAutoFilled?.());
+    void fill(autoFill);
+    onAutoFilled?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoFill, available]);
+
+  // A preset or a reset put other figures below: the last lookup's name, note
+  // and ticker no longer describe them, and one still running was overtaken.
+  const seen = useRef(choice.replaced);
+  useEffect(() => {
+    if (seen.current === choice.replaced) return;
+    seen.current = choice.replaced;
+    setTicker(''); setBusy(false); setError(null); setGot(null); setShowDetail(false);
+  }, [choice.replaced]);
+
+  const focus = useSelectOnFocus();
+  const input = useRef<HTMLInputElement>(null);
 
   // Hidden when no data service is reachable -- deployed without a
   // database, or running `npm run dev` without `npm run dev:api`. Vantage
@@ -91,6 +119,8 @@ export function TickerFill({ onFill, autoFill, onAutoFilled, onTicker }: Props) 
 
   async function run(e: React.FormEvent) {
     e.preventDefault();
+    // Now, not when the company arrives: by then the next ticker may be half typed.
+    if (input.current) focus.used(input.current);
     void fill(ticker);
   }
 
@@ -103,26 +133,37 @@ export function TickerFill({ onFill, autoFill, onAutoFilled, onTicker }: Props) 
     <div className="tf">
       <form className="tf-row" onSubmit={run}>
         <input
+          ref={input}
           className="tf-input"
           value={ticker}
-          onChange={(e) => setTicker(e.target.value.toUpperCase())}
+          onChange={(e) => {
+            focus.editing();
+            // Upper-cased in place, so the caret stays where the user is typing.
+            const el = e.currentTarget, caret = el.selectionStart;
+            const upper = el.value.toUpperCase();
+            if (upper !== el.value) { el.value = upper; el.setSelectionRange(caret, caret); }
+            setTicker(upper);
+          }}
+          onKeyDown={focus.editing}
           placeholder="TICKER"
           aria-label="Ticker symbol"
           spellCheck={false}
           maxLength={10}
           list="tf-loaded"
           // Looking up a second company is the common case, and the field
-          // keeps the previous ticker. Select on focus so typing replaces
-          // it instead of appending -- otherwise AAPL + NVDA becomes
-          // AAPLNVDA, which is a valid-looking ticker and a 404.
-          onFocus={(e) => e.currentTarget.select()}
+          // keeps the previous ticker. Selecting it, on focus and again once
+          // it has been sent (Enter leaves the focus here), makes typing
+          // replace it: AAPL + NVDA was AAPLNVDA, a valid-looking ticker and
+          // a 404 (audit V-06).
+          {...focus.pointer}
+          onFocus={(e) => focus.selectAll(e.currentTarget, ticker)}
         />
         <datalist id="tf-loaded">
           {loaded.map((t) => (
             <option key={t.ticker} value={t.ticker}>{t.name}</option>
           ))}
         </datalist>
-        <button className="tf-btn" type="submit" disabled={busy || !ticker.trim()}>
+        <button className="tf-btn" type="submit" disabled={!ticker.trim()}>
           {busy ? '…' : 'Fill'}
         </button>
       </form>

@@ -445,9 +445,19 @@ Limits set with them:
 
 **Phase 6C.2A.2 (financial and economic interpretation): implemented.** Audit findings V-01, V-02, V-04, V-05, V-08, E-01 and A-01, and the Settings reset. Specifications: CALCULATION_SPEC §3.2.1, §3.2.2 and §8.1.1; ECONOMICS_SPEC §4.4; ACCOUNTING_LAB_SPEC §20.7. Tests: TESTING_STRATEGY §4.19.
 - **No figure, formula, threshold, tolerance or dataset value changed.** Only wording, one severity and what Reset clears.
-- **Consequence to confirm:** operating income above gross profit is now a caution, and cautions do not withhold ratings. BA's margins and Health verdict are therefore shown again. No other committed company is affected.
+- **Consequence, approved by the owner (Phase 6C.2A.3):** operating income above gross profit is now a caution, and cautions do not withhold ratings. BA's margins and Health verdict are therefore shown again. No other committed company is affected.
 - **Not adopted:** the audit's proposal to keep the ratings when a gap could be noncontrolling interests. The 26 companies stay unrated.
 - **Limits:** the data does not record whether a filed equity figure is the parent's or the total, noncontrolling interests are not collected, and no individual filing was checked.
+
+**Phase 6C.2A.3 (Ledger and Vantage controls): implemented.** Audit findings L-01, L-02, L-03 and V-06. Specifications: CALCULATION_SPEC §3.2.2, §6.4 and §8.1.2. Tests: TESTING_STRATEGY §4.20.
+- **No engine formula, simulation, sample, range, stored value or dataset changed.**
+- **Found and corrected with them:**
+  - In Vantage, a second ticker was ignored while the first was loading.
+  - A slow lookup could replace a preset, the sample company, or a company chosen on a later visit.
+  - A lower-case letter typed in the middle of a ticker sent the caret to the end.
+  - Reset to sample kept the Ledger what-if.
+- **V-02 debt share:** confirmed as total debt ÷ total assets. A note was added for a debt figure of 0 beside interest expense.
+- **Not changed:** what carries over between companies (V-09) and the Health verdict (V-03), both Phase 6C.2C.
 
 ### Phase 7: Visual redesign
 
@@ -516,6 +526,12 @@ Issues found while doing a phase, outside that phase's scope. Each item names th
 
 **Required pre-release corrections.** Must be fixed before any public release, whatever phase is current:
 - **M&A acquisition premium with no valid target price** (found in Phase 4D, below): `runMna` returns a premium of 0 and the offer field reads "0.0% premium" when no premium can be measured. It must be a missing value ("Not available" with its reason, CALCULATION_SPEC §1.1), never 0. Recorded as required in Phase 5A; not fixed there (outside its scope).
+
+**Found in Phase 6C.2A.3 (Ledger and Vantage controls), not fixed:**
+- **M&A ticker field.** After a refused ticker the field keeps focus, so a click and new typing add to the old text, as in V-06. A second ticker is ignored while the first loads. A successful fill clears the field, so the usual path works.
+- **Inferred debt of 0 (Data).** For ALGN, ISRG, TROW and TW the pipeline sets debt to 0 because no debt tag is reported. The company file records this (`derived`), but Vantage does not show it. None of the four reaches the DuPont debt sentence.
+- **Debt and assets on different dates.** The debt share can divide a year-end debt by a later quarter's assets (20 of 63 companies). The text does not give the dates.
+- **A funded share just under 100%** is shown as 100%, because the figure is rounded to a whole percent. The Ledger text still describes the shortfall.
 
 **Found in Phase 6C.2A.2 (interpretation wording), not fixed:**
 - **Derived total liabilities can hide noncontrolling interests (Data).** Where a filer gives no total, the pipeline uses assets − equity. The balance check then passes by construction, and noncontrolling interests are counted as liabilities.

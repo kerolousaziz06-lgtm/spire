@@ -839,9 +839,13 @@ export function dupont(c: CompanyInput): DuPont | null {
   } else {
     driver = `${roa} is a ${pct(ni / ta)} return on assets. Assets are ${mult(equityMultiplier)} equity, which makes that ${pct(roe)} on equity.`;
     if (equityMultiplier >= 3) {
-      driver += ` The multiplier counts all liabilities, not only borrowing: ${c.totalDebt !== null && Number.isFinite(c.totalDebt)
+      driver += ` The multiplier counts all liabilities, not only borrowing: ${c.totalDebt !== null && c.totalDebt >= 0
         ? `interest-bearing debt is ${pct(c.totalDebt / ta)} of assets here.`
         : 'there is no debt figure here to separate the two.'}`;
+      // A debt of 0 and interest being paid do not fit together (CME).
+      if (c.totalDebt === 0 && c.interestExpense !== null && c.interestExpense > 0) {
+        driver += ' That uses a debt figure of 0, yet interest expense is reported too, so the figure may not cover all borrowing.';
+      }
     } else {
       driver += ' A high margin with slow turnover and a thin margin with fast turnover can reach the same return on assets.';
     }

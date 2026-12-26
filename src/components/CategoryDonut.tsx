@@ -56,7 +56,7 @@ export function CategoryDonut({ categories, total, active, onHover }: Props) {
             <>
               <div className="cd-center-value tabular">{fmtMoney(hit ? hit.total : total)}</div>
               <div className="cd-center-label">
-                {hit ? `${hit.name} · ${fmtPct(hit.total / total, 1)}` : 'Total spent'}
+                {hit ? `${hit.name} · ${fmtPct(total > 0 ? hit.total / total : 0, 1)}` : 'Total spent'}
               </div>
             </>
           );
