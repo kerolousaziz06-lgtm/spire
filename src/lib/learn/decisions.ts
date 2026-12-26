@@ -8,7 +8,8 @@
 // preferred, and no cause or recommendation is invented.
 // ============================================================
 import { fmtMoney, fmtPct, fmtPerShare, fmtStatement } from '../format';
-import type { MnaDeal, MnaResult } from '../mna';
+import { isEvaluated, type MnaDeal, type MnaResult } from '../mna';
+import { STATE_LABEL } from '../analysis';
 import type { MonthTotals } from '../budget';
 import type { RetirementResult } from '../retirement';
 import type { Metric, Query, ScreenerRow, SectorComp } from '../screener';
@@ -22,22 +23,38 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 
 // ---- M&A --------------------------------------------------------------
 
-export function explainPremium(r: MnaResult, offer: number, marketPrice: number): ContextualExplanation {
-  if (!(offer > 0)) return withheld('Enter an offer per share above zero.');
-  const total = part('result', `The offer values the target’s shares at ${fmtStatement(r.offerValue)}.`);
-  if (!(marketPrice > 0)) {
-    return { status: 'withheld', parts: [total, part('state', 'No premium can be measured: the target has no market price above zero, whatever the premium label shows.')] };
+/** The offer against the market price, in words: a premium, a discount, the same, or why neither can be said. */
+export function describePremium(r: MnaResult): string {
+  if (r.premium === null) {
+    const w = r.withheld.premium;
+    return `Premium: ${STATE_LABEL[w?.state ?? 'na'].toLowerCase()}. ${w?.reason ?? ''}`.trim();
   }
+  if (r.premium === 0) return 'At the market price';
+  const size = Math.abs(r.premium);
+  return `${size < 0.0005 ? 'Less than 0.1%' : fmtPct(size)} ${r.premium > 0 ? 'premium' : 'discount'} to the market price`;
+}
+
+export function explainPremium(r: MnaResult, offer: number | null, marketPrice: number | null): ContextualExplanation {
+  if (offer === null || !(offer > 0)) return withheld('Enter an offer per share above zero.');
+  const total = r.offerValue === null
+    ? part('state', r.withheld.offerValue?.reason ?? 'The offer cannot be totalled.')
+    : part('result', `The offer values the target’s shares at ${fmtStatement(r.offerValue)}.`);
+  if (r.premium === null || marketPrice === null) {
+    return { status: 'withheld', parts: [total, part('state', `No premium can be measured. ${r.withheld.premium?.reason ?? ''}`.trim())] };
+  }
+  const size = Math.abs(r.premium) < 0.0005 ? 'less than 0.1%' : fmtPct(Math.abs(r.premium));
   return explained(total,
-    part('attribution', `${fmtPerShare(offer)} offered against a ${fmtPerShare(marketPrice)} market price: ${fmtPct(Math.abs(r.premium))} ${r.premium >= 0 ? 'above' : 'below'} it.`),
+    part('attribution', `${fmtPerShare(offer)} offered against a ${fmtPerShare(marketPrice)} market price: ${r.premium === 0 ? 'equal to it' : `${size} ${r.premium > 0 ? 'above' : 'below'} it`}.`),
     part('interpretation', r.premium > 0
       ? 'The amount above market is paid for something the market price did not include; whether it is worth that is not answered here.'
-      : 'An offer at or below the market price gives holders little reason to accept it.'),
+      : r.premium < 0
+        ? 'Holders could normally get more by selling on the market. A discount does not show that the target is worth more than the offer.'
+        : 'Holders are offered what the market already pays, which gives them little reason to accept.'),
     part('assumption', 'Measured against the price entered, not an undisturbed price from before any news.'));
 }
 
 export function explainFinancing(r: MnaResult, deal: MnaDeal): ContextualExplanation {
-  if (r.issues.some((i) => i.severity === 'error')) return withheld(errors(r));
+  if (!isEvaluated(r)) return withheld(errors(r));
   const parts = [
     part('result', `Funding: ${fmtStatement(r.cashConsideration)} cash, ${fmtStatement(r.debtConsideration)} new debt, ${fmtStatement(r.stockConsideration)} stock.`),
     part('attribution', `Each year before tax: ${fmtStatement(r.newInterest)} interest on the new debt and ${fmtStatement(r.forgoneInterest)} given up on the cash.`),
@@ -53,11 +70,14 @@ export function explainFinancing(r: MnaResult, deal: MnaDeal): ContextualExplana
 }
 
 export function explainAccretion(r: MnaResult, deal: MnaDeal): ContextualExplanation {
-  const caveat = part('interpretation', 'EPS accretion does not show that value is created: a deal can raise EPS and still cost more than it is worth.');
+  const caveat = part('interpretation', 'EPS accretion does not show that value is created: a deal can raise EPS and still cost more than it is worth, or lower EPS and still be worth its price.');
+  if (!isEvaluated(r)) return { status: 'withheld', parts: [part('state', errors(r)), caveat] };
   if (r.accretion === null) {
-    const why = r.issues.some((i) => i.severity === 'error') ? errors(r)
-      : 'The acquirer’s standalone EPS is zero or negative, so a percentage change from it has no meaning.';
-    return { status: 'withheld', parts: [part('state', why), caveat] };
+    const change = part('result', `Standalone EPS ${fmtPerShare(r.acquirerEps)}, pro forma ${fmtPerShare(r.proFormaEps)}: a ${r.epsChange < 0 ? 'fall' : 'rise'} of ${fmtPerShare(Math.abs(r.epsChange))} per share${r.verdict === 'dilutive' ? ' (dilutive)' : ''}.`);
+    const why = r.acquirerEps <= 0
+      ? 'The acquirer’s standalone EPS is zero or negative, so a percentage change from it has no meaning.'
+      : r.withheld.accretion?.reason ?? '';
+    return { status: 'withheld', parts: [change, part('state', why), caveat] };
   }
   const parts = [part('result', `Standalone EPS ${fmtPerShare(r.acquirerEps)}, pro forma ${fmtPerShare(r.proFormaEps)}: ${fmtPct(Math.abs(r.accretion))} ${r.verdict === 'neutral' ? 'apart, roughly neutral' : r.accretion > 0 ? 'higher (accretive)' : 'lower (dilutive)'}.`)];
   const a = r.acquirerPe, t = r.targetPeAtOffer;
@@ -68,7 +88,7 @@ export function explainAccretion(r: MnaResult, deal: MnaDeal): ContextualExplana
 }
 
 export function explainSynergies(r: MnaResult, deal: MnaDeal): ContextualExplanation {
-  if (r.issues.some((i) => i.severity === 'error')) return withheld(errors(r));
+  if (!isEvaluated(r)) return withheld(errors(r));
   const parts = [part('attribution', `Per share: synergies ${fmtPerShare(r.bridge.synergies)} and financing cost ${fmtPerShare(r.bridge.financingCost)}, both after ${fmtPct(deal.taxRate, 0)} tax.`)];
   if (r.breakevenSynergies === null) parts.push(part('state', 'Synergies needed: not shown without a positive standalone EPS and a tax rate below 100%.'));
   else if (r.breakevenSynergies <= 0) parts.push(part('result', 'On these inputs EPS does not fall even with no synergies.'));

@@ -59,6 +59,7 @@
 .mna-source-item:disabled { color: var(--text-muted); cursor: not-allowed; }
 /* Say why an option is unavailable rather than leaving it dead. */
 .mna-source-why { font-size: 9.5px; color: var(--text-muted); }
+.mna-source-error { padding: 6px 10px; line-height: 1.4; max-width: 260px; color: var(--text-secondary); }
 .mna-source-empty { font-size: 10.5px; color: var(--text-muted); padding: 8px 10px; }
 
 .mna-fields { display: flex; gap: var(--s3); margin-top: var(--stack-gap); }
@@ -80,11 +81,14 @@
 .mna-pct-sign { color: var(--text-muted); font-size: var(--fs-sm); }
 
 .mna-derived {
-  display: flex; gap: var(--s5); margin-top: var(--stack-gap);
+  display: flex; flex-wrap: wrap; gap: var(--s2) var(--s5); margin-top: var(--stack-gap);
   padding-top: var(--stack-gap); border-top: 1px solid var(--border);
   font-size: var(--fs-xs); color: var(--text-muted);
 }
 .mna-derived strong { color: var(--text-primary); margin-left: 4px; font-size: var(--fs-sm); }
+
+/* Why a figure above has no value. */
+.mna-why { margin-top: var(--s2); font-size: 10.5px; color: var(--text-muted); line-height: 1.5; max-width: 60ch; }
 
 /* ---- deal ---- */
 .mna-mix { margin-top: var(--s4); padding-top: var(--s4); border-top: 1px solid var(--border); }
@@ -119,6 +123,7 @@
 .mna-verdict--accretive { color: var(--gain); }
 .mna-verdict--dilutive { color: var(--loss); }
 .mna-verdict--neutral { color: var(--warn); }
+.mna-verdict--none { color: var(--text-primary); }
 .mna-verdict-num { font-size: var(--fs-xl); }
 .mna-verdict-sub {
   margin-top: var(--s2); font-size: var(--fs-sm);
@@ -158,6 +163,11 @@
 @media (max-width: 1100px) {
   .mna-grid { grid-template-columns: 1fr; grid-template-areas: "acquirer" "target" "deal" "result" "xrates"; grid-template-rows: none; }
   .mna-rates, .mna-breakevens { grid-template-columns: 1fr; }
+}
+/* Phone width: one slider row needs about 350px, more than the card has, so the slider takes its own line. */
+@media (max-width: 600px) {
+  .mna-mixrow { grid-template-columns: 1fr 44px 90px; }
+  .mna-mixrange { grid-column: 1 / -1; grid-row: 2; min-width: 0; width: 100%; }
 }
 
 /* Structural problems with the deal. An error withholds the verdict; a

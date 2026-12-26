@@ -47,20 +47,19 @@ export function convertCompanyInput(input: CompanyInput, from: Units, to: Units)
 
 /** The deal-model figures that are aggregates (everything else in a deal
  *  is a rate, a mix share or a per-share price). */
-type MnaLike = {
-  acquirer: { label: string; company: { netIncome: number; sharesOutstanding: number; sharePrice: number } };
-  target: { label: string; company: { netIncome: number; sharesOutstanding: number; sharePrice: number } };
-  deal: { synergies: number } & Record<string, number>;
-};
+type MnaSideLike = { label: string; company: { netIncome: number | null; sharesOutstanding: number | null; sharePrice: number | null } };
+type MnaLike = { acquirer: MnaSideLike; target: MnaSideLike; deal: { synergies: number } };
 
 export function convertMnaState<T extends MnaLike>(s: T, from: Units, to: Units): T {
   if (from === to) return s;
-  const side = (x: MnaLike['acquirer']) => ({
+  // A blank figure stays blank.
+  const conv = (n: number | null) => (n === null ? null : convertUnits(n, from, to));
+  const side = (x: MnaSideLike) => ({
     ...x,
     company: {
       ...x.company,
-      netIncome: convertUnits(x.company.netIncome, from, to),
-      sharesOutstanding: convertUnits(x.company.sharesOutstanding, from, to),
+      netIncome: conv(x.company.netIncome),
+      sharesOutstanding: conv(x.company.sharesOutstanding),
     },
   });
   return {

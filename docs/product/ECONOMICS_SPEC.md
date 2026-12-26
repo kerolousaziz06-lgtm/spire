@@ -224,7 +224,8 @@ reconciliation: Δ pre-tax cost = debt consideration × Δ debt rate + cash cons
   - Zero debt: no change, with a notice.
   - A structurally invalid deal: unavailable, with the engine's own reason.
   - A rate pushed below zero: not modeled.
-  - Acquirer EPS ≤ 0: EPS still reconciles, but accretion is "not defined" and its change is null, never zero.
+  - Accretion withheld in either run (acquirer EPS ≤ 0, or a pro-forma loss): EPS still reconciles and is compared in money, with the true reason. The accretion change is null, never zero.
+  - A missing market price for the target does not matter here. A missing net income, share count or offer makes the experiment unavailable (CALCULATION_SPEC §7.4).
   - A verdict flip is described as EPS arithmetic, not a change in the deal's value.
 - The panel states that accretion measures EPS, not value creation.
 

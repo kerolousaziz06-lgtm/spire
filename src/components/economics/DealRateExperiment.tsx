@@ -9,7 +9,9 @@
 // ============================================================
 import { useMemo } from 'react';
 import { Disclosure } from '../learn/Disclosure';
-import { dealRateScenario, fmtBp, type DealInputs, type DealRateAssumptions } from '../../lib/economics';
+import { accretionWithheld, dealRateScenario, fmtBp, type DealInputs, type DealRateAssumptions } from '../../lib/economics';
+import { STATE_LABEL } from '../../lib/analysis';
+import type { MnaResult } from '../../lib/mna';
 import { currencySymbol, fmtPct, fmtPerShare } from '../../lib/format';
 import { CannotList, PercentField, ResultBlock, ScenarioReportView, ShockControl, fmtMoneyPrecise, fmtMoneySigned, fmtPoints, fmtRate } from './RateScenarioParts';
 
@@ -17,7 +19,7 @@ type Props = { deal: DealInputs; assumptions: DealRateAssumptions; onAssumptions
 
 const perShare = (x: number) => fmtPerShare(x, 3).replace(/^-/, '−');
 const perShareSigned = (x: number) => (Math.abs(x) < 5e-7 ? perShare(0) : `${x > 0 ? '+' : '−'}${perShare(Math.abs(x))}`);
-const accretionText = (x: number | null) => (x === null ? 'Not defined' : `${x >= 0 ? '+' : '−'}${fmtPct(Math.abs(x), 2)}`);
+const accretionText = (r: MnaResult) => (r.accretion === null ? STATE_LABEL[r.withheld.accretion?.state ?? 'na'] : `${r.accretion >= 0 ? '+' : '−'}${fmtPct(Math.abs(r.accretion), 2)}`);
 
 export function DealRateExperiment(props: Props) {
   return (
@@ -56,15 +58,16 @@ export function DealRatePanel({ deal, assumptions: a, onAssumptions }: Props) {
   }
 
   const r = out.result, b = r.baseline, s = r.scenario, rec = r.reconciliation;
-  const big = b.accretion !== null && s.accretion !== null && r.accretionChange !== null
-    ? `${accretionText(b.accretion)} → ${accretionText(s.accretion)}`
+  const why = accretionWithheld(b, s);
+  const big = why === null
+    ? `${accretionText(b)} → ${accretionText(s)}`
     : `${perShare(b.proFormaEps)} → ${perShare(s.proFormaEps)}`;
 
   return (
     <div className="rx" data-experiment="mna-rates">
       <p className="rx-question">If interest rates move before this deal is financed, what happens to its financing cost and EPS?</p>
       <ResultBlock tone="ready" big={big}
-        sub={<>{b.accretion !== null && s.accretion !== null ? 'EPS accretion (+) or dilution (−)' : 'Pro-forma EPS (accretion is not defined: the acquirer’s standalone EPS is not positive)'}, with a {fmtBp(a.shockBp)} benchmark change. The deal you built is unchanged; this is a copy with new rates.</>} />
+        sub={<>{why === null ? 'EPS accretion (+) or dilution (−)' : 'Pro-forma EPS'}, with a {fmtBp(a.shockBp)} benchmark change. The deal you built is unchanged; this is a copy with new rates.</>} />
       {controls}
 
       <table className="rx-compare">
@@ -75,7 +78,7 @@ export function DealRatePanel({ deal, assumptions: a, onAssumptions }: Props) {
           <tr data-row="cashRate"><th scope="row">Return on cash used</th><td className="tabular">{fmtRate(deal.deal.cashRate)}</td><td className="tabular">{fmtRate(r.scenarioDeal.cashRate)}</td><td className="tabular">{r.cashRateChange === 0 ? 'held' : fmtPoints(r.cashRateChange)}</td></tr>
           <tr data-row="financing"><th scope="row">Pre-tax financing cost a year</th><td className="tabular">{fmtMoneyPrecise(r.financingCost.baseline)}</td><td className="tabular">{fmtMoneyPrecise(r.financingCost.scenario)}</td><td className="tabular">{fmtMoneySigned(r.financingCost.scenario - r.financingCost.baseline)}</td></tr>
           <tr data-row="eps"><th scope="row">Pro-forma EPS</th><td className="tabular">{perShare(b.proFormaEps)}</td><td className="tabular">{perShare(s.proFormaEps)}</td><td className="tabular">{perShareSigned(rec.engineEpsChange)}</td></tr>
-          <tr data-row="accretion"><th scope="row">Accretion / dilution</th><td className="tabular">{accretionText(b.accretion)}</td><td className="tabular">{accretionText(s.accretion)}</td>
+          <tr data-row="accretion"><th scope="row">Accretion / dilution</th><td className="tabular">{accretionText(b)}</td><td className="tabular">{accretionText(s)}</td>
             <td className="tabular">{r.accretionChange === null ? '—' : `${r.accretionChange >= 0 ? '+' : '−'}${Math.abs(r.accretionChange * 100).toFixed(2)} points`}</td></tr>
         </tbody>
       </table>

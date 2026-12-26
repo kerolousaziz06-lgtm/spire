@@ -166,6 +166,7 @@ Corrupted saved data did not break any module. A valid M&A offer survived a relo
 - **Actual:** a number that means "no premium".
 - **Consequence:** confuses "not measurable" with "zero".
 - **Correction:** return no value and show the reason. Fix the explanation text, which currently describes the wrong label.
+- **Remediation status (added later; the evidence above is unchanged):** corrected in Phase 6C.2A.4 (CALCULATION_SPEC §7.4). A missing price is "not available" and a price of 0 is "not defined".
 
 #### M-02. A loss-making target gives a negative P/E and a negative breakeven price
 - **Severity:** High. **Complexity:** S. **Phase:** 6C.2.
@@ -174,6 +175,7 @@ Corrupted saved data did not break any module. A valid M&A offer survived a relo
 - **Actual:** a negative price is presented as a threshold.
 - **Consequence:** a share price cannot be negative. Two modules also treat the same loss differently.
 - **Correction:** reuse Vantage's "Not meaningful" state and add a sentence for the breakeven.
+- **Remediation status (added later; the evidence above is unchanged):** corrected in Phase 6C.2A.4, with the EPS of 0 shown for an invalid share count (CALCULATION_SPEC §7.4). The breakeven formula was derived again and is unchanged.
 
 #### M-03. Changing the target keeps the old offer price
 - **Severity:** Medium. **Complexity:** S. **Phase:** 6C.2.
@@ -182,6 +184,7 @@ Corrupted saved data did not break any module. A valid M&A offer survived a relo
 - **Actual:** two of the three sources leave it stale.
 - **Consequence:** a dramatic result that comes from a leftover input.
 - **Correction:** use the same handler for all three sources.
+- **Remediation status (added later; the evidence above is unchanged):** corrected in Phase 6C.2A.4 (CALCULATION_SPEC §7.6). Without a market price the offer is cleared.
 
 #### M-04. A negative premium is still called a premium
 - **Severity:** Low. **Complexity:** S. **Phase:** 6C.2.
@@ -189,6 +192,7 @@ Corrupted saved data did not break any module. A valid M&A offer survived a relo
 - **Expected:** "95.0% discount". **Actual:** a warning uses the right word, but the field label does not.
 - **Consequence:** small terminology error.
 - **Correction:** switch the word with the sign.
+- **Remediation status (added later; the evidence above is unchanged):** corrected in Phase 6C.2A.4.
 
 ### 4.3 Ledger
 

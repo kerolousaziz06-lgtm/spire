@@ -9,19 +9,20 @@
 // would be the entry burden that ruled Comps out. Every field stays
 // editable for a company nobody wants to save.
 // ============================================================
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Card } from '../components/Card';
-import { runMna, type MnaCompany, type MnaDeal } from '../lib/mna';
-import { FIELD_LABELS, type CompanyInput, type CompanyField } from '../lib/analysis';
+import { isEvaluated, runMna, type BreakevenKind, type EvaluatedDeal, type MnaCompany, type MnaDeal, type Withheld } from '../lib/mna';
+import { FIELD_LABELS, STATE_LABEL, type CompanyInput, type CompanyField } from '../lib/analysis';
 import type { CompanyPreset } from '../lib/presets';
 import { fetchTicker, fetchLoadedTickers, scaleToDisplayUnits, type LoadedTicker } from '../lib/tickerFetch';
 import { fmtPct, fmtPctSigned, fmtPerShare, fmtStatement, moneyUnitLabel, unitSuffix, currencySymbol } from '../lib/format';
 import { useLatest } from '../lib/hooks';
 import { NumericInput } from '../components/NumericInput';
+import { useSelectOnFocus } from '../components/selectOnFocus';
 import { anySign, fractionBetween, nonNegative, positive } from '../lib/numberInput';
 import { Explain } from '../components/learn/Explain';
 import { CONCEPTS } from '../lib/learn/concepts';
-import { explainAccretion, explainFinancing, explainModelLimits, explainPremium, explainSynergies } from '../lib/learn/decisions';
+import { describePremium, explainAccretion, explainFinancing, explainModelLimits, explainPremium, explainSynergies } from '../lib/learn/decisions';
 import { DealRateExperiment } from '../components/economics/DealRateExperiment';
 import type { DealRateAssumptions } from '../lib/economics';
 import './Mna.css';
@@ -35,14 +36,51 @@ export const MNA_REQUIRES: readonly CompanyField[] = [
   'netIncome', 'sharesOutstanding', 'sharePrice',
 ];
 
+/** The three figures, a gap left blank. null when there is nothing to load at all. */
 export function companyFromInput(input: CompanyInput): MnaCompany | null {
-  const ok = MNA_REQUIRES.every((k) => input[k] !== null && Number.isFinite(input[k] as number));
-  if (!ok) return null;
+  const [netIncome, sharesOutstanding, sharePrice] = MNA_REQUIRES.map((k) => {
+    const v = input[k];
+    return v !== null && Number.isFinite(v) ? v : null;
+  });
+  if (netIncome === null && sharesOutstanding === null && sharePrice === null) return null;
+  return { netIncome, sharesOutstanding, sharePrice };
+}
+
+/**
+ * Another company in the target's place, whichever way it was chosen. The
+ * offer belonged to the previous company, so it goes with it: it starts again
+ * at the new target's market price (a fact, and no assumed premium), or blank
+ * when there is no price to start from. Everything else in the deal is kept.
+ */
+export function withTarget(state: MnaState, label: string, company: MnaCompany): MnaState {
+  const price = company.sharePrice;
   return {
-    netIncome: input.netIncome as number,
-    sharesOutstanding: input.sharesOutstanding as number,
-    sharePrice: input.sharePrice as number,
+    ...state,
+    target: { label, company },
+    deal: { ...state.deal, offerPricePerShare: price !== null && price > 0 ? price : null },
   };
+}
+
+/** Another acquirer. Nothing in the deal belongs to the acquirer, so nothing else changes. */
+export function withAcquirer(state: MnaState, label: string, company: MnaCompany): MnaState {
+  return { ...state, acquirer: { label, company } };
+}
+
+/** A stored deal, or null when it is damaged. A blank company figure or offer is a state, not damage. */
+export function reviveMna(raw: unknown, fallback: MnaState): MnaState | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as MnaState;
+  const blankOr = (v: unknown) => v === null || Number.isFinite(v);
+  const okSide = (s: unknown) => {
+    if (!s || typeof s !== 'object') return false;
+    const c = (s as MnaSide).company;
+    return !!c && MNA_REQUIRES.every((k) => blankOr((c as Record<string, unknown>)[k]));
+  };
+  if (!okSide(r.acquirer) || !okSide(r.target) || !r.deal) return null;
+  const d = r.deal;
+  const numeric = ['pctStock', 'pctCash', 'pctDebt', 'debtRate', 'cashRate', 'taxRate', 'synergies'] as const;
+  if (!blankOr(d.offerPricePerShare) || !numeric.every((k) => Number.isFinite(d[k]))) return null;
+  return { ...fallback, ...r };
 }
 
 // Aggregates (net income, shares, synergies) are in the display unit, like
@@ -81,9 +119,18 @@ export function Mna({ state, onState, onReset, presets, currentCompany, rateAssu
   const loaded = (which: 'acquirer' | 'target') => setLoads((l) => ({ ...l, [which]: l[which] + 1 }));
   const r = useMemo(() => runMna(acquirer.company, target.company, deal), [acquirer, target, deal]);
 
-  const setSide = (which: 'acquirer' | 'target', next: MnaSide) =>
-    onState({ ...state, [which]: next });
-  const setDeal = (patch: Partial<MnaDeal>) => onState({ ...state, deal: { ...deal, ...patch } });
+  // Every change starts from the deal as it stands NOW, not as it was when
+  // the handler was made: two companies can arrive before the next render,
+  // and the second must not put the first one's side back.
+  const live = useRef(state);
+  live.current = state;
+  const put = (change: (now: MnaState) => MnaState) => {
+    live.current = change(live.current);
+    onState(live.current);
+  };
+  const setDeal = (patch: Partial<MnaDeal>) => put((s) => ({ ...s, deal: { ...s.deal, ...patch } }));
+  // A reset starts both panels afresh, which drops their lookups, messages and open menus.
+  const [resets, setResets] = useState(0);
 
   // All three sliders are draggable, and the one you drag takes what it
   // needs from the other two in proportion to their current sizes.
@@ -122,54 +169,42 @@ export function Mna({ state, onState, onReset, presets, currentCompany, rateAssu
             Does buying this company raise or lower the acquirer's earnings per share?
           </p>
         </div>
-        <button className="topbar-reset" onClick={() => { loaded('acquirer'); loaded('target'); onReset(); }}>Reset deal</button>
+        <button className="topbar-reset" onClick={() => { loaded('acquirer'); loaded('target'); setResets((n) => n + 1); onReset(); }}>Reset deal</button>
       </header>
 
       <div className="mna-grid">
         <SidePanel
+          key={`acquirer-${resets}`}
           role="Acquirer" side={acquirer} presets={presets} currentCompany={currentCompany}
-          onChange={(next) => setSide('acquirer', next)}
-          loads={loads.acquirer} onLoad={() => loaded('acquirer')}
-          eps={r.acquirerEps} pe={r.acquirerPe}
+          onEdit={(change) => put((s) => ({ ...s, acquirer: change(s.acquirer) }))}
+          onLoad={(label, company) => { loaded('acquirer'); put((s) => withAcquirer(s, label, company)); }}
+          loads={loads.acquirer}
+          eps={r.acquirerEps} epsWithheld={r.withheld.acquirerEps}
+          pe={r.acquirerPe} peWithheld={r.withheld.acquirerPe}
         />
         <SidePanel
+          key={`target-${resets}`}
           role="Target" side={target} presets={presets} currentCompany={currentCompany}
-          onChange={(next) => setSide('target', next)}
-          loads={loads.target} onLoad={() => loaded('target')}
-          // Filling the target from a ticker leaves the offer at whatever
-          // it was -- against a real share price that is usually an absurd
-          // take-under, and the deal opens flagged. Anchor it to the
-          // target's own market price: a factual starting point at 0%
-          // premium, not an invented one.
-          //
-          // ONE state update, not two. Setting the side and the deal
-          // separately made both derive from the same captured state, so
-          // the second reverted the first: the target went back to its $20
-          // default while the offer became $214.72, and the panel read
-          // "973.6% premium" instead of 0%.
-          onFilled={(label, company) => onState({
-            ...state,
-            target: { label, company },
-            deal: company.sharePrice > 0
-              ? { ...deal, offerPricePerShare: company.sharePrice }
-              : deal,
-          })}
-          eps={r.targetEps} pe={r.targetPeAtOffer} peLabel="P/E at offer"
+          onEdit={(change) => put((s) => ({ ...s, target: change(s.target) }))}
+          onLoad={(label, company) => { loaded('target'); put((s) => withTarget(s, label, company)); }}
+          loads={loads.target}
+          eps={r.targetEps} epsWithheld={r.withheld.targetEps}
+          pe={r.targetPeAtOffer} peWithheld={r.withheld.targetPeAtOffer} peLabel="P/E at offer"
         />
 
         <Card className="mna-deal">
           <h2 className="section-title">Deal structure</h2>
 
-          <Field label="Offer per share" note={`${fmtPct(r.premium)} premium to the market price`}>
+          <Field label="Offer per share" note={describePremium(r)}>
             <NumericInput className="mna-num tabular" value={deal.offerPricePerShare} recordId={loads.target}
               validate={nonNegative} ariaLabel={`Offer per share, ${currencySymbol()} per share`}
-              onCommit={(v) => v !== null && setDeal({ offerPricePerShare: v })} />
+              placeholder="—" onCommit={(v) => setDeal({ offerPricePerShare: v })} />
           </Field>
 
           <div className="mna-mix">
             <div className="mna-mix-head">
               <span>Consideration mix</span>
-              <span className="mna-mix-total tabular">{fmtStatement(r.offerValue)} total</span>
+              <span className="mna-mix-total tabular">{r.offerValue === null ? '—' : fmtStatement(r.offerValue)} total</span>
             </div>
             <MixRow label="Stock" v={deal.pctStock} amount={r.stockConsideration}
               onChange={(v) => setMix('pctStock', v)} />
@@ -214,53 +249,12 @@ export function Mna({ state, onState, onReset, presets, currentCompany, rateAssu
               <ul>{r.issues.map((i) => <li key={i.id}>{i.message}</li>)}</ul>
             </div>
           )}
-          {r.accretion === null ? (
-            <p className="mna-verdict-sub">
-              No accretion verdict: {r.issues.some((i) => i.severity === 'error')
-                ? 'the deal as structured cannot be evaluated (see above).'
-                : 'the acquirer’s standalone EPS is zero or negative, so there is no positive base to compare with.'}
-            </p>
+          {isEvaluated(r) ? (
+            <Result r={r} acquirerNetIncome={acquirer.company.netIncome ?? 0} offer={deal.offerPricePerShare ?? 0} />
           ) : (
-            <>
-              <div className={`mna-verdict mna-verdict--${r.verdict}`}>
-                {r.verdict === 'accretive' ? 'Accretive' : r.verdict === 'dilutive' ? 'Dilutive' : 'Roughly neutral'}
-                <span className="mna-verdict-num tabular">{fmtPctSigned(r.accretion)}</span>
-              </div>
-              <p className="mna-verdict-sub">
-                Pro-forma EPS of <strong className="tabular">{fmtPerShare(r.proFormaEps)}</strong> against a standalone{' '}
-                <strong className="tabular">{fmtPerShare(r.acquirerEps)}</strong>. Earnings{' '}
-                {r.proFormaNetIncome >= acquirer.company.netIncome ? 'rise' : 'fall'} by{' '}
-                {fmtStatement(Math.abs(r.proFormaNetIncome - acquirer.company.netIncome))} after financing costs and synergies, and the share count rises{' '}
-                {fmtPct(r.newSharesIssued / (r.proFormaShares - r.newSharesIssued))}; whichever grew faster decides
-                the sign.
-              </p>
-
-              <div className="mna-bridge">
-                <div className="mna-bridge-head">Where the EPS change comes from</div>
-                <BridgeRow label="Target earnings" v={r.bridge.targetEarnings} />
-                <BridgeRow label="Synergies, after tax" v={r.bridge.synergies} />
-                <BridgeRow label="Financing cost, after tax" v={r.bridge.financingCost} />
-                <BridgeRow label="New shares issued" v={r.bridge.dilutionFromShares} />
-                <BridgeRow label="Net change" v={r.proFormaEps - r.acquirerEps} total />
-              </div>
-
-              <div className="mna-breakevens">
-                <Breakeven
-                  label="Breakeven offer price"
-                  value={r.breakevenOfferPrice !== null ? fmtPerShare(r.breakevenOfferPrice) : '—'}
-                  note={r.breakevenOfferPrice !== null
-                    ? `Above this the deal turns dilutive. You are offering ${fmtPerShare(deal.offerPricePerShare)}.`
-                    : 'Not defined for this structure.'}
-                />
-                <Breakeven
-                  label="Synergies needed"
-                  value={r.breakevenSynergies !== null ? fmtStatement(Math.max(0, r.breakevenSynergies)) : '—'}
-                  note={r.breakevenSynergies !== null && r.breakevenSynergies <= 0
-                    ? `None. The deal works without synergies, with ${fmtStatement(-r.breakevenSynergies)} of headroom.`
-                    : 'Annual pre-tax savings required just to hold EPS flat.'}
-                />
-              </div>
-            </>
+            <p className="mna-verdict-sub">
+              No accretion verdict: the deal as structured cannot be evaluated (see above).
+            </p>
           )}
 
           <div className="lx-row">
@@ -280,18 +274,16 @@ export function Mna({ state, onState, onReset, presets, currentCompany, rateAssu
 
 // ---- one company ----------------------------------------------------
 
-function SidePanel({ role, side, presets, currentCompany, onChange, onFilled, loads, onLoad, eps, pe, peLabel = 'P/E' }: {
+function SidePanel({ role, side, presets, currentCompany, onEdit, onLoad, loads, eps, epsWithheld, pe, peWithheld, peLabel = 'P/E' }: {
   role: string; side: MnaSide; presets: CompanyPreset[]; currentCompany: CompanyInput;
-  onChange: (next: MnaSide) => void;
-  /**
-   * Target side only. Replaces onChange when filling from a filing so the
-   * side and the offer move in a SINGLE update -- two updates built from
-   * one captured state overwrite each other.
-   */
-  onFilled?: (label: string, company: MnaCompany) => void;
-  /** How many companies have been loaded into this side, and the report of another. */
-  loads: number; onLoad: () => void;
-  eps: number; pe: number | null; peLabel?: string;
+  /** One figure or the name was edited. */
+  onEdit: (change: (now: MnaSide) => MnaSide) => void;
+  /** Another company was chosen: by ticker, from Vantage or from the saved ones. */
+  onLoad: (label: string, company: MnaCompany) => void;
+  /** How many companies have been loaded into this side. */
+  loads: number;
+  eps: number | null; epsWithheld?: Withheld;
+  pe: number | null; peWithheld?: Withheld; peLabel?: string;
 }) {
   const [sourceOpen, setSourceOpen] = useState(false);
   const fromCurrent = companyFromInput(currentCompany);
@@ -307,36 +299,51 @@ function SidePanel({ role, side, presets, currentCompany, onChange, onFilled, lo
   useEffect(() => { fetchLoadedTickers().then(setTickers); }, []);
 
   // As they are when a file has arrived: the deal may have been edited while it loaded.
-  const latest = useLatest({ onChange, onFilled });
+  const latest = useLatest({ onLoad, ticker });
+
+  // Counts this side's choices. An answer to anything but the newest is
+  // dropped, failures included, and so is one that arrives after the panel
+  // has gone (another module, or a reset). The other side has its own.
+  const newest = useRef(0);
+  useEffect(() => () => { newest.current++; }, []);
 
   const set = (patch: Partial<MnaCompany>) =>
-    onChange({ ...side, company: { ...side.company, ...patch } });
+    onEdit((now) => ({ ...now, company: { ...now.company, ...patch } }));
 
   const useSource = (label: string, c: MnaCompany) => {
-    onLoad();
-    latest.current.onChange({ label, company: c });
+    newest.current++;
+    setBusy(false); setTickerError(null); setTicker('');
+    onLoad(label, c);
     setSourceOpen(false);
   };
 
+  const focus = useSelectOnFocus();
+  const input = useRef<HTMLInputElement>(null);
+
   async function fillFromTicker(e: React.FormEvent) {
     e.preventDefault();
-    if (!ticker.trim() || busy) return;
+    if (!ticker.trim()) return;
+    // Now, not when the company arrives: by then the next ticker may be half typed.
+    if (input.current) focus.used(input.current);
+    const mine = ++newest.current;
     setBusy(true); setTickerError(null);
     const res = await fetchTicker(ticker);
+    if (mine !== newest.current) return;
     setBusy(false);
     if (!res.ok) { setTickerError(res.error); return; }
     // Same scaling as Vantage, so both sides of a deal are in one unit.
     const c = companyFromInput(scaleToDisplayUnits(res.company.input));
-    if (!c) {
-      // The deal maths needs all three. Say which is absent rather than
-      // filling two fields and leaving the verdict quietly withheld.
-      setTickerError(`${res.company.ticker} is missing net income, shares or price.`);
-      return;
-    }
-    if (latest.current.onFilled) { onLoad(); latest.current.onFilled(res.company.name, c); setSourceOpen(false); }
-    else useSource(res.company.name, c);
-    setTicker('');
+    if (!c) { setTickerError(`${res.company.ticker} has no net income, share count or price in the data set.`); return; }
+    latest.current.onLoad(res.company.name, c);
+    // Finished with the menu, unless the next ticker is already being typed in it.
+    if (latest.current.ticker === ticker) { setTicker(''); setSourceOpen(false); }
   }
+
+  const { sharesOutstanding, sharePrice } = side.company;
+  const marketCap = sharesOutstanding === null || sharePrice === null ? STATE_LABEL.na
+    : sharesOutstanding > 0 && sharePrice > 0 ? fmtStatement(sharesOutstanding * sharePrice)
+    : STATE_LABEL.nm;
+  const why = epsWithheld ?? peWithheld;
 
   return (
     <Card className="mna-side">
@@ -346,7 +353,7 @@ function SidePanel({ role, side, presets, currentCompany, onChange, onFilled, lo
           <input
             className="mna-label"
             value={side.label}
-            onChange={(e) => onChange({ ...side, label: e.target.value.slice(0, 40) })}
+            onChange={(e) => { const label = e.target.value.slice(0, 40); onEdit((now) => ({ ...now, label })); }}
             aria-label={`${role} name`}
           />
         </div>
@@ -359,9 +366,19 @@ function SidePanel({ role, side, presets, currentCompany, onChange, onFilled, lo
               {tickers.length > 0 && (
                 <form className="mna-source-ticker" onSubmit={fillFromTicker}>
                   <input
+                    ref={input}
                     value={ticker}
-                    onChange={(e) => setTicker(e.target.value.toUpperCase())}
-                    onFocus={(e) => e.currentTarget.select()}
+                    onChange={(e) => {
+                      focus.editing();
+                      // Upper-cased in place, so the caret stays where the user is typing.
+                      const el = e.currentTarget, caret = el.selectionStart;
+                      const upper = el.value.toUpperCase();
+                      if (upper !== el.value) { el.value = upper; el.setSelectionRange(caret, caret); }
+                      setTicker(upper);
+                    }}
+                    onKeyDown={focus.editing}
+                    {...focus.pointer}
+                    onFocus={(e) => focus.selectAll(e.currentTarget, ticker)}
                     placeholder="TICKER"
                     aria-label={`Fill ${role} from a ticker`}
                     spellCheck={false}
@@ -371,17 +388,17 @@ function SidePanel({ role, side, presets, currentCompany, onChange, onFilled, lo
                   <datalist id={`mna-tickers-${role}`}>
                     {tickers.map((t) => <option key={t.ticker} value={t.ticker}>{t.name}</option>)}
                   </datalist>
-                  <button type="submit" disabled={busy || !ticker.trim()}>{busy ? '…' : 'Go'}</button>
+                  <button type="submit" disabled={!ticker.trim()}>{busy ? '…' : 'Go'}</button>
                 </form>
               )}
-              {tickerError && <span className="mna-source-why">{tickerError}</span>}
+              {tickerError && <span className="mna-source-why mna-source-error" role="alert">{tickerError} The {role.toLowerCase()} is still {side.label.trim() || 'the company shown'}.</span>}
               <button
                 className="mna-source-item"
                 disabled={!fromCurrent}
                 onClick={() => fromCurrent && useSource('Current Vantage company', fromCurrent)}
               >
                 Current Vantage figures
-                {!fromCurrent && <span className="mna-source-why">needs net income, shares and price</span>}
+                {!fromCurrent && <span className="mna-source-why">needs net income, shares or a price</span>}
               </button>
               {presets.length === 0 && (
                 <span className="mna-source-empty">No saved companies yet.</span>
@@ -394,7 +411,7 @@ function SidePanel({ role, side, presets, currentCompany, onChange, onFilled, lo
                     onClick={() => c && useSource(p.name, c)}
                   >
                     {p.name}
-                    {!c && <span className="mna-source-why">missing figures</span>}
+                    {!c && <span className="mna-source-why">no net income, shares or price</span>}
                   </button>
                 );
               })}
@@ -410,30 +427,99 @@ function SidePanel({ role, side, presets, currentCompany, onChange, onFilled, lo
         <Field label={`${FIELD_LABELS.netIncome} (${moneyUnitLabel()})`} note="">
           <NumericInput className="mna-num tabular" value={side.company.netIncome} recordId={loads} validate={anySign}
             ariaLabel={`${role} net income, ${moneyUnitLabel()}`}
-            onCommit={(v) => v !== null && set({ netIncome: v })} />
+            placeholder="—" onCommit={(v) => set({ netIncome: v })} />
         </Field>
         <Field label={`${FIELD_LABELS.sharesOutstanding} (${unitSuffix()})`} note="">
           <NumericInput className="mna-num tabular" value={side.company.sharesOutstanding} recordId={loads} validate={positive}
             ariaLabel={`${role} shares outstanding, ${unitSuffix()}`}
-            onCommit={(v) => v !== null && set({ sharesOutstanding: v })} />
+            placeholder="—" onCommit={(v) => set({ sharesOutstanding: v })} />
         </Field>
         <Field label={`${FIELD_LABELS.sharePrice} (${currencySymbol()}/share)`} note="">
           <NumericInput className="mna-num tabular" value={side.company.sharePrice} recordId={loads} validate={nonNegative}
             ariaLabel={`${role} share price, ${currencySymbol()} per share`}
-            onCommit={(v) => v !== null && set({ sharePrice: v })} />
+            placeholder="—" allowEmpty emptyMeans="no market price" onCommit={(v) => set({ sharePrice: v })} />
         </Field>
       </div>
 
       <div className="mna-derived">
-        <span>EPS <strong className="tabular">{fmtPerShare(eps)}</strong></span>
-        <span>{peLabel} <strong className="tabular">{pe !== null && Number.isFinite(pe) ? pe.toFixed(1) + '×' : '—'}</strong></span>
-        <span>Market cap <strong className="tabular">{fmtStatement(side.company.sharesOutstanding * side.company.sharePrice)}</strong></span>
+        <span>EPS <strong className="tabular">{eps === null ? stateOf(epsWithheld) : fmtPerShare(eps)}</strong></span>
+        <span>{peLabel} <strong className="tabular">{pe === null ? stateOf(peWithheld) : `${pe.toFixed(1)}×`}</strong></span>
+        <span>Market cap <strong className="tabular">{marketCap}</strong></span>
       </div>
+      {why && <p className="mna-why">{why.reason}</p>}
     </Card>
   );
 }
 
+// ---- the result of a deal that can be evaluated ----------------------
+
+const signedPerShare = (x: number) => `${x < 0 ? '−' : '+'}${fmtPerShare(Math.abs(x))} per share`;
+
+/** What the breakeven card shows instead of a price. */
+const NO_BREAKEVEN: Partial<Record<BreakevenKind, string>> = { notFeasible: 'None', notUnique: 'Not unique' };
+
+function Result({ r, acquirerNetIncome, offer }: { r: EvaluatedDeal; acquirerNetIncome: number; offer: number }) {
+  const change = r.proFormaNetIncome - acquirerNetIncome;
+  const lossMaker = r.acquirerEps < 0;
+  return (
+    <>
+      <div className={`mna-verdict mna-verdict--${r.verdict ?? 'none'}`}>
+        {r.verdict === 'accretive' ? 'Accretive' : r.verdict === 'dilutive' ? 'Dilutive' : r.verdict === 'neutral' ? 'Roughly neutral' : 'EPS change'}
+        <span className="mna-verdict-num tabular">{r.accretion !== null ? fmtPctSigned(r.accretion) : signedPerShare(r.epsChange)}</span>
+      </div>
+      <p className="mna-verdict-sub">
+        Pro-forma EPS of <strong className="tabular">{fmtPerShare(r.proFormaEps)}</strong> against a standalone{' '}
+        <strong className="tabular">{fmtPerShare(r.acquirerEps)}</strong>. Earnings{' '}
+        {change >= 0 ? 'rise' : 'fall'} by{' '}
+        {fmtStatement(Math.abs(change))} after financing costs and synergies, and the share count rises{' '}
+        {fmtPct(r.newSharesIssued / (r.proFormaShares - r.newSharesIssued))}{r.acquirerEps <= 0 ? '.'
+          : change >= 0 ? '; whichever grew faster decides the sign.'
+          : r.newSharesIssued > 0 ? '. Both lower EPS.' : '.'}
+      </p>
+      {r.accretion === null && (
+        <p className="mna-verdict-sub">
+          {r.verdict === null
+            ? <>No percentage and no accretion verdict: the acquirer’s standalone EPS is zero or negative, so there is no positive base to compare with.
+              {lossMaker && r.newSharesIssued > 0 && ' Issuing shares spreads the loss over more shares, which by itself makes the loss per share smaller without improving the business.'}</>
+            : <>No percentage: {r.withheld.accretion && lowerFirst(r.withheld.accretion.reason)}</>}
+        </p>
+      )}
+
+      <div className="mna-bridge">
+        <div className="mna-bridge-head">Where the EPS change comes from</div>
+        <BridgeRow label="Target earnings" v={r.bridge.targetEarnings} />
+        <BridgeRow label="Synergies, after tax" v={r.bridge.synergies} />
+        <BridgeRow label="Financing cost, after tax" v={r.bridge.financingCost} />
+        <BridgeRow label="New shares issued" v={r.bridge.dilutionFromShares} />
+        <BridgeRow label="Net change" v={r.epsChange} total />
+      </div>
+
+      <div className="mna-breakevens">
+        <Breakeven
+          label="Breakeven offer price"
+          value={r.breakevenOfferPrice !== null ? fmtPerShare(r.breakevenOfferPrice)
+            : NO_BREAKEVEN[r.breakevenKind] ?? stateOf(r.withheld.breakevenOfferPrice)}
+          note={r.breakevenOfferPrice !== null
+            ? `Below this price EPS rises; above it, EPS falls. You are offering ${fmtPerShare(offer)}.`
+            : r.withheld.breakevenOfferPrice?.reason ?? ''}
+        />
+        <Breakeven
+          label="Synergies needed"
+          value={r.breakevenSynergies !== null ? fmtStatement(Math.max(0, r.breakevenSynergies)) : stateOf(r.withheld.breakevenSynergies)}
+          note={r.breakevenSynergies === null ? r.withheld.breakevenSynergies?.reason ?? ''
+            : r.breakevenSynergies <= 0
+              ? `None. The deal works without synergies, with ${fmtStatement(-r.breakevenSynergies)} of headroom.`
+              : 'Annual pre-tax savings required just to hold EPS flat.'}
+        />
+      </div>
+    </>
+  );
+}
+
 // ---- small pieces ---------------------------------------------------
+
+const stateOf = (w: Withheld | undefined) => STATE_LABEL[w?.state ?? 'na'];
+const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
 function Field({ label, note, children }: { label: string; note: string; children: React.ReactNode }) {
   return (
@@ -458,7 +544,7 @@ function PctInput({ v, onChange }: { v: number; onChange: (v: number) => void })
 }
 
 function MixRow({ label, v, amount, onChange }: {
-  label: string; v: number; amount: number; onChange: (v: number) => void;
+  label: string; v: number; amount: number | null; onChange: (v: number) => void;
 }) {
   return (
     <div className="mna-mixrow">
@@ -469,7 +555,7 @@ function MixRow({ label, v, amount, onChange }: {
         aria-label={`${label} share of consideration`}
       />
       <span className="mna-mixrow-pct tabular">{fmtPct(v, 0)}</span>
-      <span className="mna-mixrow-amt tabular">{fmtStatement(amount)}</span>
+      <span className="mna-mixrow-amt tabular">{amount === null ? '—' : fmtStatement(amount)}</span>
     </div>
   );
 }

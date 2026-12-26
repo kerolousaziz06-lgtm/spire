@@ -390,7 +390,9 @@ Contextual explainers are in `src/lib/learn/decisions.ts`. They take the outputs
 
 Rules specific to these modules:
 
-- EPS accretion is never presented as value creation, and no financing method is called better.
+- EPS accretion is never presented as value creation, and no financing method is called better. Both directions are said: a deal can raise EPS and cost more than it is worth, or lower EPS and still be worth its price (Phase 6C.2A.4).
+- An offer above the market price is a premium and one below it a discount. Neither is called good or bad, and a withheld premium is explained, not shown as 0%.
+- A breakeven price is given only where one exists, with what happens to EPS on both sides of it.
 - Budget wording is descriptive: no target, no judgement of a spending choice.
 - A success rate is a share of simulated paths, not a personal probability.
 - Passing a screen is not suitability or quality. Blank and not-meaningful figures are counted, never treated as zero.

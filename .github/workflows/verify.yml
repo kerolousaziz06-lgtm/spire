@@ -72,6 +72,9 @@ jobs:
       - name: Economics Playground engine and module (Phase 6A)
         run: npm run verify:economics
 
+      - name: M&A engine, breakeven and explanations (Phase 6C.2A.4)
+        run: npm run verify:mna
+
       - name: Build
         run: npm run build
 
@@ -120,6 +123,9 @@ jobs:
 
       - name: Ledger and Vantage controls (Phase 6C.2A.3)
         run: npm run browser:controls
+
+      - name: M&A figures, target changes and tickers (Phase 6C.2A.4)
+        run: npm run browser:mna
 
       - name: Upload failure diagnostics
         if: failure()

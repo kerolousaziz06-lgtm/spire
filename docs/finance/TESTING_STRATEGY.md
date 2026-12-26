@@ -76,6 +76,8 @@ npm run browser:accounting-lab  # drives the Lab in Chrome against dist/ (run th
 npm run browser:economics  # drives the Economics Playground and the rate experiments the same way
 npm run browser:inputs  # the numeric editing contract in every module, the same way
 npm run browser:controls  # Ledger what-if and Vantage ticker controls, the same way
+npm run verify:mna       # M&A states, breakeven and target changes
+npm run browser:mna      # M&A figures, target changes and tickers in Chrome, the same way
 npm run fixture:dataset -- /tmp/x --fault market-outage   # a broken dataset to try the gate on
 npm run build
 
@@ -97,6 +99,7 @@ Check the result with `echo $?` after `npm run verify:math`: it should print 0. 
 - Since Phase 5D, a separate `browser` job (Node 22, which `puppeteer-core` requires) installs the headless Chrome that `puppeteer-core` pins (cached), builds, and runs `browser:accounting-lab` against the served build. Requests outside the local server are blocked and fail the run; screenshots, HTML and console output are uploaded on failure. The other jobs are unchanged.
 - Since Phase 6C.2A.1, the `browser` job also runs `browser:inputs`, after `browser:economics`.
 - Since Phase 6C.2A.3, the `browser` job also runs `browser:controls`, after `browser:inputs`.
+- Since Phase 6C.2A.4, `verify:mna` runs after `verify:economics`, and `browser:mna` after `browser:controls`.
 - Since Phase 3B finalisation, the price and market fetch steps in `refresh-data.yml` no longer use `continue-on-error`; no workflow step does. A failed fetch, or market coverage below 95%, stops the run before export.
 - Since the lifecycle safeguard, `refresh-data.yml` ingests from `ingest/universe.csv` (by CIK) and fetches market data only for the companies ingested. A company-level identity or retrieval failure quarantines that company within the 2% ceiling. A systemic failure (no ticker map, a broadly failing map, a malformed registry, a database error, the ceiling exceeded) still exits non-zero before export. The export receives the previous dataset (`PREVIOUS_DATA`) to archive an inactive company's last file.
 - Since Phase 3B, `refresh-data.yml` copies the published data to `$RUNNER_TEMP` before export, runs `ingest/validate_pipeline.py` after the analytical views are built, and runs `npm run validate:data` against the copy after the export and the company-count guard. Either failing stops the job before build and commit.
@@ -533,6 +536,30 @@ Every minimum in the `verify:*` suites and `browser:inputs` equals the count now
 
 **Mutation checks.** 24 faults in copies of the source, all caught. They include scaling twice, compounding, saving a what-if, a debt share taken from liabilities, selecting only when the company arrives, and accepting an older answer.
 
+### 4.21 M&A figures, target changes and tickers (Phase 6C.2A.4)
+
+**Status: implemented.** Audit M-01 to M-04, the EPS of 0 for an invalid share count, and the M&A ticker fields.
+
+| Suite | Checks | What it covers |
+|---|---|---|
+| `verify:mna` | 111 (minimum 111) | Premium and discount; EPS, P/E and accretion states; breakeven; target changes; the rate experiment; wording |
+| `browser:mna` | 152 (minimum 152) | The same rules on the page, in CI |
+
+**How `verify:mna` avoids repeating the engine**
+- Finite breakevens are worked by hand: all stock $20, all cash $133.33, all debt $44.44, mixed $31.50, and a target loss covered by synergies $40.
+- 4,000 seeded deals: the engine is run at, just below and just above every finite breakeven. Where none exists, it is run across a range of prices to confirm the stated direction.
+- 1,979 seeded profitable deals give a digest of every figure, verdict and warning equal to the one taken from the engine of `5fd5dc8`.
+
+**What `browser:mna` covers**
+- Premium, discount, equal, missing, zero and refused negative prices; losses and zeros; share counts of 0 and missing.
+- Each ticker field on its own and both at once, including two companies handed over in the same instant. Company files are held open and answered in a chosen order. No timing delays.
+- Replacing the target from Vantage, a ticker and a saved company, with and without a price; edits made while it loads.
+- Sliders to every end with the breakeven by hand; the rate experiment; reload, blank and damaged stored deals; 375 × 812.
+
+**The tests detect the defects.** On the build of `5fd5dc8`, 80 browser checks fail (the count includes the minimum-count check), with the audit's own figures: −4.2×, −$94.49, "-95.0% premium", and the $25 offer kept for a $230 target. Before the engine changed, 64 of the 82 calculation checks that could run failed.
+
+**Mutation checks.** 34 faults in copies of the source, all caught. A 35th survived and showed that one layout rule was redundant; the rule was removed.
+
 ## 5. Test catalogue for confirmed findings
 
 Each test must fail on the current code and pass after the fix. "Fixture" means a synthetic `CompanyInput` or holdings object in the test.
@@ -594,8 +621,8 @@ Each test must fail on the current code and pass after the fix. "Fixture" means 
 | ID | Finding | Test |
 |---|---|---|
 | T-A1 | Units | **Implemented (Phase 3C):** net income 132.175 in billions formats as "$132.2B" |
-| T-A2 | Null cause | Mix summing to 90%: message names the mix; acquirer NI −1: message names negative EPS; missing NI: message names NI |
-| T-A3 | Earnings change | "Earnings change" value equals pro-forma NI − acquirer NI |
+| T-A2 | Null cause | **Implemented (Phase 6C.2A.4, `verify:mna`):** mix summing to 90%: message names the mix; acquirer NI −1: message names negative EPS; missing NI: message names NI |
+| T-A3 | Earnings change | **Implemented (Phases 4D and 6C.2A.4):** "Earnings change" value equals pro-forma NI − acquirer NI |
 
 ### Screener
 

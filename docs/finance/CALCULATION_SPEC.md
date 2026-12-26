@@ -36,7 +36,7 @@ Every computed figure is in exactly one of four states. The UI must show them di
 
 "Not meaningful" and "Not defined" are never rated (no strong / average / weak), are excluded from scores and verdicts, and are excluded from Screener numeric filters and sorts (sorted last, like nulls today).
 
-**Status: Implemented in Phase 3D for the Vantage ratios and the Screener** (`src/lib/analysis.ts` `ValueState`, `src/components/MetricRow.tsx`; tests: `npm run verify:ratios`). Only an available metric carries a value; the other three carry no number and no rating, and show the state and its reason. A zero denominator is Not defined (no finite answer); a sign that inverts the reading is Not meaningful. The DCF, LBO and Monte Carlo states belong to their own phases.
+**Status: Implemented in Phase 3D for the Vantage ratios and the Screener** (`src/lib/analysis.ts` `ValueState`, `src/components/MetricRow.tsx`; tests: `npm run verify:ratios`). Only an available metric carries a value; the other three carry no number and no rating, and show the state and its reason. A zero denominator is Not defined (no finite answer); a sign that inverts the reading is Not meaningful. The DCF, LBO and Monte Carlo states belong to their own phases. **Phase 6C.2A.4 uses the same states in M&A** (§7.4).
 
 ### 1.2 Units, currency and periods
 
@@ -719,7 +719,7 @@ Adjustments         = (Synergies − New interest − Forgone interest) × (1 �
 Pro-forma NI        = Acquirer NI + Target NI + Adjustments
 Pro-forma shares    = Acquirer shares + New shares
 Pro-forma EPS       = Pro-forma NI / Pro-forma shares
-Accretion           = Pro-forma EPS / Acquirer EPS − 1   (null when acquirer EPS ≤ 0)
+Accretion           = Pro-forma EPS / Acquirer EPS − 1   (withheld when acquirer EPS ≤ 0 or pro-forma EPS < 0, §7.4)
 Break-even offer    = (T_NI + Syn(1−t)) / (A_EPS·%stock/A_price + (r_d·%debt + r_c·%cash)(1−t))
 ```
 
@@ -738,11 +738,78 @@ Re-derived in the Phase 1 audit; correct. Verified in `verify:math` section G.
 
 **Status: Not specified.** Target net debt, fees and amortisation of intangibles are the most common reasons a real deal's accretion differs from this model. Adding them is a scope decision (Needs approval); each would need its own formula section here before implementation.
 
----
+### 7.4 Missing, negative and undefined figures (Phase 6C.2A.4, audit M-01, M-02, M-04)
+
+**Status: implemented.** No formula in §7.1 changed. Every figure `runMna` returns is a finite number, or null with a state (§1.1) and a reason in `withheld`. A null is never read as 0.
+
+| Figure | Not available | Not defined | Not meaningful |
+|---|---|---|---|
+| EPS | Net income or share count missing | Share count 0 | Share count negative |
+| P/E | EPS or price missing | EPS 0 | EPS or price negative, price 0 |
+| Premium | Offer or market price missing | Market price 0 | Market price negative; offer 0 or less |
+| Accretion % | The deal cannot be evaluated | Standalone EPS 0 | Standalone EPS negative, or pro-forma EPS negative |
+
+- **A loss is a figure.** Net income of −3 on 0.5 shares is EPS of −$6.00. Only the P/E is withheld. Net income of 0 is an EPS of $0.00.
+- **The change in EPS** (`epsChange`) is given whenever both EPS figures are, also when the percentage is not.
+- **A profit that becomes a loss** is "Dilutive", with the change in money per share. A pro-forma EPS of exactly 0 is a genuine −100%.
+- **A loss-making acquirer** gets no verdict. New shares alone make a loss per share smaller, and the page says so.
+- **What blocks the result:** missing net income, missing or non-positive shares on either side, a missing or non-positive offer, a mix that is not 100%, or paying in stock without an acquirer price. The target's market price is not needed for EPS, so without it only the premium is withheld.
+
+**Premium wording.** The sign picks the word, and there is never a negative premium. Against a $20 share: $25 is "25.0% premium", $20 is "At the market price", $15 is "25.0% discount" and $1 is "95.0% discount". A difference that would round to 0.0% reads "Less than 0.1%". Neither word carries a judgement.
+
+**Breakeven offer price, derived again.** Let V be the offer value.
+
+```
+m = %stock / A_price                      new shares per unit of V
+k = (r_d·%debt + r_c·%cash)(1 − t)        after-tax financing cost per unit of V
+G = T_NI + Syn(1 − t)                     what the target adds
+D = A_EPS·m + k                           what each unit of V costs
+
+Pro-forma EPS − A_EPS = (A_NI + G − kV)/(A_sh + mV) − A_EPS = (G − D·V) / (A_sh + mV)
+```
+
+The change is zero at V* = G/D, and the price is V* ÷ target shares: the formula already in §7.1. The denominator is always positive. From a positive standalone EPS, EPS therefore rises below V* and falls above it.
+
+| Outcome | When | Shown |
+|---|---|---|
+| Finite | G > 0 and D > 0 | The price: "Below this price EPS rises; above it, EPS falls" |
+| Not feasible | G ≤ 0 and D > 0 | "None": every offer above zero lowers EPS |
+| Undefined | D = 0 and G ≠ 0 (no shares issued, free financing) | "Not defined": every offer changes EPS by the same amount |
+| Not unique | D = 0 and G = 0 | "Not unique": EPS is unchanged at every offer |
+| Undefined | Standalone EPS 0 or negative | "Not meaningful": there is no positive EPS to hold |
+| Insufficient | Any blocking input above | No result |
+
+- **By hand, sample deal:** G = 1, D = 5 × 0.01 + 0.0135 = 0.0635, V* = 15.748, price **$31.50** (as before). With a target loss of 3, G = −3: **none** (before: −$94.49).
+- **Why the loss-making acquirer is excluded.** With A_EPS < 0 and stock in the mix, D can be negative, and the direction above and below V* reverses. "Above this, dilutive" would be wrong.
+- **Rounding.** G within 1e-12 of its own terms, and D up to 1e-12, count as zero. The smallest real D is about 1e-6.
+
+Tests: `verify:mna`.
 
 ### 7.5 Financing rate sensitivity (Phase 6B)
 
-**Status: implemented, optional, closed by default.** `src/lib/economics/dealRates.ts` runs `runMna` twice: on the deal, and on a copy with `debtRate + Δ` and `cashRate + Δcash`, where Δ = shock ÷ 10,000 × pass-through. Everything else is held. The EPS change reconciles exactly to −(debt consideration × Δ + cash consideration × Δcash) × (1 − t) ÷ pro-forma shares, because the share count does not depend on rates. Accretion change is null whenever either run's accretion is undefined. Full rules in ECONOMICS_SPEC §8.3.
+**Status: implemented, optional, closed by default.** `src/lib/economics/dealRates.ts` runs `runMna` twice: on the deal, and on a copy with `debtRate + Δ` and `cashRate + Δcash`, where Δ = shock ÷ 10,000 × pass-through. Everything else is held. The EPS change reconciles exactly to −(debt consideration × Δ + cash consideration × Δcash) × (1 − t) ÷ pro-forma shares, because the share count does not depend on rates. Accretion change is null whenever either run's accretion is withheld; EPS is then compared in money. Full rules in ECONOMICS_SPEC §8.3.
+
+### 7.6 Choosing a company (Phase 6C.2A.4, audit M-03)
+
+**Status: implemented** (`withTarget`, `withAcquirer` in `src/modules/Mna.tsx`). A ticker, the current Vantage figures and a saved company all go through the same function. Before, only the ticker moved the offer.
+
+| | New target | New acquirer | Reset deal |
+|---|---|---|---|
+| That side's name, net income, shares, price | Replaced | Replaced | Sample |
+| Offer per share | Replaced with the new market price; cleared when there is none above 0 | Kept | Sample |
+| Consideration mix, rates, tax, synergies | Kept | Kept | Sample |
+| The other company | Kept | Kept | Sample |
+
+- Starting the offer at the market price is the existing policy for tickers. No premium is assumed.
+- Editing any field, the target's own share price included, never moves the offer.
+- **A company with a gap loads** with that figure blank, and the page names it. Before, it could not be loaded. With none of the three figures it is refused.
+- **Edits made while a company loads** are kept, except the fields the load replaces: an offer typed while a target loads gives way to the new target's price (§8.1.1).
+- **Two companies arriving at the same moment** are both kept.
+- Blank figures survive a reload and a unit change. A deal stored before this phase opens unchanged.
+
+**Ticker fields.** Each side follows §8.1.2 on its own: a sent ticker is selected, the caret stays put, a second ticker does not wait, and the newest choice wins over an older answer, a failure included. Reset, another source or leaving M&A drops a lookup that is still running. A refusal says which company is still loaded. A half-typed next ticker is left alone when a company arrives.
+
+---
 
 ## 8. Input parsing and display units
 
@@ -833,7 +900,7 @@ It never holds anything else, at any keystroke. Nothing has to be put right on l
 - **Reset** on a row restores that asset's two built-in values and ends any edit open on the row.
 - Stored overrides are still limited to the ranges when settings load (`reviveSettings`, unchanged). No entry can now store a value outside them.
 
-#### 8.1.2 The ticker field in Vantage (Phase 6C.2A.3, audit V-06)
+#### 8.1.2 The ticker field in Vantage (Phase 6C.2A.3, audit V-06), and in M&A (Phase 6C.2A.4, §7.6)
 
 **Status: implemented** (`src/components/TickerFill.tsx`, `selectOnFocus.ts`). Test: `browser:controls`.
 

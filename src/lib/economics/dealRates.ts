@@ -15,7 +15,7 @@
 // a change in EPS, not value: the scenario says nothing about whether the
 // deal creates value.
 // ============================================================
-import { runMna, type MnaCompany, type MnaDeal, type MnaResult } from '../mna';
+import { isEvaluated, runMna, type EvaluatedDeal, type MnaCompany, type MnaDeal, type MnaResult } from '../mna';
 import { borrowingRateChangeOf } from './rates';
 import { SHOCK_BP_BOUNDS, within, type ScenarioOutcome, type ScenarioReport } from './scenario';
 
@@ -32,8 +32,8 @@ export const DEFAULT_DEAL_RATE_ASSUMPTIONS: DealRateAssumptions = { shockBp: 100
 export type DealInputs = { acquirer: MnaCompany; target: MnaCompany; deal: MnaDeal };
 
 export type DealRateResult = {
-  baseline: MnaResult;
-  scenario: MnaResult;
+  baseline: EvaluatedDeal;
+  scenario: EvaluatedDeal;
   /** The deal the scenario ran on: the original with only the two rates replaced. */
   scenarioDeal: MnaDeal;
   debtRateChange: number;
@@ -65,8 +65,8 @@ export function dealRateScenario(d: DealInputs, a: DealRateAssumptions): Scenari
   if (missing.length > 0) return { state: 'needsInput', missing };
 
   const baseline = runMna(d.acquirer, d.target, d.deal);
-  const blocking = baseline.issues.filter((i) => i.severity === 'error');
-  if (blocking.length > 0) return { state: 'unavailable', reason: `The deal as structured cannot be evaluated, so neither can a rate change applied to it: ${blocking.map((i) => i.message).join(' ')}` };
+  const cannot = (r: MnaResult) => ({ state: 'unavailable' as const, reason: `The deal as structured cannot be evaluated, so neither can a rate change applied to it: ${r.issues.filter((i) => i.severity === 'error').map((i) => i.message).join(' ')}` });
+  if (!isEvaluated(baseline)) return cannot(baseline);
 
   const debtRateChange = borrowingRateChangeOf({ shockBp: a.shockBp, passThrough: a.passThrough });
   const cashRateChange = borrowingRateChangeOf({ shockBp: a.shockBp, passThrough: a.cashPassThrough });
@@ -78,18 +78,20 @@ export function dealRateScenario(d: DealInputs, a: DealRateAssumptions): Scenari
     return { state: 'unavailable', reason: `The return on cash would be ${(scenarioDeal.cashRate * 100).toFixed(2)}%, below zero, which is not modeled.` };
   }
   const scenario = runMna(d.acquirer, d.target, scenarioDeal);
+  if (!isEvaluated(scenario)) return cannot(scenario);
 
   const keep = 1 - d.deal.taxRate;
   const debtInterestChange = baseline.debtConsideration * debtRateChange;
   const cashReturnChange = baseline.cashConsideration * cashRateChange;
   const afterTaxEarningsChange = -(debtInterestChange + cashReturnChange) * keep;
-  const epsChange = baseline.proFormaShares > 0 ? afterTaxEarningsChange / baseline.proFormaShares : 0;
+  const epsChange = afterTaxEarningsChange / baseline.proFormaShares;
   const accretionChange = baseline.accretion !== null && scenario.accretion !== null ? scenario.accretion - baseline.accretion : null;
 
   const notices: string[] = [];
   if (d.deal.pctDebt === 0 && cashRateChange === 0) notices.push('The deal uses no new debt and the return on cash is held, so the rate change does not reach this deal’s earnings.');
   else if (d.deal.pctDebt === 0) notices.push('The deal uses no new debt; only the return given up on cash moves.');
-  if (baseline.accretion === null) notices.push('Accretion is not defined: the acquirer’s standalone EPS is zero or negative. The change in pro-forma EPS is still shown.');
+  const why = accretionWithheld(baseline, scenario);
+  if (why) notices.push(`No percentage: ${why} The change in pro-forma EPS is still shown.`);
   if (baseline.verdict && scenario.verdict && baseline.verdict !== scenario.verdict) notices.push(`The EPS effect changes from ${baseline.verdict} to ${scenario.verdict}. That is a change in EPS arithmetic, not in the deal’s value.`);
 
   const result: DealRateResult = {
@@ -99,6 +101,12 @@ export function dealRateScenario(d: DealInputs, a: DealRateAssumptions): Scenari
     accretionChange, notices,
   };
   return { state: 'ready', result, report: dealRateReport(d, a, result) };
+}
+
+/** Why the two runs cannot be compared as percentages, or null when they can. */
+export function accretionWithheld(baseline: MnaResult, scenario: MnaResult): string | null {
+  if (baseline.withheld.accretion) return baseline.withheld.accretion.reason;
+  return scenario.withheld.accretion ? `With the rate change: ${scenario.withheld.accretion.reason}` : null;
 }
 
 function dealRateReport(d: DealInputs, a: DealRateAssumptions, r: DealRateResult): ScenarioReport {
@@ -127,8 +135,8 @@ function dealRateReport(d: DealInputs, a: DealRateAssumptions, r: DealRateResult
       { key: 'financingScenario', label: 'Pre-tax financing cost, scenario', value: r.financingCost.scenario, unit: 'money', provenance: 'calculated' },
       { key: 'epsBaseline', label: 'Pro-forma EPS, baseline', value: r.baseline.proFormaEps, unit: 'perShare', provenance: 'calculated' },
       { key: 'epsScenario', label: 'Pro-forma EPS, scenario', value: r.scenario.proFormaEps, unit: 'perShare', provenance: 'calculated' },
-      { key: 'accretionBaseline', label: 'Accretion, baseline', value: r.baseline.accretion, unit: 'ratio', provenance: 'calculated', note: r.baseline.accretion === null ? 'not defined' : undefined },
-      { key: 'accretionScenario', label: 'Accretion, scenario', value: r.scenario.accretion, unit: 'ratio', provenance: 'calculated', note: r.scenario.accretion === null ? 'not defined' : undefined },
+      { key: 'accretionBaseline', label: 'Accretion, baseline', value: r.baseline.accretion, unit: 'ratio', provenance: 'calculated', note: r.baseline.withheld.accretion?.reason },
+      { key: 'accretionScenario', label: 'Accretion, scenario', value: r.scenario.accretion, unit: 'ratio', provenance: 'calculated', note: r.scenario.withheld.accretion?.reason },
     ],
     cannot: [
       'Whether the deal creates value: accretion compares EPS, not the price paid against what the target is worth.',

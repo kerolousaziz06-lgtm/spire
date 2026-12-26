@@ -17,7 +17,7 @@ import { StressTest } from './modules/StressTest';
 import { Vantage } from './modules/Vantage';
 import { Landing } from './modules/Landing';
 import { Settings } from './modules/Settings';
-import { Mna, DEFAULT_MNA, DEFAULT_MNA_UNITS, type MnaState } from './modules/Mna';
+import { Mna, reviveMna, DEFAULT_MNA, DEFAULT_MNA_UNITS, type MnaState } from './modules/Mna';
 import { convertCompanyInput, convertMnaState, convertUnits } from './lib/units';
 import { DEFAULT_DCF_ASSUMPTIONS, reviveDcfAssumptions, type DcfAssumptions } from './lib/dcf';
 import { DEFAULT_SIM_STATE, reviveSimState, type SimState } from './lib/montecarlo';
@@ -124,28 +124,8 @@ export default function App() {
     makePresetsReviver(reviveNumericRecord, SAMPLE_INPUT)
   );
 
-  // The deal. Revived shallowly: every field is a plain number, so the
-  // shape check is "are the three blocks present with finite numbers".
-  const [mna, setMna] = usePersistedState<MnaState>(
-    STORAGE_KEYS.mna,
-    defaultDeal(),
-    (raw, fallback) => {
-      if (!raw || typeof raw !== 'object') return null;
-      const r = raw as MnaState;
-      const okSide = (s: unknown) => {
-        if (!s || typeof s !== 'object') return false;
-        const c = (s as MnaState['acquirer']).company;
-        return !!c && ['netIncome', 'sharesOutstanding', 'sharePrice']
-          .every((k) => Number.isFinite((c as Record<string, number>)[k]));
-      };
-      if (!okSide(r.acquirer) || !okSide(r.target) || !r.deal) return null;
-      const d = r.deal;
-      const numeric = ['offerPricePerShare', 'pctStock', 'pctCash', 'pctDebt',
-        'debtRate', 'cashRate', 'taxRate', 'synergies'] as const;
-      if (!numeric.every((k) => Number.isFinite(d[k]))) return null;
-      return { ...fallback, ...r };
-    }
-  );
+  // The deal. A blank company figure or offer is kept as blank.
+  const [mna, setMna] = usePersistedState<MnaState>(STORAGE_KEYS.mna, defaultDeal(), reviveMna);
 
   // One month of category totals. Lives here, not in Ledger, so it
   // survives navigating to another module and back.

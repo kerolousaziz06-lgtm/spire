@@ -459,6 +459,19 @@ Limits set with them:
 - **V-02 debt share:** confirmed as total debt ÷ total assets. A note was added for a debt figure of 0 beside interest expense.
 - **Not changed:** what carries over between companies (V-09) and the Health verdict (V-03), both Phase 6C.2C.
 
+**Phase 6C.2A.4 (M&A figures and controls): implemented.** Audit findings M-01 to M-04, the EPS of 0 for an invalid share count, and the M&A ticker fields. Specifications: CALCULATION_SPEC §7.4 and §7.6. Tests: TESTING_STRATEGY §4.21.
+- **No formula, financing method, tax treatment, default or dataset changed.** The breakeven formula was derived again and is correct. What changed is when it may be shown, and what the page says about it.
+- **Found and corrected with them:**
+  - A profit that becomes a loss was shown as a fall of more than 100%. It is now given in money per share.
+  - Two companies arriving at the same moment could undo each other.
+  - A company with one missing figure could not be loaded. It now loads with that figure blank.
+  - The M&A cards were 100px too wide for a 375px phone.
+- **Open, recorded for the owner:**
+  - An offer typed while a target is loading gives way to the new target's price (the approved contract, CALCULATION_SPEC §8.1.1).
+  - Synergies, the financing mix and the rates stay when the target changes. Synergies entered for the previous target may not suit the new one.
+  - "Current Vantage company" is a generic name, and is not updated when Vantage moves on.
+  - The model still leaves out the target's debt, fees and purchase-price allocation (CALCULATION_SPEC §7.3, Needs approval).
+
 ### Phase 7: Visual redesign
 
 - **Implements:** the later redesign phase, informed by usability findings from the audit (deep links, Vantage Health scroll length, slider accessible names, frontier legend).
@@ -525,10 +538,10 @@ Recorded in Phase 5D for Phase 7. It applies across modules (PRODUCT_SPEC §5.1)
 Issues found while doing a phase, outside that phase's scope. Each item names the phase it belongs to.
 
 **Required pre-release corrections.** Must be fixed before any public release, whatever phase is current:
-- **M&A acquisition premium with no valid target price** (found in Phase 4D, below): `runMna` returns a premium of 0 and the offer field reads "0.0% premium" when no premium can be measured. It must be a missing value ("Not available" with its reason, CALCULATION_SPEC §1.1), never 0. Recorded as required in Phase 5A; not fixed there (outside its scope).
+- **M&A acquisition premium with no valid target price** (found in Phase 4D, below): `runMna` returns a premium of 0 and the offer field reads "0.0% premium" when no premium can be measured. It must be a missing value ("Not available" with its reason, CALCULATION_SPEC §1.1), never 0. Recorded as required in Phase 5A; not fixed there (outside its scope). **Done in Phase 6C.2A.4.**
 
 **Found in Phase 6C.2A.3 (Ledger and Vantage controls), not fixed:**
-- **M&A ticker field.** After a refused ticker the field keeps focus, so a click and new typing add to the old text, as in V-06. A second ticker is ignored while the first loads. A successful fill clears the field, so the usual path works.
+- **M&A ticker field.** After a refused ticker the field keeps focus, so a click and new typing add to the old text, as in V-06. A second ticker is ignored while the first loads. A successful fill clears the field, so the usual path works. **Done in Phase 6C.2A.4.**
 - **Inferred debt of 0 (Data).** For ALGN, ISRG, TROW and TW the pipeline sets debt to 0 because no debt tag is reported. The company file records this (`derived`), but Vantage does not show it. None of the four reaches the DuPont debt sentence.
 - **Debt and assets on different dates.** The debt share can divide a year-end debt by a later quarter's assets (20 of 63 companies). The text does not give the dates.
 - **A funded share just under 100%** is shown as 100%, because the figure is rounded to a whole percent. The Ledger text still describes the shortfall.
@@ -545,7 +558,7 @@ Issues found while doing a phase, outside that phase's scope. Each item names th
 - **Retirement years:** fractional years are accepted, as before. Whether the engine should require whole years belongs to the retirement correction (M10).
 - **Export `ageDays` and the frozen `priceNote`** ("price is N days old" in `mapCompany`): both are ignored by the UI since Phase 3C. Drop them from the export when the schema next changes (pipeline phase).
 - **Large figures in millions or thousands:** Valuation and LBO tables show every digit ("$1,293,763M"). These values are correct, so this is a readability item for the visual redesign (Phase 7).
-- **M&A "Earnings rise by":** still shows the target's net income alone (A3, Phase 2). The unit is now shown with it.
+- **M&A "Earnings rise by":** still shows the target's net income alone (A3, Phase 2). The unit is now shown with it. **Done in Phase 4D:** the change is net of financing costs and synergies.
 - **Currency symbol:** cosmetic by design. Published Screener money is always "$" because the data is in US dollars. A real currency setting would need conversion, which is not planned.
 
 **Found in Phase 3D (ratio correctness):**
@@ -646,8 +659,8 @@ Issues found while doing a phase, outside that phase's scope. Each item names th
 
 **Found in Phase 4D (M&A, Ledger and Screener education):**
 - **Peer comparison methodology (from Phase 4C, to standardize):** the Health tab's sector net-margin median excludes the company itself (`peerContext.ts`), while the Valuation tab's sector and industry tables use published statistics that include it. Choose one method and label it in both places.
-- **M&A premium with no target price:** `runMna` returns a premium of 0 and the offer field reads "0.0% premium". The explanation says no premium can be measured; the engine and label are unchanged. It should be a missing value.
-- **M&A missing EPS:** standalone and pro forma EPS fall back to 0 when a share count is zero or less; accretion is correctly withheld.
+- **M&A premium with no target price:** `runMna` returns a premium of 0 and the offer field reads "0.0% premium". The explanation says no premium can be measured; the engine and label are unchanged. It should be a missing value. **Done in Phase 6C.2A.4.**
+- **M&A missing EPS:** standalone and pro forma EPS fall back to 0 when a share count is zero or less; accretion is correctly withheld. **Done in Phase 6C.2A.4.**
 - **Screener provenance (§9):** rows carry no filing date or stale-input reason, so a blank cannot say why it is blank.
 - **Phone width, Ledger (Phase 7; layout predates 4D):** the entry panel leaves almost no room for the content at 375 px.
 
